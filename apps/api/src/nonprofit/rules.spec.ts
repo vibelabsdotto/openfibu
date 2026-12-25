@@ -2,6 +2,7 @@ import { type ReceiptContent, receiptLayout } from './receipt-content';
 import {
   amountInWords,
   businessLimit,
+  businessReceipts,
   freeReserve,
   limitState,
   noticeValidUntil,
@@ -147,6 +148,23 @@ describe('limit of the taxable business (§ 64 Abs. 3 AO)', () => {
     ).toMatchObject({ limit: eur(45000), exceeded: true });
     expect(totals.total.income).toBe(eur(90500));
     expect(totals.unassigned.income).toBe(eur(500));
+  });
+});
+
+describe('receipts of the taxable business (AEAO zu § 64)', () => {
+  it('leaves out refunds, grants and sold assets', () => {
+    const income = (account: string, amount: number) => ({
+      ...fact('business', 'income', amount),
+      account,
+    });
+    expect(
+      businessReceipts([
+        income('4400', 49000),
+        income('3820', 2000),
+        income('4845', 3000),
+        income('4975', 4000),
+      ]),
+    ).toBe(eur(49000));
   });
 });
 

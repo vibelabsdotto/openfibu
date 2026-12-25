@@ -16,7 +16,7 @@ import { hasPartners, isCorporateTaxed, type ClosingTraits } from './traits';
 
 /** Spheres of a charitable body, § 64 AO. */
 export interface CharityFacts {
-  /** Income with VAT of the taxable business. */
+  /** Receipts with VAT of the taxable business, § 64 Abs. 3 AO. */
   business_income: number;
   /** Limit of § 64 Abs. 3 AO. */
   business_limit: number;

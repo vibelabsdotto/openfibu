@@ -110,6 +110,23 @@ export function sphereTotals(facts: readonly SphereFact[]): YearTotals {
   return totals;
 }
 
+/** Not receipts for a supply (AEAO zu § 64 Abs. 3): private use, sale of fixed
+ * assets, released provisions, insurance payments, grants and allowances. */
+export const NO_RECEIPT = '^(46[0-8]|484[4-9]|485|49[0-3]|497|498[0-2])';
+/** Taxable receipts for the limit of § 64 Abs. 3 AO. Refunded VAT does not
+ * count either. */
+export const businessReceipts = (
+  facts: readonly (SphereFact & { account: string })[],
+): number =>
+  sphereTotals(
+    facts.filter(
+      (f) =>
+        f.sphere === 'business' &&
+        /^[47]/.test(f.account) &&
+        !new RegExp(NO_RECEIPT).test(f.account),
+    ),
+  ).business.income;
+
 /** Both limits are met up to and including the amount. */
 export function limitState(amount: number, limit: number) {
   return {

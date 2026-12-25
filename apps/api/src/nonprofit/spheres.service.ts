@@ -34,6 +34,7 @@ import type { AssignSpheresDto, SphereBookingsQueryDto } from './dto';
 import { type LedgerFact, ledgerFacts, suggester } from './facts';
 import {
   businessLimit,
+  businessReceipts,
   limitState,
   type Sphere,
   type SphereFact,
@@ -353,7 +354,10 @@ export class SpheresService {
               business_income: {
                 basis: '§ 64 Abs. 3 AO',
                 ...eurLimit(
-                  limitState(totals.business.income, businessLimit(range.year)),
+                  limitState(
+                    businessReceipts(assignable),
+                    businessLimit(range.year),
+                  ),
                 ),
               },
               total_income: {

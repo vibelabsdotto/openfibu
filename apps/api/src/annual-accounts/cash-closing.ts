@@ -107,6 +107,8 @@ export interface CharityYear {
   /** Receipts including VAT, all spheres. */
   income: number;
   business: number;
+  /** Of it receipts for supplies, for § 64 Abs. 3 AO. */
+  receipts: number;
   business_expense: number;
   purpose: number;
   unassigned: number;

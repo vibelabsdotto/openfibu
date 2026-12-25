@@ -29,6 +29,7 @@ import { bodyFacts } from '../nonprofit/body-facts';
 import { ReservesService } from '../nonprofit/reserves.service';
 import {
   businessLimit,
+  businessReceipts,
   RESERVE_KINDS,
   SPHERES,
   sphereTotals,
@@ -159,7 +160,7 @@ export async function cashFacts(input: CashInput): Promise<CashFacts> {
   const taxable = separate
     ? separate.facts.business
     : charity
-      ? charity.facts.years.find((y) => y.year === year)!.business >
+      ? charity.facts.years.find((y) => y.year === year)!.receipts >
         businessLimit(year)
       : tax.income_tax !== 'none';
   let own: Awaited<ReturnType<EuerService['getEuer']>> | null = null;
@@ -335,6 +336,7 @@ async function charityFacts(
           year: y,
           income: t.total.income,
           business: t.business.income,
+          receipts: businessReceipts(facts),
           business_expense: t.business.expense,
           purpose: t.purpose.income,
           unassigned: facts.filter((f) => !f.sphere).length,

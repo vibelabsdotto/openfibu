@@ -31,6 +31,7 @@ import {
 } from '../legal-forms/profile';
 import { profileForm } from '../legal-forms/catalogue';
 import { fromMinor, toMinor } from '../money';
+import { NO_RECEIPT } from '../nonprofit/rules';
 import { bodyFacts } from '../nonprofit/body-facts';
 import { SpheresService } from '../nonprofit/spheres.service';
 import { USTVA_FORM_YEARS } from '../ustva/form-years';
@@ -262,9 +263,9 @@ export class CompanyTaxService {
       gross: string | null;
     }>(
       sql`select count(*) as assigned,
-          sum(case when s.sphere = 'business' and c.number like '4%'
+          sum(case when s.sphere = 'business' and c.number like '4%' and c.number !~ ${NO_RECEIPT}
             then abs(b.amount) + case when b.posting_kind = 'import' then 0 else abs(b.tax_amount) end
-            when s.sphere = 'business' and d.number like '4%'
+            when s.sphere = 'business' and d.number like '4%' and d.number !~ ${NO_RECEIPT}
             then -(abs(b.amount) + case when b.posting_kind = 'import' then 0 else abs(b.tax_amount) end)
             else 0 end) as gross
         from booking_spheres s
