@@ -477,6 +477,7 @@ export function InvoiceDrawer({
       }}
     >
       <DrawerContent
+        keepMounted={open}
         className="h-dvh w-full max-w-full sm:w-[min(54rem,calc(100vw-3rem))] motion-reduce:transition-none"
         finalFocus={() =>
           removed.current ? finalFocus() : opener.isConnected

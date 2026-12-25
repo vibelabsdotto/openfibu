@@ -74,7 +74,7 @@ export function DocumentDrawer({ documentId, userId, initialView, opener, onClos
     else setOpen(false)
   }
   return <Drawer open={open && !guard.aside} swipeDirection="right" onOpenChange={(next, details) => { if (!next) { details.cancel(); close() } }} onOpenChangeComplete={(next) => { if (!next && !guard.aside) onClosed() }}>
-    <DrawerContent className="h-dvh w-full max-w-full sm:w-[min(54rem,calc(100vw-3rem))] motion-reduce:transition-none" finalFocus={() => !deleted.current && opener.isConnected ? opener : document.getElementById("create-document")}>
+    <DrawerContent keepMounted={open} className="h-dvh w-full max-w-full sm:w-[min(54rem,calc(100vw-3rem))] motion-reduce:transition-none" finalFocus={() => !deleted.current && opener.isConnected ? opener : document.getElementById("create-document")}>
       <DrawerHeader className="gap-2 p-4 pb-2 sm:p-6 sm:pb-2">
         <DrawerTitle className="break-words">{loaded?.document?.kind === "bank_source" ? "Bankimport-Nachweis" : documentId ? loaded?.document?.number ? `Beleg ${shortReceiptNumber(loaded.document.number)}` : "Beleg" : "Beleg hochladen"}</DrawerTitle>
         <DrawerDescription className="sr-only">{loaded?.document?.filename || "Beleg"}</DrawerDescription>
