@@ -162,6 +162,9 @@ const validDate = (value: unknown): value is string =>
 /** Live state of a fiscal year from booked data, and its inputs. */
 @Injectable()
 export class AnnualService {
+  /** Transactions of `read`. A writing one has rows only it can see. */
+  private readonly reading = new WeakSet<DbExecutor>();
+
   constructor(
     private readonly database: DatabaseService,
     private readonly legalForms: LegalFormsService,
@@ -169,10 +172,13 @@ export class AnnualService {
 
   /** Repeatable read, so that every figure belongs to the same moment. */
   read<T>(fn: (tx: DbExecutor) => Promise<T>): Promise<T> {
-    return this.database.db.transaction((tx) => fn(tx), {
-      isolationLevel: 'repeatable read',
-      accessMode: 'read only',
-    });
+    return this.database.db.transaction(
+      (tx) => {
+        this.reading.add(tx);
+        return fn(tx);
+      },
+      { isolationLevel: 'repeatable read', accessMode: 'read only' },
+    );
   }
 
   /** `beforeVersion`: packages handed in with this or a later version of the
@@ -557,8 +563,11 @@ export class AnnualService {
     const inputs = await this.inputs(tx, range);
     const links = yearLinks(profiles, range);
     const part = partOf(range);
-    const vat = await this.vat(tx, ustva, profile, links.vat);
-    const controls = await bookingControls(tx, tid, to);
+    const readVat = () => this.vat(tx, ustva, profile, links.vat);
+    const readControls = (db: DbExecutor) => bookingControls(db, tid, to);
+    const [vat, controls] = this.reading.has(tx)
+      ? await this.database.readTogether(tx, readVat, readControls)
+      : [await readVat(), await readControls(tx)];
     const rows = async (query: ReturnType<typeof sql>) =>
       (await tx.execute(query)).rows as Row[];
     const drafts = await rows(
@@ -821,11 +830,10 @@ export class AnnualService {
           },
         ],
       };
-    const quarters: UstvaSums[] = [];
-    for (const q of [1, 2, 3, 4])
-      quarters.push(
-        await ustva.preview(`${year}-Q${q}`, profile.vat_method, false),
-      );
+    const quarters: UstvaSums[] = await ustva.previews(
+      [1, 2, 3, 4].map((q) => `${year}-Q${q}`),
+      profile.vat_method,
+    );
     const sum = (key: keyof UstvaSums['locked_totals']) =>
       quarters.reduce((a, q) => a + (q[key] ?? 0), 0);
     const exempt = sum('kz48_exempt_basis');
