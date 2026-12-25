@@ -45,6 +45,7 @@ run('private outlay in cash accounting', () => {
       '1800',
       '2100',
       '2180',
+      '3300',
       '3801',
       '3806',
       '3837',
@@ -174,6 +175,20 @@ run('private outlay in cash accounting', () => {
     const { report, lines } = await totals();
     expect(lines).toEqual({ '6815': -999 });
     expect(report.totals.ergebnis).toBe(-999 * CENT);
+  });
+
+  it('names a payment whose expense was booked without money', async () => {
+    const { as, post } = await company('sole_trader', 'euer', 'regular');
+    await post('6815', '3300', '8.39', purchase);
+    const id = await post('3300', '1800', '9.99', {
+      posting_kind: 'payment',
+      tax_rate_status: 'not-applicable',
+      input_tax_deduction: 'not-applicable',
+    });
+    const report = await as(() => euer.getEuer(2026));
+    expect(report.blocking_issues).toEqual([
+      { id, reason: 'euer_payable_payment' },
+    ]);
   });
 
   it('leaves a company with a balance sheet unchanged', async () => {

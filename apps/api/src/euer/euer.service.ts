@@ -106,6 +106,9 @@ const PRIVATE_DEPOSIT = '2(1[89]|5[89])[0-9]';
  * Invoice payments carry persisted gross/tax allocation; their revenue account
  * comes from the original invoice-revenue pair, including earlier years.
  */
+/** Suppliers, wages and social security; paying them is no expense itself. */
+const PAYABLE_ACCOUNT = /^(?:33[0-4]\d|37[2-5]\d|3790|[7-9]\d{4})$/;
+
 @Injectable()
 export class EuerService {
   constructor(
@@ -348,8 +351,17 @@ export class EuerService {
         cls.kind !== 'ertrag' &&
         cls.kind !== 'aufwand' &&
         !taxAccounts.has(purpose.number)
-      )
+      ) {
+        // The expense was booked without money, so nothing counts it.
+        if (
+          profile &&
+          PAYABLE_ACCOUNT.test(purpose.number) &&
+          e.status !== 'reversed' &&
+          !e.reversal_of
+        )
+          blocking.push({ id: e.id, reason: 'euer_payable_payment' });
         continue;
+      }
       const effect = isMoney(debit) ? amount : -amount;
       add(purpose.number, purpose.name, effect);
       if (VAT_OFFICE_ACCOUNTS.includes(purpose.number)) {

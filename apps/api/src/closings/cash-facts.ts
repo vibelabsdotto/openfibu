@@ -86,6 +86,8 @@ const EUER_ISSUES: Record<string, string> = {
     'Bei einer erstatteten Rechnung fehlt der Nachweis.',
   invoice_payment_source_allocation_missing:
     'Eine Zahlung passt zu keiner Rechnung.',
+  euer_payable_payment:
+    'Eine Zahlung steht auf einem Konto für Verbindlichkeiten. Die Ausgabe dazu fehlt in der EÜR. Storniere beide Buchungen und buche die Zahlung direkt auf das Konto der Ausgabe.',
   cash_counteraccount_missing: 'Einer Zahlung fehlt das Gegenkonto.',
   monthly_cash_revenue_account_missing:
     'Einer Monatsrechnung fehlt das Erlöskonto.',
