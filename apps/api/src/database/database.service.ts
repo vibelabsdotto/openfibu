@@ -53,12 +53,20 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       );
     }
     this.pool = new Pool({
-      connectionString: databaseUrl,
+      // `options` in the URL replaces the one below: join them there. The
+      // operator's own setting comes last and wins.
+      connectionString: databaseUrl.replace(
+        /([?&]options=)/,
+        '$1-c%20jit%3Doff%20',
+      ),
       // A page loads about ten views at once and each asks several questions.
       max: 20,
       // Opening a connection costs more than most queries.
       idleTimeoutMillis: 300_000,
       keepAlive: true,
+      // Compiling a long query takes 500 ms, running it 50 ms. The server
+      // decides by a cost estimate that shifts with the table statistics.
+      options: `-c jit=off ${process.env.PGOPTIONS ?? ''}`.trim(),
     });
     this.pool.on('error', () => {
       // Driver errors may contain credentials or application rows.
