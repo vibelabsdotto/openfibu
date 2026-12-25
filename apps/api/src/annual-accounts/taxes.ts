@@ -643,10 +643,10 @@ export function corporateTaxes(input: TaxInputs): TaxResult {
       code: 'trade_tax_rate',
       message: 'Der Hebesatz der Gemeinde fehlt.',
     });
-  else if (tradeRate < MINIMUM_TRADE_TAX_RATE)
+  else if (tradeRate < minimumTradeTaxRate(input.year))
     missing.push({
       code: 'trade_tax_rate_too_low',
-      message: 'Der Hebesatz beträgt mindestens 280 Prozent.',
+      message: `Der Hebesatz beträgt für ${input.year} mindestens ${minimumTradeTaxRate(input.year)} Prozent.`,
     });
   const fullEuros =
     input.year >= ROUNDED_TRADE_BASE.from && input.frozen_rules !== FIRST_RULES;
