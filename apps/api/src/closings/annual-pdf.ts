@@ -1098,7 +1098,10 @@ export function voucherPdf(
           number,
           p.new_accounts.find((a) => a.number === number)?.name ??
             (isCashClosing(c)
-              ? []
+              ? (c.body?.capital ?? []).map((x) => ({
+                  number: x.account,
+                  name: x.name,
+                }))
               : [
                   ...c.statements.assets,
                   ...c.statements.liabilities,
