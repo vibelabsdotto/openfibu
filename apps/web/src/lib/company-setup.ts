@@ -5,6 +5,7 @@ import {
   readCompanyPartners, readCompanyProfile, readLegalForms, type Activity, type CompanyPartner, type CompanyProfile, type LegalForm,
   type PartnerRole, type ProfitMethod, type TaxProperties,
 } from "./legal-forms"
+import { berlinToday } from "./periods"
 
 /**
  * Form state of the company profile, shared by the first setup and by
@@ -287,10 +288,15 @@ export async function companyRequest<T>(path: string, method: "GET" | "POST" | "
 export const useLegalForms = () =>
   useQuery({ queryKey: ["legal-forms"], queryFn: ({ signal }) => readLegalForms(signal), staleTime: Infinity, enabled: !import.meta.env.SSR })
 
+/** A date field reports every key press, so a year starts as 0002. */
+export const completeDate = (value: string) => /^[1-9]\d{3}-\d{2}-\d{2}$/.test(value)
+
 /** Recommendations for a legal form, computed by the API without writing. */
-export function useProfileDefaults(form: ProfileForm, today: string) {
-  const { legal_form, activity, profit_method, founded_on, vat_status } = form
-  const valid_from = founded_on > today ? founded_on : today
+export function useProfileDefaults(form: ProfileForm, day: string) {
+  const { legal_form, activity, profit_method, vat_status } = form
+  const founded_on = completeDate(form.founded_on) ? form.founded_on : ""
+  const start = completeDate(day) ? day : berlinToday()
+  const valid_from = founded_on > start ? founded_on : start
   return useQuery({
     queryKey: ["company", "profile-defaults", legal_form, activity, profit_method, founded_on, vat_status, valid_from],
     queryFn: ({ signal }) => previewProfile({ valid_from, legal_form, activity, profit_method, founded_on: founded_on || null, vat_status }, signal),
