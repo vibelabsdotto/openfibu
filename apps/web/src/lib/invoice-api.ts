@@ -1,4 +1,5 @@
 import {apiFetch} from "./changes"
+import { underWay } from "@/lib/in-order"
 import { useOwner } from "@/lib/use-session"
 import { readAuthSession } from "@/lib/sign-in"
 import {
@@ -149,7 +150,9 @@ export type DraftAttempt = {
 export function intentKey(userId: string, invoiceId?: string) {
   return `va-draft-write:${userId}:${invoiceId ?? "new"}`
 }
+/** A request nobody is waiting for any more; one that is still under way in this window is none. */
 export function readAttempt(key: string): DraftAttempt | null {
+  if (underWay(key)) return null
   const raw = sessionStorage.getItem(key)
   if (!raw) return null
   const value = JSON.parse(raw) as DraftAttempt

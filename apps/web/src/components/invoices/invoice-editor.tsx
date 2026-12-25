@@ -60,6 +60,7 @@ import {
 import { contactsQuery, invoiceList, invoicesPath } from "@/lib/queries";
 import { useResourceQuery } from "@/lib/resources";
 import { invoiceDraftAhead, useAhead } from "@/lib/ahead";
+import { claim, inOrder } from "@/lib/in-order";
 
 /** `aside`: the draft is being saved and already shows in the list. */
 export type EditorGuard = { dirty: boolean; locked: boolean; aside?: boolean };
@@ -233,6 +234,9 @@ function InvoiceForm({
     setBusy(true);
     setError(null);
     setIssues([]);
+    await inOrder(key, () => write(retry, repeatUpdate));
+  }
+  async function write(retry: boolean, repeatUpdate: boolean) {
     let sent = false,
       responded = false;
     try {
@@ -246,6 +250,13 @@ function InvoiceForm({
         )
           throw new Error(
             "Aktuelle Entwurfsversion fehlt. Bitte den Drawer schließen und die Rechnung neu öffnen.",
+          );
+        // The list shows the draft with the click; whatever fails from here on takes it back.
+        if (!sendAfterSave.current)
+          start(new AbortController(), [invoiceDraftAhead(owner, draftRow(), initial?.id)]);
+        if (sessionStorage.getItem(key) !== null)
+          throw new Error(
+            "Der vorige Entwurf ist noch nicht bestätigt. Bitte schließen, neu öffnen und ihn zuerst prüfen.",
           );
         await currentInvoiceOwner(userId, owner);
         value = {
@@ -264,9 +275,8 @@ function InvoiceForm({
           },
         };
         remember(value);
+        claim(key);
       }
-      if (!retry && !sendAfterSave.current)
-        start(new AbortController(), [invoiceDraftAhead(owner, draftRow(), initial?.id)]);
       await currentInvoiceOwner(userId, value.owner);
       if (retry && value.id && !repeatUpdate) {
         await confirm(value);

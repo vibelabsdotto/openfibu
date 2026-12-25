@@ -114,10 +114,12 @@ import {
 import {
   clearlyRejected,
   currentInvoiceOwner,
+  intentKey,
   invoiceError,
   invoiceRequest,
   useInvoiceOwner,
 } from "@/lib/invoice-api";
+import { useUnderWay } from "@/lib/in-order";
 import { invoiceQuery } from "@/lib/queries";
 import { useResourceQuery } from "@/lib/resources";
 
@@ -213,7 +215,9 @@ export function InvoiceDrawer({
   // A later answer replaces the shown invoice only while nothing is typed or running.
   // The editor saves against the version it was opened with, so it starts over with a new one.
   const [shown, setShown] = useState<Invoice | null>(null);
-  if (detail.data && detail.data !== shown && (shown?.id !== currentId || (!guard.dirty && !guard.locked && !editingQuote)))
+  // Opened again while its save is still running: wait for the saved state.
+  const saving = useUnderWay(intentKey(userId, currentId ?? undefined));
+  if (detail.data && detail.data !== shown && (shown?.id !== currentId ? !saving : !guard.dirty && !guard.locked && !editingQuote))
     setShown(detail.data);
   function show(saved: Invoice) {
     if (owner) client.setQueryData(invoiceQuery(owner, saved.id).queryKey, saved);

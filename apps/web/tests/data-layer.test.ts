@@ -1,6 +1,7 @@
 import { QueryClient } from "@tanstack/react-query"
 import { describe, expect, it } from "vitest"
 import { showAhead } from "@/lib/ahead"
+import { claim, inOrder, underWay } from "@/lib/in-order"
 import { affects } from "@/lib/changes"
 
 // A wrong answer here would show outdated figures without any error.
@@ -19,6 +20,7 @@ describe("which reads a write makes outdated", () => {
     ["/v1/tokens", "/v1/bookings/journal?page=1"],
     ["/v1/bookings", "/v1/users"],
     ["/v1/bookings", "/v1/legal-forms"],
+    ["/v1/invoices", "/v1/company-profile"],
   ])("%s leaves %s alone", (written, read) => expect(affects(written, read)).toBe(false))
 })
 
@@ -51,5 +53,25 @@ describe("a result shown before the write is confirmed", () => {
     client.clear()
     takeBack()
     expect(client.getQueryData(key)).toBeUndefined()
+  })
+})
+
+describe("writes that share one open request", () => {
+  it("run one after another and only count as unconfirmed once they ended without an answer", async () => {
+    const steps: string[] = []
+    let finish = () => {}
+    const first = inOrder("slot", async () => {
+      claim("slot")
+      await new Promise<void>((resolve) => { finish = resolve })
+      steps.push("first")
+      throw new Error("offline")
+    })
+    const second = inOrder("slot", async () => { steps.push(underWay("slot") ? "too early" : "second") })
+    expect(underWay("slot")).toBe(true)
+    finish()
+    await expect(first).rejects.toThrow("offline")
+    expect(underWay("slot")).toBe(false)
+    await second
+    expect(steps).toEqual(["first", "second"])
   })
 })

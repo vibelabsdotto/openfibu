@@ -6,7 +6,12 @@ const checkOnly = (path: string, body: RequestInit["body"]) =>
 
 /** Catalogues of the app itself. No write of a company changes them. */
 const catalogue = /^\/v1\/(legal-forms|asset-categories|ustva\/cases)\b/
-const taxCases = "/v1/bookings/tax-cases"
+/** Set by the company itself, never by its books. */
+const own: Record<string, RegExp> = {
+  "/v1/bookings/tax-cases": /^company-/,
+  "/v1/company-profile": /^(company-|contacts)/,
+  "/v1/banking/status": /^banking/,
+}
 const area = (path: string) => path.split(/[/?]/)[2]
 /** Areas whose writes reach only a few reads. Everything else touches the books, so every view reads again. */
 const reach: Record<string, string[]> = {
@@ -25,8 +30,7 @@ const apart = ["tokens", "users", "invitations"]
 export function affects(written: string, read: string) {
   if (catalogue.test(read)) return false
   const from = area(written), to = area(read)
-  // Which cases are offered follows from the company profile alone.
-  if (read === taxCases) return from.startsWith("company-")
+  if (own[read]) return own[read].test(from)
   if (from === "banking" && /^\/v1\/banking\/(imports|bookings)\b/.test(written)) return !apart.includes(to)
   return reach[from]?.includes(to) ?? !apart.includes(to)
 }
