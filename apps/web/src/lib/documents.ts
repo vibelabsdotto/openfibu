@@ -192,6 +192,10 @@ export function documentSize(bytes: number): string {
 export function hasDocumentOriginal(doc: DocumentRecord): boolean {
   return !!doc.filename && doc.bytes > 0 && !!doc.content_sha256
 }
+/** Only an unlinked receipt with its original: everything else is linked, not booked twice. */
+export function documentReadyToBook(doc: DocumentRecord): boolean {
+  return !doc.archived && doc.kind === "document" && hasDocumentOriginal(doc) && !doc.links.length
+}
 export function documentFileIssue(file: File): string | null {
   if (!file.size || file.size > MAX_DOCUMENT_UPLOAD_BYTES) return "Bitte eine nicht leere Datei mit höchstens 10 MB auswählen."
   if (!/\.(pdf|png|jpe?g|xml|txt|zip)$/i.test(file.name)) return "Unterstützt werden PDF, PNG, JPEG, XML, Text und ZIP."
