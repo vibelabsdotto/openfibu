@@ -137,7 +137,7 @@ export const verein: FormPage = {
     "Vier Bereiche, Kassenbericht, Rücklagen und Spendenbestätigungen: OpenFibu führt gemeinnützige Vereine von der Buchhaltung bis zu Jahresabschluss und Steuererklärung.",
   title: "Buchhaltung für Vereine, mit Kassenbericht und Spenden.",
   lede: "Gemeinnützige Vereine müssen ihr Geld nach Bereichen trennen und zeigen, wofür es da war. OpenFibu macht daraus einen klaren Ablauf fürs ganze Vereinsjahr.",
-  stepsTitle: "Vom Vereinskonto bis zur Mitgliederversammlung.",
+  stepsTitle: "Vom Vereinskonto bis zum Kassenbericht.",
   steps: [
     {
       title: "Bereiche zuordnen",
