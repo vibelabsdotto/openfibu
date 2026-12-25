@@ -60,9 +60,10 @@ export function evidenceStepsSql(tenant: string, ids: SQL): SQL {
     select t.id,case when t.generated then 'generated_source' else coalesce(v.status,'missing') end as status
     from evidence_target t left join evidence v on v.booking_id=t.id
   ), evidence_source as materialized (
-    select o.id from evidence_own o join bookings s on s.tenant_id=${tenant}::uuid and s.id=o.id
-    where o.id in (select source_id from evidence_wanted where tax_leg)
-      and case when o.status<>'missing' then booking_tax_components_valid(s) end
+    -- offset 0: check the tax rows of these sources only, not of every booking.
+    select q.id from (select s.id,s as source from evidence_own o join bookings s on s.tenant_id=${tenant}::uuid and s.id=o.id
+      where o.status<>'missing' and o.id in (select source_id from evidence_wanted where tax_leg) offset 0) q
+    where booking_tax_components_valid(q.source)
   ), evidence_status as materialized (
     select w.id,case when w.tax_leg and s.id is not null then 'generated_source' else o.status end as status
     from evidence_wanted w join evidence_own o on o.id=w.id left join evidence_source s on s.id=w.source_id

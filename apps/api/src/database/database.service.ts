@@ -52,7 +52,14 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
         'DATABASE_URL must be set (e.g. postgres://postgres@localhost:55436/vibeaccounting_dev) — see apps/api/.env.example',
       );
     }
-    this.pool = new Pool({ connectionString: databaseUrl });
+    this.pool = new Pool({
+      connectionString: databaseUrl,
+      // A page loads about ten views at once and each asks several questions.
+      max: 20,
+      // Opening a connection costs more than most queries.
+      idleTimeoutMillis: 300_000,
+      keepAlive: true,
+    });
     this.pool.on('error', () => {
       // Driver errors may contain credentials or application rows.
       this.logger.error('database_pool_error');
