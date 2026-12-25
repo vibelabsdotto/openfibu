@@ -30,11 +30,13 @@ export function corporateTaxRate(year: number): number {
 const SOLIDARITY_PERMILLE = 55;
 /** § 11 Abs. 2 GewStG, tenths of a per cent. */
 const TRADE_BASE_PERMILLE = 35;
-/** § 16 Abs. 4 GewStG. */
-export const MINIMUM_TRADE_TAX_RATE = 280;
+/** § 16 Abs. 4 GewStG: 280 per cent since 2027 (§ 36 Abs. 5b), 200 before. */
+export const minimumTradeTaxRate = (year: number): number =>
+  year >= 2027 ? 280 : 200;
 /** § 8 Nr. 1 GewStG. */
 const ADD_BACK_ALLOWANCE = 200_000 * EUR;
-/** Base amount of the minimum taxation. */
+/** Base amount of the minimum taxation and most that is carried back, § 10d
+ * EStG. */
 const LOSS_BASE = 1_000_000 * EUR;
 /** The share above the base amount is documented for these years only. */
 const CORPORATE_LOSS_SHARE = { from: 2024, to: 2027, percent: 70 };
@@ -513,7 +515,7 @@ export function corporateTaxes(input: TaxInputs): TaxResult {
       message:
         'Für dieses Jahr ist der Verlustabzug über 1 Mio. € noch nicht hinterlegt.',
     });
-  const carryback =
+  const requested =
     corporateLoss === 0 || input.founding_year
       ? 0
       : known(
@@ -522,8 +524,15 @@ export function corporateTaxes(input: TaxInputs): TaxResult {
           'Soll der Verlust ins Vorjahr zurückgetragen werden?',
           corporateLoss,
         );
-  if (carryback < 0 || carryback > corporateLoss)
-    throw new RangeError('loss_carryback_out_of_range');
+  const carryback = Math.min(Math.max(0, requested), corporateLoss, LOSS_BASE);
+  // The loss changes with every booking, the answer does not.
+  if (carryback !== requested)
+    missing.push({
+      code: 'corporate_loss_carryback',
+      message:
+        'Der angegebene Rücktrag passt nicht zum Verlust. Möglich ist höchstens der Verlust des Jahres, bis 1 Mio. €.',
+      amount: Math.min(corporateLoss, LOSS_BASE),
+    });
   const beforeAllowance = Math.max(0, afterDonations - corporateUse.used);
   // § 24 KStG: at most the income itself.
   const corporateAllowance = Math.min(
