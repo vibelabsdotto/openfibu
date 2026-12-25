@@ -230,7 +230,7 @@ export function KontierungTaxFields({ value, derived, catalog, postingKind, disa
   const setContext = (key: string, next: string) => onChange({ context: { ...value.context, [key]: next } })
   return <FieldSet className="min-w-0">
     <FieldLegend>Steuer</FieldLegend>
-    <FieldGroup className="grid gap-4 @md/field-group:grid-cols-2">
+    <FieldGroup className="grid grid-cols-1 gap-4 @md/field-group:grid-cols-2">
       <Field className="@md/field-group:col-span-2"><FieldLabel>Steuerfall</FieldLabel>
         <BookkeepingSelect label="Steuerfall" disabled={disabled || !catalog} value={value.taxCategory} options={caseOptions} onChange={(taxCategory) => onChange({ taxCategory, taxSubcase: "" })} />
         {selected && !selected.support.posting && <FieldDescription>Diesen Steuerfall kann OpenFibu erfassen, aber noch nicht buchen. Speichern bleibt gesperrt.</FieldDescription>}

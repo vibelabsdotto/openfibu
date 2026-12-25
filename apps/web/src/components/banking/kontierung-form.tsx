@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react"
 import { ChevronDownIcon, LightbulbIcon, RefreshCwIcon } from "lucide-react"
+import { AccountField } from "@/components/bookkeeping/account-field"
 import { BookkeepingDrawer, BookkeepingSelect } from "@/components/bookkeeping/bookkeeping-shared"
 import { useBookkeepingResource } from "@/components/bookkeeping/use-bookkeeping-resource"
 import { SphereSelect } from "@/components/nonprofit/sphere-field"
@@ -230,7 +231,7 @@ export function KontierungForm({ owner, row, suggestion, opener, onSaved, onClos
     })
   }
   const disabled = busy || !!pending || !storageReady
-  const accountOptions = [{ value: "", label: accounts.loading ? "Konten werden geladen" : "Konto wählen" }, ...(accounts.data ?? []).map((account) => ({ value: account.id, label: `${account.number} ${account.name}` }))]
+  const accountsBlocked = disabled || accounts.loading || !!accounts.error
   const suggestedAccount = suggestion?.coa_id ? accountById(suggestion.coa_id) : undefined
   const canSave = !!current?.preview.can_save && !!current.preview.draft && !previewLoading
   const preview = (current ?? shown)?.preview ?? null
@@ -266,9 +267,9 @@ export function KontierungForm({ owner, row, suggestion, opener, onSaved, onClos
       <FieldGroup>
         <FieldSet className="min-w-0">
           <FieldLegend>Konten und Betrag</FieldLegend>
-          <FieldGroup className="grid gap-4 @md/field-group:grid-cols-2">
-            <Field><FieldLabel>Sollkonto</FieldLabel><BookkeepingSelect label="Sollkonto" value={form.coaId} disabled={disabled || accounts.loading || !!accounts.error} options={accountOptions} onChange={(coaId) => change({ coaId })} /><FieldDescription>{row.amount > 0 ? "Zufluss: Bankkonto im Soll." : "Konto des Geschäftsvorfalls."}</FieldDescription></Field>
-            <Field><FieldLabel>Habenkonto</FieldLabel><BookkeepingSelect label="Habenkonto" value={form.counterCoaId} disabled={disabled || accounts.loading || !!accounts.error} options={accountOptions} onChange={(counterCoaId) => change({ counterCoaId })} /><FieldDescription>{row.amount < 0 ? "Abfluss: Bankkonto im Haben." : "Konto des Geschäftsvorfalls."}</FieldDescription></Field>
+          <FieldGroup className="grid grid-cols-1 gap-4 @md/field-group:grid-cols-2">
+            <AccountField label="Sollkonto" description={row.amount > 0 ? "Zufluss: Bankkonto im Soll." : "Konto des Geschäftsvorfalls."} accounts={accounts.data ?? []} value={form.coaId} disabled={accountsBlocked} onChange={(coaId) => change({ coaId })} />
+            <AccountField label="Habenkonto" description={row.amount < 0 ? "Abfluss: Bankkonto im Haben." : "Konto des Geschäftsvorfalls."} accounts={accounts.data ?? []} value={form.counterCoaId} disabled={accountsBlocked} onChange={(counterCoaId) => change({ counterCoaId })} />
             <Field><FieldLabel htmlFor="kontierung-amount">Betrag vom Umsatz (EUR)</FieldLabel><Input id="kontierung-amount" disabled={disabled} inputMode="decimal" value={form.amount} onChange={(event) => change({ amount: event.target.value })} /><FieldDescription>{postingKind === "payment" ? "" : "Brutto wie auf dem Konto, die Steuer wird herausgerechnet. "}Noch offen: {formatMoney(Math.abs(row.remainder), row.currency)}.</FieldDescription></Field>
             <Field><FieldLabel htmlFor="kontierung-booking-date">Buchungsdatum</FieldLabel><Input id="kontierung-booking-date" type="date" disabled={disabled} value={form.bookingDate} onChange={(event) => change({ bookingDate: event.target.value })} /></Field>
             {askKind && <Field className="@md/field-group:col-span-2"><FieldLabel>Buchungsart</FieldLabel><BookkeepingSelect label="Buchungsart" value={form.postingKind} disabled={disabled} options={[{ value: "manual", label: "Geschäftsvorfall mit Steuerangaben" }, { value: "payment", label: "Reine Zahlung ohne Steuer" }]} onChange={(value) => change({ postingKind: value as PostingKind })} /><FieldDescription>Reine Zahlung nur zwischen Bank und Geldtransit, Verbindlichkeit oder Personenkonto.</FieldDescription></Field>}
