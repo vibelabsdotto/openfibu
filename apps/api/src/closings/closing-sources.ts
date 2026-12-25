@@ -1,8 +1,5 @@
 import { sql } from 'drizzle-orm';
-import {
-  bankLifecycleSql,
-  evidenceStatusSql,
-} from '../bookings/booking-states';
+import { bookingStatesSql } from '../bookings/booking-states';
 import type { DbExecutor } from '../common/audit';
 import { tenantId } from '../common/tenant';
 import type { FiscalYear } from '../legal-forms/profile';
@@ -53,10 +50,8 @@ export async function closingCaptureSources<T>(
     SELECT e.id,e.reversed_by FROM bookings e WHERE e.tenant_id=${tenant} AND ${workflowRecordFilter('booking', sql`e.id`)} AND e.parent_booking_id IN (SELECT id FROM relevant WHERE type='bank')
     UNION
     SELECT r.id,r.reversed_by FROM bookings r JOIN allocation_family f ON r.id=f.reversed_by WHERE r.tenant_id=${tenant}
-  ), lifecycles AS MATERIALIZED (
-    SELECT * FROM ${bankLifecycleSql(tenantId(), sql`SELECT id FROM relevant`, until)} l
-  ), evidence AS MATERIALIZED (
-    SELECT * FROM ${evidenceStatusSql(tenantId(), sql`SELECT id FROM relevant`)} s
+  ), states AS MATERIALIZED (
+    SELECT * FROM ${bookingStatesSql(tenantId(), sql`SELECT id FROM relevant`, until)} s
   )
   SELECT jsonb_build_object(
     'lifecycle_version','bank-source-v2',
@@ -64,13 +59,13 @@ export async function closingCaptureSources<T>(
     'allocation_inputs',COALESCE((SELECT jsonb_agg(to_jsonb(e) ORDER BY e.id) FROM bookings e WHERE e.tenant_id=${tenant} AND
       e.id IN (SELECT id FROM allocation_family)),'[]'::jsonb),
     'bank_lifecycles',COALESCE((SELECT jsonb_agg(jsonb_build_object('booking_id',l.id,'allocation_status',l.allocation_status,'journal_status',l.journal_status) ORDER BY l.id)
-      FROM lifecycles l),'[]'::jsonb),
+      FROM states l WHERE l.allocation_status IS NOT NULL),'[]'::jsonb),
     'bookings',COALESCE((SELECT jsonb_agg(journal_booking_json(b) ORDER BY b.id) FROM relevant b),'[]'::jsonb),
     'policies',COALESCE((SELECT jsonb_agg(to_jsonb(p) ORDER BY p.created_at,p.id) FROM booking_capture_policies p WHERE p.tenant_id=${tenant}),'[]'::jsonb),
     'reviews',COALESCE((SELECT jsonb_agg(to_jsonb(e)-'content_base64' ORDER BY e.reviewed_at,e.id)
       FROM booking_evidence e WHERE e.tenant_id=${tenant} AND e.booking_id IN (SELECT id FROM relevant)),'[]'::jsonb),
-    'approval_blocking_ids',COALESCE((SELECT jsonb_agg(b.id ORDER BY b.id) FROM relevant b JOIN evidence s ON s.id=b.id LEFT JOIN lifecycles l ON l.id=b.id
-      WHERE (b.type='entry' AND b.status IN ('draft')) OR s.status='missing' OR l.journal_status<>'posted'),'[]'::jsonb)) as capture`);
+    'approval_blocking_ids',COALESCE((SELECT jsonb_agg(b.id ORDER BY b.id) FROM relevant b JOIN states s ON s.id=b.id
+      WHERE (b.type='entry' AND b.status IN ('draft')) OR s.evidence_status='missing' OR s.journal_status<>'posted'),'[]'::jsonb)) as capture`);
   return (result.rows[0] as { capture: T }).capture;
 }
 

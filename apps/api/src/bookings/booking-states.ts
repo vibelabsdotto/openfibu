@@ -85,10 +85,24 @@ export function evidenceStatusSql(tenant: string, ids: SQL): SQL {
  * journal dates of the allocation. The same rules as in the database function,
  * in the same order.
  */
-export function bankLifecycleSql(
+export const bankLifecycleSql = (
   tenant: string,
   ids: SQL,
   cutoff: string | null = null,
+): SQL => statesSql(tenant, ids, cutoff, false);
+
+/** The same rows, plus one with only `evidence_status` for every entry. */
+export const bookingStatesSql = (
+  tenant: string,
+  ids: SQL,
+  cutoff: string | null = null,
+): SQL => statesSql(tenant, ids, cutoff, true);
+
+function statesSql(
+  tenant: string,
+  ids: SQL,
+  cutoff: string | null,
+  entries: boolean,
 ): SQL {
   const active = (id: SQL) =>
     sql`not exists(select 1 from workflow_removals wr where wr.tenant_id=${tenant}::uuid and wr.entity_kind='booking' and wr.entity_id=${id} and wr.restored_at is null)`;
@@ -146,7 +160,8 @@ export function bankLifecycleSql(
     from family f join bank b on b.id=f.bank_id join bookings e on e.tenant_id=b.tenant_id and e.id=f.node_id
   ), ${evidenceStepsSql(
     tenant,
-    sql`select id from bank union select id from evaluated where posted_status`,
+    sql`select id from bank union select id from evaluated where posted_status
+      ${entries ? sql`union (${ids})` : sql``}`,
   )}, roots as (
     select v.bank_id,v.root_id,coalesce(sum(v.effect+v.tax_effect) filter(where v.included),0) as effect,
       coalesce(sum(v.effect) filter(where v.included and v.valid and v.posted),0) as posted_effect,
@@ -176,7 +191,13 @@ export function bankLifecycleSql(
     case when st.complete and st.journal_complete and es.status<>'missing' then 'posted'
       when st.posted>0 then 'partial' else 'unposted' end as journal_status,
     es.status as evidence_status
-  from state st join evidence_status es on es.id=st.id)`;
+  from state st join evidence_status es on es.id=st.id
+  ${
+    entries
+      ? sql`union all select es.id,null,null,es.status from evidence_status es
+    where es.id in (${ids}) and es.id not in (select id from bank)`
+      : sql``
+  })`;
 }
 
 /** Sets `bank_lifecycle` on the bank heads among the rows; entries have none. */

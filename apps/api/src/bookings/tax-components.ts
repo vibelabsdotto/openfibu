@@ -78,20 +78,8 @@ async function readSources(
 /** Read-only, no locks and no guessed accounts. Only the persisted same-tenant
  * source is authoritative; supplied display/account metadata is never trusted.
  * Evidence and period admission remain the transaction-bound posting gate's job.
+ * The caller already knows the bookings to be active.
  */
-export async function inspectTaxComponents(
-  tx: DbExecutor,
-  tenant: string,
-  source: Source,
-): Promise<TaxComponentInspection> {
-  await assertWorkflowRecordActive(tx, 'booking', source.id);
-  const [inspection] = (
-    await inspectActiveTaxComponents(tx, tenant, [source.id])
-  ).values();
-  return inspection;
-}
-
-/** The same decision for many bookings the caller already knows to be active. */
 export async function inspectActiveTaxComponents(
   tx: DbExecutor,
   tenant: string,
@@ -173,7 +161,7 @@ export async function inspectActiveTaxComponents(
 }
 
 /** Preview-only: accept a draft source whose lock-time component plan is clean.
- * Persisted legs materialize at lock; the same `inspectTaxComponents` planner
+ * Persisted legs materialize at lock; the same `inspectActiveTaxComponents` planner
  * that gates `inspectPosting` decides. Genuinely broken drafts stay invalid
  * (blocker, excluded from totals). Never throws: fail closed.
  */

@@ -11,7 +11,7 @@ import { currentTenant } from './tenant';
 import { textArray } from './sql-arrays';
 import { ordinaryAdvanceEvidence } from './invoice-source-evidence';
 import {
-  bankLifecycleSql,
+  bookingStatesSql,
   bookingSnapshotSql,
   evidenceStatusSql,
   type BankLifecycle,
@@ -197,13 +197,21 @@ const plusDays = (value: string, days: number) =>
   new Date(Date.parse(value + 'T00:00:00Z') + days * 86400000)
     .toISOString()
     .slice(0, 10);
-const localDay = (value: Date | string, timezone: string) =>
-  new Intl.DateTimeFormat('en-CA', {
-    timeZone: timezone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(new Date(value));
+/** Building a formatter costs far more than using it. */
+const dayFormats = new Map<string, Intl.DateTimeFormat>();
+const localDay = (value: Date | string, timezone: string) => {
+  let format = dayFormats.get(timezone);
+  if (!format) {
+    format = new Intl.DateTimeFormat('en-CA', {
+      timeZone: timezone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    });
+    dayFormats.set(timezone, format);
+  }
+  return format.format(new Date(value));
+};
 
 /** The review names the document with its hash and size. The document can
  * then neither change nor be deleted. */
@@ -482,18 +490,20 @@ export async function bookingControls(
   const asOf = iso((asOfResult.rows[0] as { as_of: Date | string }).as_of);
   const result = await tx.execute(sql`with active as materialized (
       select a.id from bookings a where a.tenant_id=${tenant} and not exists(select 1 from workflow_removals wr
-        where wr.tenant_id=a.tenant_id and wr.entity_kind='booking' and wr.entity_id=a.id and wr.restored_at is null))
+        where wr.tenant_id=a.tenant_id and wr.entity_kind='booking' and wr.entity_id=a.id and wr.restored_at is null)
+    ), cash as materialized (
+      select ba.id as bank_account_id,a.id as coa_id from bank_accounts ba
+        left join chart_of_accounts a on a.tenant_id=ba.tenant_id and a.number=ba.skr_account
+        where ba.tenant_id=${tenant} and ba.is_cash)
     select b.id,b.type,b.status,b.booking_date,b.created_at,b.coa_id,b.counter_coa_id,
-    jsonb_build_object('allocation_status',life.allocation_status,'journal_status',life.journal_status) as bank_lifecycle,
-    exists(select 1 from bank_accounts ba where ba.tenant_id=b.tenant_id and ba.is_cash and
-      (ba.id=b.bank_account_id or exists(select 1 from chart_of_accounts a where a.tenant_id=b.tenant_id and a.number=ba.skr_account and a.id in (b.coa_id,b.counter_coa_id)))) as mapped_cash,
-    posting.occurred_at as posted_at,evidence.status as evidence_status,cap.occurred_at as captured_at,cap.source_date,
+    jsonb_build_object('allocation_status',states.allocation_status,'journal_status',states.journal_status) as bank_lifecycle,
+    exists(select 1 from cash where cash.bank_account_id=b.bank_account_id or cash.coa_id in (b.coa_id,b.counter_coa_id)) as mapped_cash,
+    posting.occurred_at as posted_at,states.evidence_status,cap.occurred_at as captured_at,cap.source_date,
     (select max(e.reviewed_at) from booking_evidence e where e.tenant_id=b.tenant_id and e.booking_id=b.id and e.kind='capture_review' and e.booking_snapshot=${bookingSnapshotSql(sql`b`)} and booking_evidence_valid(e)) as review_at,
     (select to_jsonb(p) from booking_capture_policies p where p.tenant_id=b.tenant_id and p.created_at<=cap.occurred_at order by p.created_at desc,p.id desc limit 1) as policy,
     (select to_jsonb(p) from booking_capture_policies p where p.tenant_id=b.tenant_id order by p.created_at,p.id limit 1) as retrospective_policy
     from bookings b join active on active.id=b.id
-    join ${evidenceStatusSql(tenant, sql`select id from active`)} evidence on evidence.id=b.id
-    left join ${bankLifecycleSql(tenant, sql`select id from active`, cutoff)} life on life.id=b.id
+    join ${bookingStatesSql(tenant, sql`select id from active`, cutoff)} states on states.id=b.id
     left join lateral(select a.occurred_at,a.after->>'booking_date' as source_date from audit_events a where a.tenant_id=b.tenant_id and a.entity_id=b.id and a.action='booking.db.insert' order by a.occurred_at,a.id limit 1) cap on true
     left join lateral(select a.occurred_at from audit_events a where a.tenant_id=b.tenant_id and a.entity_id=b.id and
       ((a.action='booking.db.insert' and a.after->>'status'='posted') or (a.action='booking.db.update' and a.before->>'status'='draft' and a.after->>'status'='posted'))
@@ -614,7 +624,9 @@ export async function bookingControls(
             )
           ? warnings
           : blockers;
-      target.set(code, [...(target.get(code) ?? []), row.id]);
+      const ids = target.get(code);
+      if (ids) ids.push(row.id);
+      else target.set(code, [row.id]);
     }
   }
   const actions: Record<string, string> = {
