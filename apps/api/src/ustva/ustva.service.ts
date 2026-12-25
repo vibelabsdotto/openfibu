@@ -154,19 +154,44 @@ export class UstvaService {
     method: string,
     includeDrafts = false,
   ): Promise<UstvaSums> {
-    // Späteres Jahr ohne amtliches Muster: ausdrücklich gesperrt (409), keine Werte.
-    assertUstvaFormYear(period);
-    const match = /^2026-(?:(0[1-9]|1[0-2])|Q([1-4]))$/.exec(period);
-    if (!match)
-      throw new BadRequestException({
-        error: 'bad_period',
-        supported_schema: '2026',
-      });
+    const [sums] = await this.previews([period], method, includeDrafts);
+    return sums;
+  }
+
+  /** `preview` für mehrere Zeiträume aus einem Lesen des Journals. */
+  async previews(
+    periods: readonly string[],
+    method: string,
+    includeDrafts = false,
+  ): Promise<UstvaSums[]> {
+    const ranges = periods.map((period) => {
+      // Späteres Jahr ohne amtliches Muster: ausdrücklich gesperrt (409), keine Werte.
+      assertUstvaFormYear(period);
+      const match = /^2026-(?:(0[1-9]|1[0-2])|Q([1-4]))$/.exec(period);
+      if (!match)
+        throw new BadRequestException({
+          error: 'bad_period',
+          supported_schema: '2026',
+        });
+      const month = match[1]
+        ? Number(match[1])
+        : (Number(match[2]) - 1) * 3 + 1;
+      const length = match[1] ? 1 : 3;
+      return {
+        period,
+        from: `2026-${String(month).padStart(2, '0')}-01`,
+        to: new Date(Date.UTC(2026, month - 1 + length, 0))
+          .toISOString()
+          .slice(0, 10),
+      };
+    });
     if (method !== 'soll' && method !== 'ist')
       throw new BadRequestException({ error: 'bad_tax_method' });
-    const month = match[1] ? Number(match[1]) : (Number(match[2]) - 1) * 3 + 1;
-    const from = `2026-${String(month).padStart(2, '0')}-01`;
-    const length = match[1] ? 1 : 3;
+    const first = ranges.map((r) => r.from).sort()[0];
+    const last = ranges
+      .map((r) => r.to)
+      .sort()
+      .at(-1)!;
     const tid = tenantId();
     const journalStatuses = includeDrafts
       ? sql`('posted','reversed','draft')`
@@ -214,8 +239,7 @@ export class UstvaService {
         left join invoices i on i.tenant_id = b.tenant_id and i.id = b.invoice_id
           and b.posting_kind like 'invoice-%'
         where b.tenant_id = ${tid} and b.type = 'entry' and b.status in ${journalStatuses} ${draftGuard(sql`b.status`, sql`b.id`)}
-          and coalesce(b.tax_date, b.booking_date) >= ${from}::date
-          and coalesce(b.tax_date, b.booking_date) < (${from}::date + ${length} * interval '1 month')::date
+          and coalesce(b.tax_date, b.booking_date) between ${first}::date and ${last}::date
         order by b.id`,
     );
     await resolveNoVatComponentValidity(
@@ -261,17 +285,34 @@ export class UstvaService {
       tid,
       includeDrafts,
     );
-    const resultTotals = aggregateUstva(
-      await attachTaxCaseEvidence(
-        this.databaseService.db,
-        adjusted,
-        tid,
-        includeDrafts,
-      ),
-      period,
-      method,
+    const sources = await attachTaxCaseEvidence(
+      this.databaseService.db,
+      adjusted,
       tid,
+      includeDrafts,
     );
+    const sums: UstvaSums[] = [];
+    for (const range of ranges)
+      sums.push(
+        await this.sums(
+          sources.filter((row) => {
+            const date = row.tax_date ?? row.booking_date ?? '';
+            return date >= range.from && date <= range.to;
+          }),
+          range,
+          method,
+        ),
+      );
+    return sums;
+  }
+
+  private async sums(
+    rows: UstvaInput[],
+    { period, from, to }: { period: string; from: string; to: string },
+    method: 'soll' | 'ist',
+  ): Promise<UstvaSums> {
+    const tid = tenantId();
+    const resultTotals = aggregateUstva(rows, period, method, tid);
     for (const row of rows) {
       if (row.tax_components_valid === false)
         resultTotals.blocking_issues.push({
@@ -281,9 +322,6 @@ export class UstvaService {
     }
     if (rows.some((row) => row.tax_components_valid === false))
       resultTotals.warn.push('tax_component_provenance_invalid');
-    const to = new Date(Date.UTC(2026, month - 1 + length, 0))
-      .toISOString()
-      .slice(0, 10);
     const monthly = await readMonthlyTaxReport(
       this.databaseService.db,
       { tenant_id: tid, actor: currentTenant().email },
