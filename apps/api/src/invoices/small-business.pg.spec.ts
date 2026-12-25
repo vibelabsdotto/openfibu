@@ -4,20 +4,18 @@ import { join } from 'node:path';
 
 import type { AuthContext } from '../auth/auth.types';
 import { runWithTenant } from '../common/tenant';
-import { DatabaseService } from '../database/database.service';
-import { loadMigrationLineages } from '../database/migration-lineage';
+import type { DatabaseService } from '../database/database.service';
+import { openTestSchema } from '../database/pg-schema.testing';
 import { UstvaService } from '../ustva/ustva.service';
 import { LegalFormsService } from '../legal-forms/legal-forms.service';
 import { EuerService } from '../euer/euer.service';
 import { seedInvoiceParty } from './invoice-fixtures.testing';
 import { InvoicesService } from './invoices.service';
-import { devTestDatabaseUrl } from '../database/testing/dev-database';
 
 /** Quote, invoice, payment and cancellation of a small business (§ 19 UStG)
  * through the real services, SQL and migrations in a test-owned schema. */
 describe('small business invoice on PostgreSQL', () => {
-  const schema = 'small_biz_' + randomUUID().replaceAll('-', '');
-  let admin: DatabaseService;
+  let close: () => Promise<void>;
   let db: DatabaseService;
   let invoices: InvoicesService;
   let ustva: UstvaService;
@@ -26,25 +24,7 @@ describe('small business invoice on PostgreSQL', () => {
   let seller: string;
 
   beforeAll(async () => {
-    const target = devTestDatabaseUrl();
-    admin = new DatabaseService(target);
-    await admin.check();
-    await admin.pool.query(`CREATE SCHEMA "${schema}"`);
-    const url = new URL(target);
-    url.searchParams.set('options', `-c search_path=${schema}`);
-    db = new DatabaseService(url.toString());
-    // The fresh lineage in journal order, exactly as the migrator applies it
-    // to an empty database. Only this schema is written.
-    const fresh = loadMigrationLineages(db.resolveMigrationDirectory()).find(
-      (lineage) => lineage.name === 'fresh',
-    );
-    for (const file of fresh!.files)
-      await db.pool.query(
-        file.sql
-          .replaceAll('"public".', `"${schema}".`)
-          .replace(/(?<![\w"])public\./g, `"${schema}".`)
-          .replaceAll("search_path TO 'public'", `search_path TO '${schema}'`),
-      );
+    ({ db, close } = await openTestSchema('small_biz'));
     invoices = new InvoicesService(db);
     ustva = new UstvaService(db);
     const tenant = randomUUID();
@@ -96,13 +76,7 @@ describe('small business invoice on PostgreSQL', () => {
     });
   }, 120000);
 
-  afterAll(async () => {
-    await db?.onModuleDestroy();
-    if (admin) {
-      await admin.pool.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
-      await admin.onModuleDestroy();
-    }
-  });
+  afterAll(async () => close?.());
 
   const as = <T>(fn: () => Promise<T>) => runWithTenant(owner, fn);
   const actor = 'owner@synthetic.invalid';

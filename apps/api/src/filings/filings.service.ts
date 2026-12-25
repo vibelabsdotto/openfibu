@@ -7,8 +7,8 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
-import { createHash, randomUUID } from 'node:crypto';
-import { readDocumentOriginal } from '../documents/document-storage';
+import { randomUUID } from 'node:crypto';
+import { documentReady } from '../documents/stored-files';
 import { DatabaseService } from '../database/database.service';
 import type { DbExecutor } from '../common/audit';
 import { currentTenant, tenantId } from '../common/tenant';
@@ -20,6 +20,8 @@ import {
 } from '../common/workflow-removal';
 import { UstvaService } from '../ustva/ustva.service';
 import type { UstvaSums } from '../common/tax';
+import { withoutFiles } from '../common/without-files';
+import { monthlyReportHash } from '../invoices/monthly-services/reporting';
 import type {
   CreateFilingDto,
   CreateFilingEventDto,
@@ -74,6 +76,23 @@ function record(row: StoredRecord): FilingRecord {
     status: events.at(-1)?.type ?? 'prepared',
     external_acceptance_verified: false,
   };
+}
+
+/** Versions from before 0080 with monthly services carry whole files inside, so
+ * their hash differs although nothing changed. */
+function sameWithoutFiles(current: UstvaSums, stored: UstvaSums): boolean {
+  const facts = (sums: UstvaSums) => {
+    const { snapshot_hash: _hash, ...rest } = withoutFiles(sums);
+    void _hash;
+    return monthlyReportHash({
+      ...rest,
+      monthly_services: rest.monthly_services && {
+        ...rest.monthly_services,
+        snapshot_hash: undefined,
+      },
+    });
+  };
+  return !!stored.monthly_services && facts(current) === facts(stored);
 }
 
 @Injectable()
@@ -193,7 +212,10 @@ export class FilingsService {
         if ((await this.latestId(tx, filing.kind, filing.period)) !== id)
           throw new ConflictException({ error: 'filing_stale' });
         const current = await this.preview(tx, filing.period, filing.method);
-        if (current.snapshot_hash !== filing.snapshot_hash)
+        if (
+          current.snapshot_hash !== filing.snapshot_hash &&
+          !sameWithoutFiles(current, filing.snapshot)
+        )
           throw new ConflictException({ error: 'filing_stale' });
         if (current.blocking_issues.length)
           throw new ConflictException({ error: 'filing_blocked' });
@@ -295,28 +317,8 @@ export class FilingsService {
       throw invalid();
     if (Number(doc.bytes) > MAX_EVIDENCE_BYTES)
       throw new HttpException({ error: 'payload_too_large' }, 413);
-    const content = await readDocumentOriginal(
-      doc.path,
-      tenantId(),
-      MAX_EVIDENCE_BYTES,
-    ).catch((error: unknown) => {
-      if (error instanceof HttpException && error.getStatus() === 413)
-        throw error;
-      if (
-        error instanceof RangeError ||
-        (error as { code?: string })?.code === 'document_original_too_large'
-      )
-        throw new HttpException({ error: 'payload_too_large' }, 413);
-      throw invalid();
-    });
-    const digest = createHash('sha256').update(content).digest('hex');
-    if (
-      content.length < 1 ||
-      content.length !== Number(doc.bytes) ||
-      digest !== doc.content_sha256
-    )
-      throw invalid();
-    return { hash: digest, bytes: content.length };
+    if (!documentReady(doc)) throw invalid();
+    return { hash: doc.content_sha256, bytes: Number(doc.bytes) };
   }
 
   private async mutate<T>(

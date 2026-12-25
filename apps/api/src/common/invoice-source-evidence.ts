@@ -1,5 +1,4 @@
 import { sql } from 'drizzle-orm';
-import { createHash } from 'node:crypto';
 import type { BookingEvidenceDb } from './booking-evidence';
 import { textArray } from './sql-arrays';
 import {
@@ -7,23 +6,15 @@ import {
   isEuReverseCharge,
 } from '../invoices/pdf-invoice-policy';
 
-/** Validate archived bytes using the same-tenant original's explicit format.
- * A correction has no independent format fields; null XML alone is not consent. */
+/** The invoice or correction was issued with the files its format needs. A
+ * correction has no format fields of its own; a missing XML alone is not consent. */
 export function validInvoiceOriginal(
   row: Record<string, unknown>,
   original: Record<string, unknown> = row,
 ): boolean {
   if (row.tenant_id !== original.tenant_id) return false;
   if (row !== original && row.original_invoice_id !== original.id) return false;
-  const pdf =
-    typeof row.finalized_pdf_b64 === 'string'
-      ? Buffer.from(row.finalized_pdf_b64, 'base64')
-      : Buffer.alloc(0);
-  if (
-    !pdf.length ||
-    createHash('sha256').update(pdf).digest('hex') !== row.pdf_sha256
-  )
-    return false;
+  if (typeof row.pdf_sha256 !== 'string') return false;
   if (original.invoice_format === 'pdf')
     return (
       original.document_type === 'invoice' &&
@@ -32,17 +23,9 @@ export function validInvoiceOriginal(
         (original.pdf_business_case === EU_REVERSE_CHARGE &&
           original.pdf_recipient_consent === false &&
           isEuReverseCharge(original))) &&
-      row.finalized_xml === null &&
       row.xml_sha256 === null
     );
-  const xml =
-    typeof row.finalized_xml === 'string'
-      ? Buffer.from(row.finalized_xml, 'utf8')
-      : Buffer.alloc(0);
-  return (
-    !!xml.length &&
-    createHash('sha256').update(xml).digest('hex') === row.xml_sha256
-  );
+  return typeof row.xml_sha256 === 'string';
 }
 
 export interface OrdinaryAdvanceEvidence {
@@ -60,7 +43,7 @@ export async function ordinaryAdvanceEvidence(
   bookingIds: readonly string[] | null = null,
 ): Promise<Map<string, OrdinaryAdvanceEvidence>> {
   const result =
-    await tx.execute(sql`select b.id as booking_id,b.invoice_id,b.invoice_payment_id,to_jsonb(i) as original
+    await tx.execute(sql`select b.id as booking_id,b.invoice_id,b.invoice_payment_id,to_jsonb(i)-array['finalized_pdf_b64','finalized_xml'] as original
     from bookings b
     join invoices i on i.tenant_id=b.tenant_id and i.id=b.invoice_id and i.status<>'draft'
     join invoice_payments p on p.tenant_id=b.tenant_id and p.id=b.invoice_payment_id and p.invoice_id=b.invoice_id

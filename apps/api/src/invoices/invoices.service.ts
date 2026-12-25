@@ -4,11 +4,17 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { getTableColumns, sql } from 'drizzle-orm';
+import { sql } from 'drizzle-orm';
 import { textArray } from '../common/sql-arrays';
 import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { readDocumentOriginal } from '../documents/document-storage';
+import {
+  documentReady,
+  openIssuedFile,
+  recordFiles,
+  storeFile,
+} from '../documents/stored-files';
+import { columnsExcept } from '../common/sql-columns';
 import { DocumentsService } from '../documents/documents.service';
 import { emailConfig } from '../common/ses';
 import {
@@ -67,7 +73,10 @@ import {
   EMAIL_RE,
 } from '../emails/email-policy';
 import type { bookings } from '../db/ledger';
-import { invoices as invoicesTable } from '../db/sales';
+import {
+  invoiceCorrections as correctionsTable,
+  invoices as invoicesTable,
+} from '../db/sales';
 import {
   formatPlain,
   rateToPct,
@@ -120,7 +129,8 @@ import { findPaymentMatches, type PaymentMatch } from './payment-matching';
 import {
   invoiceAttachmentFile,
   readInvoiceAttachmentsFor,
-  verifiedInvoiceAttachments,
+  checkedInvoiceAttachments,
+  invoiceAttachmentFiles,
   type InvoiceAttachment,
 } from './invoice-attachments';
 import {
@@ -329,8 +339,6 @@ export interface InvoiceShape extends Partial<
   tax_completion_status?: TaxCompletionStatus;
   delivery_status?: InvoiceDeliveryStatus;
   delivery_attempt?: InvoiceSendAttempt | null;
-  finalized_xml: string | null;
-  finalized_pdf_b64: string | null;
   xml_sha256: string | null;
   pdf_sha256: string | null;
   notes: string;
@@ -363,8 +371,6 @@ interface CorrectionRow {
   net_total: string;
   tax_total: string;
   gross_total: string;
-  finalized_xml: string | null;
-  finalized_pdf_b64: string;
   xml_sha256: string | null;
   pdf_sha256: string;
 }
@@ -413,8 +419,6 @@ interface InvoiceRow {
   tax_completion_status?: TaxCompletionStatus;
   delivery_status?: InvoiceDeliveryStatus;
   delivery_attempt?: InvoiceSendAttempt | null;
-  finalized_xml: string | null;
-  finalized_pdf_b64: string | null;
   xml_sha256: string | null;
   pdf_sha256: string | null;
   notes: string | null;
@@ -855,26 +859,31 @@ function escXml(s: string): string {
     .replace(/"/g, '&quot;');
 }
 
-/** Responses never carry the archived PDF and XML (several MB of base64). The
- * download routes serve them hash-checked. */
-export type InvoiceResponse = Omit<
-  InvoiceShape,
-  'finalized_xml' | 'finalized_pdf_b64'
->;
-function withoutOriginals(shape: InvoiceShape): InvoiceResponse {
-  const { finalized_xml: _xml, finalized_pdf_b64: _pdf, ...response } = shape;
-  void [_xml, _pdf];
-  return response;
+export type InvoiceResponse = InvoiceShape;
+
+/** Starts both uploads; `stored` is awaited before the commit. */
+function storeInvoiceFiles(pdf: Buffer, xml: string | null) {
+  const sha256 = (content: Buffer | string) =>
+    createHash('sha256').update(content).digest('hex');
+  const stored = Promise.all([
+    storeFile(pdf, 'application/pdf'),
+    ...(xml === null
+      ? []
+      : [storeFile(Buffer.from(xml, 'utf8'), 'application/xml')]),
+  ]);
+  // Awaited before the commit; until then a failure is not unhandled.
+  stored.catch(() => undefined);
+  return {
+    pdf_sha256: sha256(pdf),
+    xml_sha256: xml === null ? null : sha256(xml),
+    stored,
+  };
 }
 
-/** Header columns except the archived PDF/XML originals (multi-MB base64). */
-const INVOICE_COLUMNS_WITHOUT_ORIGINALS = sql.join(
-  Object.values(getTableColumns(invoicesTable))
-    .map((column) => column.name)
-    .filter((name) => name !== 'finalized_xml' && name !== 'finalized_pdf_b64')
-    .map((name) => sql`i.${sql.identifier(name)}`),
-  sql`, `,
-);
+/** The rows without the file copies older versions put into them. */
+const FILE_COLUMNS = ['finalized_xml', 'finalized_pdf_b64'];
+const INVOICE_COLUMNS = columnsExcept(invoicesTable, FILE_COLUMNS, 'i');
+const CORRECTION_COLUMNS = columnsExcept(correctionsTable, FILE_COLUMNS);
 
 /**
  * Rechnungen + Angebote (document_type) über src/db/sales.ts.
@@ -936,14 +945,12 @@ export class InvoicesService {
     const shapes = await this.readShapes(
       (result.rows as Array<{ id: string }>).map((r) => r.id),
       this.db,
-      false,
-      false,
     );
-    return shapes.map(withoutOriginals);
+    return shapes;
   }
 
   async get(id: string, exec: DbExecutor = this.db): Promise<InvoiceResponse> {
-    const [shape] = await this.readShapes([id], exec, false);
+    const [shape] = await this.readShapes([id], exec);
     if (shape.status === 'draft')
       shape.letterhead_missing =
         (
@@ -953,15 +960,11 @@ export class InvoicesService {
             exec,
           )
         )?.missing ?? [];
-    return withoutOriginals(shape);
+    return shape;
   }
 
-  /** The invoice with its archived PDF and XML, for the download routes. */
-  private async withOriginals(
-    id: string,
-    exec: DbExecutor,
-  ): Promise<InvoiceShape> {
-    const [shape] = await this.readShapes([id], exec, true);
+  private async readShape(id: string, exec: DbExecutor): Promise<InvoiceShape> {
+    const [shape] = await this.readShapes([id], exec);
     return shape;
   }
 
@@ -973,9 +976,6 @@ export class InvoicesService {
   private async readShapes(
     ids: string[],
     exec: DbExecutor,
-    originals: boolean,
-    // List: attachment verdicts from stored metadata, no storage reads.
-    verifyAttachments = true,
   ): Promise<InvoiceShape[]> {
     if (ids.length === 0) return [];
     const tenant = tenantId();
@@ -993,7 +993,7 @@ export class InvoicesService {
       pendingTax,
       sendAttempts,
     ] = await Promise.all([
-      this.loadHeaders(ids, exec, originals),
+      this.loadHeaders(ids, exec),
       // Per-invoice subqueries keep each detail query's plan and tie order.
       exec.execute(
         sql`select r.* from unnest(${invoiceIds}) x(id) cross join lateral (select * from invoice_items where invoice_id = x.id and tenant_id = ${tenant} order by position asc) r`,
@@ -1006,7 +1006,7 @@ export class InvoicesService {
       ),
       readInvoiceJournals(exec, tenant, ids),
       readWorkflowRemovals(exec, 'invoice', ids),
-      readInvoiceAttachmentsFor(exec, ids, verifyAttachments),
+      readInvoiceAttachmentsFor(exec, ids),
       this.requiredFields.draftRequestKeys(ids, exec),
       monthlyInvoiceIds(exec, ids),
       pendingTaxReads(exec, ids),
@@ -1519,13 +1519,9 @@ export class InvoicesService {
       );
     }
     const completed = new Set<string>();
-    const attachmentOriginals = await verifiedInvoiceAttachments(tx, header.id);
-    for (const attachment of attachmentOriginals)
-      await assertWorkflowRecordActive(
-        tx,
-        'document',
-        attachment.metadata.document_id,
-      );
+    const attachmentLinks = await checkedInvoiceAttachments(tx, header.id);
+    for (const attachment of attachmentLinks)
+      await assertWorkflowRecordActive(tx, 'document', attachment.document_id);
     for (const attestation of dto.monthly_services?.completed_items ?? []) {
       if (
         completed.has(attestation.item_id) ||
@@ -1563,10 +1559,7 @@ export class InvoicesService {
       header.document_type === 'quote' || format === 'pdf'
         ? null
         : (zugferdHybrid?.xml ?? buildXrechnungXml(shape));
-    const pdf = zugferdHybrid?.pdf ?? plainPdf;
-    const xmlHash =
-      xml === null ? null : createHash('sha256').update(xml).digest('hex');
-    const pdfHash = createHash('sha256').update(pdf).digest('hex');
+    const files = storeInvoiceFiles(zugferdHybrid?.pdf ?? plainPdf, xml);
     if (header.document_type !== 'quote' && !dto.monthly_services)
       await this.postReceivableTx(tx, frozen, items, actor);
     if (
@@ -1579,7 +1572,7 @@ export class InvoicesService {
     await tx.execute(sql`update invoices set number = ${number}, status = ${status}, seller_snapshot = ${JSON.stringify(frozen.seller_snapshot)},
       invoice_format=${header.invoice_format}, pdf_business_case=${header.pdf_business_case ?? null}, pdf_recipient_consent=${header.pdf_recipient_consent ?? false},
       pending_tax = ${header.pending_tax ? JSON.stringify(header.pending_tax) : null}, pending_tax_fingerprint = ${header.pending_tax_fingerprint ?? null},
-      finalized_xml = ${xml}, finalized_pdf_b64 = ${pdf.toString('base64')}, xml_sha256 = ${xmlHash}, pdf_sha256 = ${pdfHash}, updated_at = now()
+      xml_sha256 = ${files.xml_sha256}, pdf_sha256 = ${files.pdf_sha256}, updated_at = now()
       where id = ${header.id} and tenant_id = ${tenantId()}`);
     if (dto.monthly_services) {
       const context = monthlyContext();
@@ -1608,6 +1601,7 @@ export class InvoicesService {
         });
       }
     }
+    await recordFiles(tx, await files.stored);
     await writeAudit(tx, {
       actor,
       action: 'invoice.finalize',
@@ -1617,8 +1611,8 @@ export class InvoicesService {
       after: {
         status,
         number,
-        xml_sha256: xmlHash,
-        pdf_sha256: pdfHash,
+        xml_sha256: files.xml_sha256,
+        pdf_sha256: files.pdf_sha256,
         tax_method: taxMethod(frozen),
         invoice_format: header.invoice_format,
         pdf_business_case: header.pdf_business_case,
@@ -1632,9 +1626,7 @@ export class InvoicesService {
         pending_tax: header.pending_tax ?? null,
         pending_tax_fingerprint: header.pending_tax_fingerprint ?? null,
         monthly_services_request: dto.monthly_services ? dto : null,
-        attachments: attachmentOriginals.map(
-          (attachment) => attachment.metadata,
-        ),
+        attachments: attachmentLinks,
       },
     });
   }
@@ -2554,8 +2546,6 @@ export class InvoicesService {
       net_total: quote.totals.net_total,
       tax_total: quote.totals.tax_total,
       gross_total: quote.totals.gross_total,
-      finalized_xml: null,
-      finalized_pdf_b64: null,
       xml_sha256: null,
       pdf_sha256: null,
       created_at: '',
@@ -2585,8 +2575,6 @@ export class InvoicesService {
       source_quote_id: null,
       valid_until: fields.valid_until,
       delivery_date: fields.delivery_date ?? null,
-      finalized_xml: null,
-      finalized_pdf_b64: null,
       xml_sha256: null,
       pdf_sha256: null,
       created_at: '',
@@ -2626,92 +2614,69 @@ export class InvoicesService {
     id: string,
     exec: DbExecutor = this.db,
   ): Promise<{ filename: string; buffer: Buffer }> {
-    const invoice = await this.withOriginals(id, exec);
+    const invoice = await this.loadHeader(id, exec);
     const filename = `${invoice.document_type === 'quote' ? 'Angebot' : 'Rechnung'}-${invoice.number}.pdf`;
     if (invoice.status === 'draft')
       return {
         filename,
-        buffer: await buildPdfBuffer(invoicePeriodView(invoice)),
+        buffer: await buildPdfBuffer(
+          invoicePeriodView(await this.readShape(id, exec)),
+        ),
       };
-    if (!invoice.finalized_pdf_b64 || !invoice.pdf_sha256)
-      throw new ConflictException({ error: 'invoice_original_missing' });
-    const buffer = Buffer.from(invoice.finalized_pdf_b64, 'base64');
-    if (
-      createHash('sha256').update(buffer).digest('hex') !== invoice.pdf_sha256
-    )
-      throw new ConflictException({ error: 'invoice_original_corrupt' });
-    return { filename, buffer };
+    return { filename, buffer: await openIssuedFile(exec, 'invoice_pdf', id) };
   }
 
   async getZugferd(
     id: string,
     exec: DbExecutor = this.db,
   ): Promise<{ filename: string; buffer: Buffer }> {
-    const invoice = await this.withOriginals(id, exec);
+    const invoice = await this.loadHeader(id, exec);
     if (invoice.document_type === 'quote')
       throw new BadRequestException({ error: 'zugferd_invoice_only' });
     const filename = `Rechnung-${invoice.number}.pdf`;
     if (invoice.status === 'draft') {
-      const plain = await buildPdfBuffer(invoicePeriodView(invoice));
+      const shape = await this.readShape(id, exec);
+      const plain = await buildPdfBuffer(invoicePeriodView(shape));
       return {
         filename,
-        buffer: (await buildZugferdHybrid(invoice, plain)).pdf,
+        buffer: (await buildZugferdHybrid(shape, plain)).pdf,
       };
     }
     if (invoice.invoice_format !== 'zugferd')
       throw new BadRequestException({ error: 'invoice_format_not_supported' });
-    if (!invoice.finalized_pdf_b64 || !invoice.pdf_sha256)
-      throw new ConflictException({ error: 'invoice_original_missing' });
-    const buffer = Buffer.from(invoice.finalized_pdf_b64, 'base64');
-    if (
-      createHash('sha256').update(buffer).digest('hex') !== invoice.pdf_sha256
-    )
-      throw new ConflictException({ error: 'invoice_original_corrupt' });
-    return { filename, buffer };
+    return { filename, buffer: await openIssuedFile(exec, 'invoice_pdf', id) };
   }
 
   async getZugferdXml(id: string, exec: DbExecutor = this.db): Promise<string> {
-    const invoice = await this.withOriginals(id, exec);
+    const invoice = await this.loadHeader(id, exec);
     if (invoice.document_type === 'quote')
       throw new BadRequestException({ error: 'zugferd_invoice_only' });
     if (invoice.status === 'draft') {
-      assertEditorFinalization(invoice, invoice.items, 'zugferd');
-      return buildZugferdXml(invoice);
+      const shape = await this.readShape(id, exec);
+      assertEditorFinalization(shape, shape.items, 'zugferd');
+      return buildZugferdXml(shape);
     }
     if (invoice.invoice_format !== 'zugferd')
       throw new BadRequestException({ error: 'invoice_format_not_supported' });
-    if (!invoice.finalized_xml || !invoice.xml_sha256)
-      throw new ConflictException({ error: 'invoice_original_missing' });
-    if (
-      createHash('sha256').update(invoice.finalized_xml).digest('hex') !==
-      invoice.xml_sha256
-    )
-      throw new ConflictException({ error: 'invoice_original_corrupt' });
-    return invoice.finalized_xml;
+    return (await openIssuedFile(exec, 'invoice_xml', id)).toString('utf8');
   }
 
   async getXrechnung(id: string, exec: DbExecutor = this.db): Promise<string> {
-    const invoice = await this.withOriginals(id, exec);
+    const invoice = await this.loadHeader(id, exec);
     if (invoice.document_type === 'quote')
       throw new BadRequestException({ error: 'xrechnung_invoice_only' });
     // A draft's stored format is only its default; both previews stay available.
     if (invoice.status === 'draft') {
-      assertEditorFinalization(invoice, invoice.items, 'xrechnung');
-      return buildXrechnungXml(invoice);
+      const shape = await this.readShape(id, exec);
+      assertEditorFinalization(shape, shape.items, 'xrechnung');
+      return buildXrechnungXml(shape);
     }
     if (
       invoice.invoice_format === 'pdf' ||
       invoice.invoice_format === 'zugferd'
     )
       throw new BadRequestException({ error: 'invoice_format_not_supported' });
-    if (!invoice.finalized_xml || !invoice.xml_sha256)
-      throw new ConflictException({ error: 'invoice_original_missing' });
-    if (
-      createHash('sha256').update(invoice.finalized_xml).digest('hex') !==
-      invoice.xml_sha256
-    )
-      throw new ConflictException({ error: 'invoice_original_corrupt' });
-    return invoice.finalized_xml;
+    return (await openIssuedFile(exec, 'invoice_xml', id)).toString('utf8');
   }
 
   private async recheckSendTx(tx: DbExecutor, id: string, dto: SendInvoiceDto) {
@@ -2778,7 +2743,7 @@ export class InvoicesService {
       invoice: { ...this.mapHeader(header), items: items.map(mapItem) },
       to,
       copies,
-      linkedAttachments: await verifiedInvoiceAttachments(tx, id),
+      linkedAttachments: await invoiceAttachmentFiles(tx, id),
     };
   }
 
@@ -3287,16 +3252,7 @@ export class InvoicesService {
       throw new NotFoundException({ error: 'refund_evidence_not_found' });
     if (!doc.path || !doc.content_sha256 || num(doc.bytes) <= 0)
       throw new ConflictException({ error: 'refund_evidence_required' });
-    const bytes = await readDocumentOriginal(
-      doc.path,
-      tenantId(),
-      Number(doc.bytes),
-    ).catch(() => null);
-    if (
-      !bytes ||
-      bytes.length !== num(doc.bytes) ||
-      createHash('sha256').update(bytes).digest('hex') !== doc.content_sha256
-    )
+    if (!documentReady(doc))
       throw new ConflictException({
         error: 'refund_evidence_integrity_failed',
       });
@@ -3317,22 +3273,13 @@ export class InvoicesService {
       });
     if (
       header.document_type !== 'invoice' ||
-      (header.invoice_format !== 'pdf' && !header.finalized_xml) ||
-      !header.finalized_pdf_b64 ||
+      (header.invoice_format !== 'pdf' && !header.xml_sha256) ||
+      !header.pdf_sha256 ||
       snapStr(header.seller_snapshot, 'country') !== 'DE' ||
       snapStr(header.buyer_snapshot, 'country') !== 'DE'
     )
       throw new ConflictException({ error: 'unsupported_refund_tax_scope' });
     taxMethod(header);
-    if (
-      (header.invoice_format !== 'pdf' &&
-        createHash('sha256').update(header.finalized_xml!).digest('hex') !==
-          header.xml_sha256) ||
-      createHash('sha256')
-        .update(Buffer.from(header.finalized_pdf_b64, 'base64'))
-        .digest('hex') !== header.pdf_sha256
-    )
-      throw new ConflictException({ error: 'invoice_original_corrupt' });
     const items = await this.loadItems(header.id, exec);
     const marked = await exec.execute(
       sql`select 1 from bookings where tenant_id=${tenantId()} and invoice_id=${header.id} and posting_kind='invoice-revenue' and tax_context->'invoice_service'->>'version'='ordinary-service-v1' limit 1`,
@@ -3738,7 +3685,7 @@ export class InvoicesService {
       let pending: string | undefined;
       if (dto.kind === 'consideration') {
         const c = await tx.execute(
-          sql`select * from invoice_corrections where tenant_id=${tenantId()} and original_invoice_id=${id} and id=${dto.correction_id}`,
+          sql`select ${CORRECTION_COLUMNS} from invoice_corrections where tenant_id=${tenantId()} and original_invoice_id=${id} and id=${dto.correction_id}`,
         );
         const correction = c.rows[0] as
           | {
@@ -3965,8 +3912,8 @@ export class InvoicesService {
         error: 'eu_reverse_charge_correction_unsupported',
       });
     if (
-      (header.invoice_format !== 'pdf' && !header.finalized_xml) ||
-      !header.finalized_pdf_b64
+      (header.invoice_format !== 'pdf' && !header.xml_sha256) ||
+      !header.pdf_sha256
     )
       throw new ConflictException({ error: 'invoice_original_missing' });
     const id = randomUUID();
@@ -4030,12 +3977,13 @@ export class InvoicesService {
       header.invoice_format === 'pdf'
         ? null
         : (correctionHybrid?.xml ?? buildXrechnungXml(shape));
-    const pdf = correctionHybrid?.pdf ?? correctionPlainPdf;
-    const xmlHash =
-      xml === null ? null : createHash('sha256').update(xml).digest('hex');
-    const pdfHash = createHash('sha256').update(pdf).digest('hex');
-    await exec.execute(sql`insert into invoice_corrections (id,tenant_id,original_invoice_id,number,issue_date,reason,net_total,tax_total,gross_total,finalized_xml,finalized_pdf_b64,xml_sha256,pdf_sha256,legal_ground,document_id,document_sha256,vat_pending_account_id)
-      values (${id},${tenantId()},${header.id},${number},${date},${reason},${shape.net_total},${shape.tax_total},${shape.gross_total},${xml},${pdf.toString('base64')},${xmlHash},${pdfHash},${evidence?.legal_ground ?? null},${evidence?.document_id ?? null},${evidence?.document_sha256 ?? null},${evidence?.vat_pending_account_id ?? null})`);
+    const files = storeInvoiceFiles(
+      correctionHybrid?.pdf ?? correctionPlainPdf,
+      xml,
+    );
+    await exec.execute(sql`insert into invoice_corrections (id,tenant_id,original_invoice_id,number,issue_date,reason,net_total,tax_total,gross_total,xml_sha256,pdf_sha256,legal_ground,document_id,document_sha256,vat_pending_account_id)
+      values (${id},${tenantId()},${header.id},${number},${date},${reason},${shape.net_total},${shape.tax_total},${shape.gross_total},${files.xml_sha256},${files.pdf_sha256},${evidence?.legal_ground ?? null},${evidence?.document_id ?? null},${evidence?.document_sha256 ?? null},${evidence?.vat_pending_account_id ?? null})`);
+    await recordFiles(exec, await files.stored);
     await writeAudit(exec, {
       actor,
       action: 'invoice.correction',
@@ -4045,31 +3993,33 @@ export class InvoicesService {
         correction_id: id,
         number,
         reason,
-        xml_sha256: xmlHash,
-        pdf_sha256: pdfHash,
+        xml_sha256: files.xml_sha256,
+        pdf_sha256: files.pdf_sha256,
       },
     });
     return id;
   }
 
-  /** Archived correction of an invoice with verified original bytes. */
+  /** Archived correction of an invoice. */
   private async readCorrection(exec: DbExecutor, id: string) {
     const result = await exec.execute(
-      sql`select * from invoice_corrections where original_invoice_id=${id} and tenant_id=${tenantId()}`,
+      sql`select ${CORRECTION_COLUMNS} from invoice_corrections where original_invoice_id=${id} and tenant_id=${tenantId()}`,
     );
     const row = result.rows[0] as CorrectionRow | undefined;
     if (!row) throw new NotFoundException({ error: 'correction_not_found' });
-    if (
-      (row.finalized_xml === null
-        ? row.xml_sha256 !== null
-        : createHash('sha256').update(row.finalized_xml).digest('hex') !==
-          row.xml_sha256) ||
-      createHash('sha256')
-        .update(Buffer.from(row.finalized_pdf_b64, 'base64'))
-        .digest('hex') !== row.pdf_sha256
-    )
-      throw new ConflictException({ error: 'invoice_original_corrupt' });
     return row;
+  }
+
+  async getCorrectionFile(id: string, kind: 'pdf' | 'xml') {
+    const { id: correctionId, number } = await this.readCorrection(this.db, id);
+    return {
+      number,
+      content: await openIssuedFile(
+        this.db,
+        `correction_${kind}`,
+        correctionId,
+      ),
+    };
   }
 
   async getCorrection(id: string) {
@@ -4128,15 +4078,15 @@ export class InvoicesService {
     }> = [
       {
         filename: `Stornorechnung-${correction.number}.pdf`,
-        content: Buffer.from(correction.finalized_pdf_b64, 'base64'),
+        content: await openIssuedFile(tx, 'correction_pdf', correction.id),
         contentType: 'application/pdf',
       },
     ];
     // ZUGFeRD embeds the CII in the hybrid PDF; XRechnung sends it beside.
-    if (header.invoice_format === 'xrechnung' && correction.finalized_xml)
+    if (header.invoice_format === 'xrechnung' && correction.xml_sha256)
       attachments.push({
         filename: `Stornorechnung-${correction.number}.xml`,
-        content: correction.finalized_xml,
+        content: await openIssuedFile(tx, 'correction_xml', correction.id),
         contentType: 'application/xml',
       });
     const sellerName = snapStr(header.seller_snapshot, 'name');
@@ -4284,7 +4234,7 @@ export class InvoicesService {
   private async lockHeader(exec: DbExecutor, id: string): Promise<InvoiceRow> {
     await assertWorkflowRecordActive(exec, 'invoice', id);
     const result = await exec.execute(
-      sql`select * from invoices where id = ${id} and tenant_id = ${tenantId()} for update`,
+      sql`select ${INVOICE_COLUMNS} from invoices i where id = ${id} and tenant_id = ${tenantId()} for update`,
     );
     const header = result.rows[0] as InvoiceRow | undefined;
     if (!header) throw new NotFoundException({ error: 'not_found' });
@@ -4342,21 +4292,20 @@ export class InvoicesService {
   // -- Loader / Mapper -----------------------------------------------------------
 
   private async loadHeader(id: string, exec?: DbExecutor): Promise<InvoiceRow> {
-    const row = (await this.loadHeaders([id], exec ?? this.db, true)).get(
+    const row = (await this.loadHeaders([id], exec ?? this.db)).get(
       id.toLowerCase(),
     );
     if (!row) throw new NotFoundException({ error: 'not_found' });
     return row;
   }
 
-  /** Header rows keyed by lowercase id; originals only when requested. */
+  /** Header rows keyed by lowercase id. */
   private async loadHeaders(
     ids: readonly string[],
     exec: DbExecutor,
-    originals: boolean,
   ): Promise<Map<string, InvoiceRow>> {
     const result = await exec.execute(
-      sql`select ${originals ? sql`i.*` : INVOICE_COLUMNS_WITHOUT_ORIGINALS}, c.display_name as buyer_name,
+      sql`select ${INVOICE_COLUMNS}, c.display_name as buyer_name,
         coalesce((select sum(p.amount) from invoice_payments p where p.invoice_id = i.id and p.tenant_id = ${tenantId()}), 0) as paid_sum
         from invoices i left join contacts c on c.id = i.contact_id and c.tenant_id = ${tenantId()}
         where i.id = any(${textArray(ids)}::uuid[]) and i.tenant_id = ${tenantId()}`,
@@ -4403,8 +4352,6 @@ export class InvoicesService {
       delivery_date: r.delivery_date,
       service_period_start: r.service_period_start ?? null,
       service_period_end: r.service_period_end ?? null,
-      finalized_xml: r.finalized_xml,
-      finalized_pdf_b64: r.finalized_pdf_b64,
       xml_sha256: r.xml_sha256,
       pdf_sha256: r.pdf_sha256,
       notes: str(r.notes),

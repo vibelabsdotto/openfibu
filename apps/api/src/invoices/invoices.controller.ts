@@ -257,19 +257,20 @@ export class InvoicesController {
     @Param('id') id: string,
     @Res() res: Response,
   ): Promise<void> {
-    const correction = await this.invoices.getCorrection(id);
+    const correction = await this.invoices.getCorrectionFile(id, 'pdf');
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader(
       'Content-Disposition',
       `attachment; filename="Stornorechnung-${correction.number}.pdf"`,
     );
-    res.send(Buffer.from(correction.finalized_pdf_b64, 'base64'));
+    res.send(correction.content);
   }
 
   @Get(':id/correction/xrechnung')
   @Header('Content-Type', 'application/xml')
   async correctionXml(@Param('id') id: string) {
-    return (await this.invoices.getCorrection(id)).finalized_xml;
+    const { content } = await this.invoices.getCorrectionFile(id, 'xml');
+    return content.toString('utf8');
   }
 
   @Post(':id/correction/send')

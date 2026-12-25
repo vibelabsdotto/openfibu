@@ -55,13 +55,13 @@ Frozen integration contract for API, Web, CLI and export. This is an owner-revie
 - `GET /v1/closings/:id` returns the immutable package and its events.
 - `POST /v1/closings` accepts `{year,reason,replaces_id?,decisions?:ClosingDecision[]}`. Year 1900–9998. Supported periods are calendar years only, not an inferred company fact. The `fiscal_basis` original must confirm this before approval. Future/incomplete years may be prepared but never approved.
 - `POST /v1/closings/:id/events` accepts `{type:'approved_preparation'|'rejected',document_id,reference,note}`. One terminal owner declaration per version. Approval requires the current version, unchanged live source fingerprint, all required decisions, valid originals and no calculator blockers. Rejection records an owner decision without claiming correctness. A correction creates a new version referring to the immediate predecessor.
-- `GET /v1/closings/:id/documents/:documentId` returns the frozen original bytes from the package, not a regenerated document. Event evidence is included.
+- `GET /v1/closings/:id/documents/:documentId` reads the stored original of the package from the document storage and checks its hash. It is never regenerated. Event evidence is included.
 
 Writes require owner role and, for tokens, both write/admin scopes. Reads require read scope. Authentication is the application's real global guard. Cross-tenant identifiers return 404. DTO unknown properties are rejected. No PATCH, DELETE or automatic journal postings.
 
 ## Decisions
 
-Each decision is `{kind,document_id,note,amount?}`. No duplicate kinds. Every supplied original must exist in the same tenant and hash/length match readable bytes. Originals are copied into immutable `closing_documents`, with SHA-256, byte length and source metadata. `amount` is a safe integer in SCALE=4 minor units, not EUR text.
+Each decision is `{kind,document_id,note,amount?}`. No duplicate kinds. Every supplied original must exist in the same tenant and have a stored file. Immutable `closing_documents` rows name them with SHA-256, byte length and source metadata; a named document can no longer be deleted. `amount` is a safe integer in SCALE=4 minor units, not EUR text.
 
 Required kinds:
 
@@ -128,7 +128,7 @@ existing scope. Direct SQL closing capture still uses its historical classifier.
 
 ## Export/restore tables
 
-New migration `0021_annual_closing.sql` adds `closing_records`, `closing_sources`, `closing_documents`, `closing_events`. All contain `tenant_id`; composite FKs retain tenant identity. `closing_sources.booking_id` references actual journal rows. `closing_documents` has `(tenant_id,closing_id,document_id)` identity, immutable `content_base64`, `content_sha256`, `bytes`, `metadata` and original document FK. No disk path should be reconstructed by export; use the copied bytes. `closing_events` references a frozen document in the same package. Decisions and mappings live inside the immutable snapshot.
+New migration `0021_annual_closing.sql` adds `closing_records`, `closing_sources`, `closing_documents`, `closing_events`. All contain `tenant_id`; composite FKs retain tenant identity. `closing_sources.booking_id` references actual journal rows. `closing_documents` has `(tenant_id,closing_id,document_id)` identity, immutable `content_sha256`, `bytes`, `metadata` and original document FK. `content_base64` only holds copies of older versions until `files-move` has moved them; the export reads the file through the document. `closing_events` references a frozen document in the same package. Decisions and mappings live inside the immutable snapshot.
 
 Restore order: existing documents/bookings, closing records ascending version, sources, closing documents, then events, all under the existing explicit restricted restore capability. Source and evidence sets are deferred-checked at commit. Every write is audited, and audit failure aborts the transaction. `closings/schema.ts` exports `closingRecords`, `closingSources`, `closingDocuments`, `closingEvents` and `closingSchema`. The mirrors include all migrated columns, FKs, uniqueness and checks. PostgreSQL functions/deferred triggers remain migration-owned. Parent imports/spreads `closingSchema` into `databaseSchema`, integrates export allowlists and imports `ClosingsModule` into AppModule. The actual disposal reporting path uses migration 0023. A newly appended event may add its frozen evidence document, but cannot change the initial originals manifest or existing bytes.
 

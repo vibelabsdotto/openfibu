@@ -63,8 +63,6 @@ function invoice(overrides: Partial<InvoiceShape> = {}): InvoiceShape {
       tax_exemption_reason: REVERSE_CHARGE_STATEMENT,
       service_timing: { mode: 'month', month: '2026-11' },
     },
-    finalized_xml: null,
-    finalized_pdf_b64: null,
     xml_sha256: null,
     pdf_sha256: null,
     notes: '',

@@ -122,7 +122,8 @@ export const closingDocuments = pgTable(
     tenantId: uuid('tenant_id').notNull(),
     closingId: uuid('closing_id').notNull(),
     documentId: uuid('document_id').notNull(),
-    contentBase64: text('content_base64').notNull(),
+    /** Only files from before 0080 that `files-move` has not moved yet. */
+    contentBase64: text('content_base64'),
     contentSha256: text('content_sha256').notNull(),
     bytes: integer('bytes').notNull(),
     metadata: jsonb('metadata').notNull(),
@@ -144,14 +145,6 @@ export const closingDocuments = pgTable(
     check(
       'closing_documents_bytes_check',
       sql`${t.bytes} between 1 and 26214400`,
-    ),
-    check(
-      'closing_documents_check',
-      sql`octet_length(decode(${t.contentBase64},'base64'))=${t.bytes}`,
-    ),
-    check(
-      'closing_documents_check1',
-      sql`encode(sha256(decode(${t.contentBase64},'base64')),'hex')=${t.contentSha256}`,
     ),
   ],
 );

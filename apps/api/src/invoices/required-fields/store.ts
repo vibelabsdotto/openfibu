@@ -24,7 +24,7 @@ import {
   prepareInvoiceAttachments,
   readInvoiceAttachments,
   replaceInvoiceAttachments,
-  verifiedInvoiceAttachments,
+  checkedInvoiceAttachments,
   type AttachmentLink,
 } from '../invoice-attachments';
 import { fail, record, type InvoiceStage } from './errors';
@@ -654,7 +654,7 @@ export class RequiredFieldsStore {
               tx,
               invoiceDocumentIds(input.document_ids),
             );
-      if (attachments === undefined) await verifiedInvoiceAttachments(tx, id);
+      if (attachments === undefined) await checkedInvoiceAttachments(tx, id);
       await tx.execute(
         sql`UPDATE invoices SET contact_id=${fields.contact_id},seller_contact_id=${fields.seller_contact_id},seller_snapshot=${JSON.stringify(fields.seller_snapshot)},buyer_snapshot=${JSON.stringify(fields.buyer_snapshot)},notes=${fields.notes},issue_date=${fields.issue_date},due_date=${fields.due_date},delivery_date=${fields.delivery_date ?? null},service_period_start=${fields.service_period_start ?? null},service_period_end=${fields.service_period_end ?? null},valid_until=${fields.valid_until},payment_terms=${fields.payment_terms ? JSON.stringify(fields.payment_terms) : null},document_settings=${fields.document_settings ? JSON.stringify(fields.document_settings) : null},recipient=${fields.recipient ? JSON.stringify(fields.recipient) : null},net_total=${fields.net_total},tax_total=${fields.tax_total},gross_total=${fields.gross_total},draft_version=draft_version+1,updated_at=now() WHERE tenant_id=${tenantId()} AND id=${id}`,
       );

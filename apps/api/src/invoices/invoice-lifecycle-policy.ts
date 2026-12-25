@@ -7,7 +7,7 @@ import {
   allowsMissingBuyer,
   isDomesticSmallBusinessSupply,
   pdfTransitionApplies,
-  verifiedInvoicePdf,
+  assertIssuedPdf,
   type PdfInvoiceSource,
 } from './pdf-invoice-policy';
 import { isDate } from './required-fields/errors';
@@ -108,8 +108,8 @@ export function assertCompletedOriginal(
     assertInvoiceOriginal(source);
     return;
   }
-  verifiedInvoicePdf(source);
+  assertIssuedPdf(source);
   assertCompletedPdfScope(source, items, false);
-  if (source.finalized_xml !== null || source.xml_sha256 !== null)
+  if (source.xml_sha256 !== null)
     throw new ConflictException({ error: 'invoice_original_corrupt' });
 }

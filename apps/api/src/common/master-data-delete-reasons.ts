@@ -1,4 +1,5 @@
 import { sql, type SQL } from 'drizzle-orm';
+import { auditMentions } from '../db/audit-mentions';
 import type { DbExecutor } from './audit';
 import { textArray } from './sql-arrays';
 
@@ -99,7 +100,7 @@ const INVOICE_OWNED = new Set([
   'invoice_items',
   'reminders',
 ]);
-/** Archived originals: never loaded; no check of the walk reads them. */
+/** File copies from before 0080: never loaded; no check of the walk reads them. */
 const ORIGINAL_COLUMNS = new Set(['finalized_xml', 'finalized_pdf_b64']);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const UUID_PATH =
@@ -268,7 +269,6 @@ export async function masterDataDeleteReasons(
             or a.after->>'status' in ('final','sent','paid','partial','overdue','accepted','declined','expired'))),
       inv as materialized (
         select r.id, (coalesce(r.status::text,'') not in ('draft','cancelled')
-          or r.finalized_xml is not null or r.finalized_pdf_b64 is not null
           or r.xml_sha256 is not null or r.pdf_sha256 is not null
           or exists(select 1 from issued_audit a where a.id=r.id::text)) as issued
         from invoices r where r.tenant_id=${tenant}::uuid)
@@ -587,15 +587,14 @@ export async function masterDataDeleteReasons(
 
   // Foreign audit rows naming the record: one pass for all remaining ids.
   if (noReference.length) {
+    const mentions = auditMentions(sql`r.before`, sql`r.after`);
     const hits = (
-      await tx.execute(sql`with vars as (select jsonb_build_object('ids', to_jsonb(${textArray(noReference)}::text[])) as v),
-        found as materialized (
-          select r.entity, r.entity_id,
-            coalesce(jsonb_path_query_array(r.before, '$.** ? (@ == $ids[*])', (select v from vars)), '[]'::jsonb)
-              || coalesce(jsonb_path_query_array(r.after, '$.** ? (@ == $ids[*])', (select v from vars)), '[]'::jsonb) as f
-          from audit_events r where r.tenant_id=${tenant}::uuid)
+      await tx.execute(sql`with found as materialized (
+          select r.entity, r.entity_id, ${mentions} as f
+          from audit_events r where r.tenant_id=${tenant}::uuid
+            and ${mentions} ?| ${textArray(noReference)}::text[])
         select x.id::text as id from unnest(${textArray(noReference)}::uuid[]) x(id)
-        where exists(select 1 from found r where r.f @> to_jsonb(x.id::text)
+        where exists(select 1 from found r where r.f ? x.id::text
           and not (r.entity in (${kind}, ${table}) and r.entity_id=x.id))`)
     ).rows as Array<{ id: string }>;
     const used = new Set(hits.map((row) => row.id));

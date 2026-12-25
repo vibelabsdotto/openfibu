@@ -1,6 +1,12 @@
 import { sql } from 'drizzle-orm';
 import { createHash, randomUUID } from 'node:crypto';
 import type { DbExecutor } from '../../common/audit';
+import { readDocumentOriginal } from '../../documents/document-storage';
+import {
+  invoiceServiceContracts,
+  invoiceServiceEvents,
+} from '../../db/invoice-integration';
+import { columnsExcept } from '../../common/sql-columns';
 import { componentTaxFields } from '../posting-tax-fields';
 import { readInvoiceJournal } from '../journal-state';
 import { taxCaseIssues } from '../../common/tax-cases';
@@ -26,8 +32,11 @@ export interface MonthlyContext {
 }
 export interface EvidenceInput {
   document_id: string;
-  content_base64: string;
   reason: string;
+  /** The document as it is stored. */
+  path: string;
+  sha256: string;
+  bytes: number;
 }
 export interface RegisterInput {
   invoice_id: string;
@@ -68,6 +77,40 @@ function canonical(value: unknown): string {
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`)
     .join(',')}}`;
+}
+/** The rows without the document copy older versions put into them. */
+const contractColumns = columnsExcept(invoiceServiceContracts, [
+  'content_base64',
+]);
+const eventColumns = columnsExcept(invoiceServiceEvents, ['content_base64']);
+const hashOf = (input: RegisterInput | AppendInput) => {
+  const { document_id, reason, sha256 } = input.evidence;
+  return hash(
+    canonical({ ...input, evidence: { document_id, reason, sha256 } }),
+  );
+};
+/** Hashes from before 0080 cover the document itself instead of its hash. */
+async function sameRequest(
+  ctx: MonthlyContext,
+  stored: string,
+  input: RegisterInput | AppendInput,
+): Promise<boolean> {
+  if (stored === hashOf(input)) return true;
+  const { document_id, reason, path } = input.evidence;
+  const content = await readDocumentOriginal(path, ctx.tenant_id);
+  return (
+    stored ===
+    hash(
+      canonical({
+        ...input,
+        evidence: {
+          document_id,
+          reason,
+          content_base64: content.toString('base64'),
+        },
+      }),
+    )
+  );
 }
 function fail(code: string): never {
   throw new MonthlyServiceError(code);
@@ -111,21 +154,11 @@ async function verifyEvidence(
     evidence.reason.length > 4000
   )
     fail('evidence_reason_required');
-  if (
-    typeof evidence.content_base64 !== 'string' ||
-    !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(
-      evidence.content_base64,
-    )
-  )
-    fail('evidence_invalid');
-  const bytes = Buffer.from(evidence.content_base64, 'base64');
-  if (!bytes.length || bytes.length > 26214400) fail('evidence_invalid');
-  const sha256 = createHash('sha256').update(bytes).digest('hex');
   const r =
     await exec.execute(sql`select id from documents where tenant_id=${ctx.tenant_id} and id=${evidence.document_id}
-    and path<>'' and bytes=${bytes.length} and content_sha256=${sha256} for share`);
+    and path<>'' and bytes=${evidence.bytes} and content_sha256=${evidence.sha256} for share`);
   if (!r.rows.length) fail('evidence_invalid');
-  return { sha256, bytes: bytes.length };
+  return { sha256: evidence.sha256, bytes: evidence.bytes };
 }
 async function period(exec: DbExecutor, ctx: MonthlyContext, date: string) {
   day(date, 'date');
@@ -146,7 +179,7 @@ async function contractRow(
 ): Promise<ContractRow> {
   uuid(invoice);
   const r = await exec.execute(
-    sql`select * from invoice_service_contracts where tenant_id=${ctx.tenant_id} and invoice_id=${invoice}`,
+    sql`select ${contractColumns} from invoice_service_contracts where tenant_id=${ctx.tenant_id} and invoice_id=${invoice}`,
   );
   if (!r.rows.length) fail('monthly_contract_not_found');
   return r.rows[0] as ContractRow;
@@ -160,18 +193,19 @@ export async function registerMonthlyContractTx(
   await lock(exec, ctx);
   uuid(input.invoice_id);
   uuid(input.idempotency_key);
-  const requestHash = hash(canonical(input));
+  const requestHash = hashOf(input);
   const replay = await exec.execute(
-    sql`select * from invoice_service_contracts where tenant_id=${ctx.tenant_id} and (idempotency_key=${input.idempotency_key} or invoice_id=${input.invoice_id})`,
+    sql`select ${contractColumns} from invoice_service_contracts where tenant_id=${ctx.tenant_id} and (idempotency_key=${input.idempotency_key} or invoice_id=${input.invoice_id})`,
   );
   if (replay.rows.length) {
     const row = replay.rows[0] as ContractRow;
-    if (row.request_hash !== requestHash) fail('idempotency_conflict');
+    if (!(await sameRequest(ctx, row.request_hash, input)))
+      fail('idempotency_conflict');
     return row;
   }
   const e = await verifyEvidence(exec, ctx, input.evidence);
   const h = await exec.execute(
-    sql`select * from invoices where tenant_id=${ctx.tenant_id} and id=${input.invoice_id} for update`,
+    sql`select id,status,document_type,issue_date,seller_snapshot,buyer_snapshot,net_total,tax_total,gross_total,pdf_sha256,pending_tax,document_settings from invoices where tenant_id=${ctx.tenant_id} and id=${input.invoice_id} for update`,
   );
   const header = h.rows[0] as
     | {
@@ -274,8 +308,8 @@ export async function registerMonthlyContractTx(
     ).id;
   }
   const result =
-    await exec.execute(sql`insert into invoice_service_contracts(id,tenant_id,invoice_id,idempotency_key,request_hash,initial_state,account_ids,document_id,document_sha256,content_base64,reason,created_by)
-    values(${randomUUID()},${ctx.tenant_id},${input.invoice_id},${input.idempotency_key},${requestHash},${JSON.stringify(state)}::jsonb,${JSON.stringify(accountIds)}::jsonb,${input.evidence.document_id},${e.sha256},${input.evidence.content_base64},${input.evidence.reason},${ctx.actor}) returning *`);
+    await exec.execute(sql`insert into invoice_service_contracts(id,tenant_id,invoice_id,idempotency_key,request_hash,initial_state,account_ids,document_id,document_sha256,reason,created_by)
+    values(${randomUUID()},${ctx.tenant_id},${input.invoice_id},${input.idempotency_key},${requestHash},${JSON.stringify(state)}::jsonb,${JSON.stringify(accountIds)}::jsonb,${input.evidence.document_id},${e.sha256},${input.evidence.reason},${ctx.actor}) returning ${contractColumns}`);
   return result.rows[0] as ContractRow;
 }
 
@@ -286,7 +320,7 @@ export async function readMonthlyLedger(
 ) {
   const contract = await contractRow(exec, ctx, invoice);
   const r = await exec.execute(
-    sql`select * from invoice_service_events where tenant_id=${ctx.tenant_id} and invoice_id=${invoice} order by version`,
+    sql`select ${eventColumns} from invoice_service_events where tenant_id=${ctx.tenant_id} and invoice_id=${invoice} order by version`,
   );
   const events = r.rows as MonthlyEvent[];
   let state = contract.initial_state;
@@ -344,13 +378,14 @@ export async function appendMonthlyEventTx(
   await lock(exec, ctx);
   uuid(input.invoice_id);
   uuid(input.idempotency_key);
-  const requestHash = hash(canonical(input));
+  const requestHash = hashOf(input);
   const prior = await exec.execute(
-    sql`select * from invoice_service_events where tenant_id=${ctx.tenant_id} and idempotency_key=${input.idempotency_key}`,
+    sql`select ${eventColumns} from invoice_service_events where tenant_id=${ctx.tenant_id} and idempotency_key=${input.idempotency_key}`,
   );
   if (prior.rows.length) {
     const row = prior.rows[0] as MonthlyEvent;
-    if (row.request_hash !== requestHash) fail('idempotency_conflict');
+    if (!(await sameRequest(ctx, row.request_hash, input)))
+      fail('idempotency_conflict');
     return {
       ...row,
       replayed: true,
@@ -435,8 +470,8 @@ export async function appendMonthlyEventTx(
       p.credit === 'bank' ? bankCoa : ledger.contract.account_ids[p.credit],
   }));
   const rows =
-    await exec.execute(sql`insert into invoice_service_events(id,tenant_id,invoice_id,version,previous_event_id,idempotency_key,request_hash,command,state,pairs,tax_facts,postings,source_bank_id,invoice_payment_id,document_id,document_sha256,content_base64,reason,created_by)
-    values(${command.event_id},${ctx.tenant_id},${input.invoice_id},${ledger.events.length + 1},${ledger.events.at(-1)?.id ?? null},${input.idempotency_key},${requestHash},${JSON.stringify(command)}::jsonb,${JSON.stringify(result.state)}::jsonb,${JSON.stringify(result.pairs)}::jsonb,${JSON.stringify(result.tax_facts)}::jsonb,${JSON.stringify(postings)}::jsonb,${input.source_bank_id ?? null},${paymentId},${input.evidence.document_id},${e.sha256},${input.evidence.content_base64},${input.evidence.reason},${ctx.actor}) returning *`);
+    await exec.execute(sql`insert into invoice_service_events(id,tenant_id,invoice_id,version,previous_event_id,idempotency_key,request_hash,command,state,pairs,tax_facts,postings,source_bank_id,invoice_payment_id,document_id,document_sha256,reason,created_by)
+    values(${command.event_id},${ctx.tenant_id},${input.invoice_id},${ledger.events.length + 1},${ledger.events.at(-1)?.id ?? null},${input.idempotency_key},${requestHash},${JSON.stringify(command)}::jsonb,${JSON.stringify(result.state)}::jsonb,${JSON.stringify(result.pairs)}::jsonb,${JSON.stringify(result.tax_facts)}::jsonb,${JSON.stringify(postings)}::jsonb,${input.source_bank_id ?? null},${paymentId},${input.evidence.document_id},${e.sha256},${input.evidence.reason},${ctx.actor}) returning ${eventColumns}`);
   for (const p of postings) {
     const isCash = p.debit === 'bank' || p.credit === 'bank';
     const fields = componentTaxFields(p.date);
@@ -463,8 +498,8 @@ export async function appendMonthlyEventTx(
     await exec.execute(
       sql`insert into booking_documents(tenant_id,booking_id,document_id) values(${ctx.tenant_id},${p.id},${input.evidence.document_id})`,
     );
-    await exec.execute(sql`insert into booking_evidence(id,tenant_id,booking_id,kind,document_id,document_sha256,document_bytes,content_base64,booking_snapshot,reason,reviewed_by)
-      values(${randomUUID()},${ctx.tenant_id},${p.id},'original',${input.evidence.document_id},${e.sha256},${e.bytes},${input.evidence.content_base64},'{}'::jsonb,${input.evidence.reason},${ctx.actor})`);
+    await exec.execute(sql`insert into booking_evidence(id,tenant_id,booking_id,kind,document_id,document_sha256,document_bytes,booking_snapshot,reason,reviewed_by)
+      values(${randomUUID()},${ctx.tenant_id},${p.id},'original',${input.evidence.document_id},${e.sha256},${e.bytes},'{}'::jsonb,${input.evidence.reason},${ctx.actor})`);
   }
   const event = rows.rows[0] as MonthlyEvent;
   return {

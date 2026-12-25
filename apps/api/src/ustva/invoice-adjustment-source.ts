@@ -1,5 +1,4 @@
-import { createHash } from 'node:crypto';
-import { readDocumentOriginal } from '../documents/document-storage';
+import { documentReady } from '../documents/stored-files';
 import { sql } from 'drizzle-orm';
 import type { DatabaseService } from '../database/database.service';
 import {
@@ -53,10 +52,9 @@ export async function attachInvoiceAdjustmentSources<T extends UstvaInput>(
       'correction', to_jsonb(c)-array['finalized_pdf_b64','finalized_xml'],
       'refund', to_jsonb(f), 'debit', to_jsonb(ca), 'credit', to_jsonb(cc),
       'originals_valid', coalesce(
-        i.pdf_sha256=encode(sha256(decode(i.finalized_pdf_b64,'base64')),'hex') and
-        (case when i.invoice_format='pdf' then i.finalized_xml is null and i.xml_sha256 is null else i.xml_sha256=encode(sha256(convert_to(i.finalized_xml,'UTF8')),'hex') end) and
-        c.pdf_sha256=encode(sha256(decode(c.finalized_pdf_b64,'base64')),'hex') and
-        (case when i.invoice_format='pdf' then c.finalized_xml is null and c.xml_sha256 is null else c.xml_sha256=encode(sha256(convert_to(c.finalized_xml,'UTF8')),'hex') end), false),
+        i.pdf_sha256 is not null and c.pdf_sha256 is not null and
+        (case when i.invoice_format='pdf' then i.xml_sha256 is null and c.xml_sha256 is null
+          else i.xml_sha256 is not null and c.xml_sha256 is not null end), false),
       'documents', coalesce((select jsonb_agg(${rowJson('documents', 'd')} order by d.id) from documents d
         where d.tenant_id=b.tenant_id and d.id in (c.document_id,f.document_id)), '[]'::jsonb),
       'linked_documents', coalesce((select jsonb_agg(bd.document_id order by bd.document_id) from booking_documents bd
@@ -88,18 +86,7 @@ export async function attachInvoiceAdjustmentSources<T extends UstvaInput>(
   const evidence = new Map<string, UstvaInput['invoice_adjustment_evidence']>();
   for (const row of result.rows) {
     for (const doc of row.source.documents) {
-      const bytes =
-        typeof doc.path === 'string'
-          ? await readDocumentOriginal(
-              doc.path,
-              tenant,
-              Number(doc.bytes),
-            ).catch(() => null)
-          : null;
-      doc.integrity_valid =
-        !!bytes &&
-        bytes.length === Number(doc.bytes) &&
-        createHash('sha256').update(bytes).digest('hex') === doc.content_sha256;
+      doc.integrity_valid = documentReady(doc);
       // Report provenance needs the immutable digest, not an internal storage path.
       delete doc.path;
     }
@@ -339,16 +326,7 @@ export async function attachTaxCaseEvidence(
     order by bd.booking_id,d.id`);
   const evidence = new Map<string, RecordRow[]>();
   for (const { booking_id, document: doc } of result.rows) {
-    const bytes =
-      typeof doc.path === 'string'
-        ? await readDocumentOriginal(doc.path, tenant, Number(doc.bytes)).catch(
-            () => null,
-          )
-        : null;
-    doc.integrity_valid =
-      !!bytes &&
-      bytes.length === Number(doc.bytes) &&
-      createHash('sha256').update(bytes).digest('hex') === doc.content_sha256;
+    doc.integrity_valid = documentReady(doc);
     delete doc.path;
     evidence.set(booking_id, [...(evidence.get(booking_id) ?? []), doc]);
   }

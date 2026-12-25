@@ -70,7 +70,7 @@ This section supersedes the historical issue-date-only descriptions below.
 
 `PUT /v1/invoices/:id` with `{ "status": "cancelled" }` atomically creates a full cancellation document for an unpaid finalized invoice. It has a fresh number from the invoice range, a unique `original_invoice_id`, positive credited net/tax/gross totals, CII type 381 with `InvoiceReferencedDocument/IssuerAssignedID`, and immutable hashed PDF/XML bytes. The existing original endpoints still return the original invoice.
 
-- `GET /v1/invoices/:id/correction`: metadata, totals, original link, hashes and stored bytes; 404 if absent.
+- `GET /v1/invoices/:id/correction`: metadata, totals, original link, hashes; 404 if absent. The files come from `/correction/pdf` and the XML downloads, not inside the JSON.
 - `GET /v1/invoices/:id/correction/pdf`: stored `application/pdf`.
 - `GET /v1/invoices/:id/correction/xrechnung`: stored `application/xml`.
 - Repeating the cancelled status creates no duplicate document. The explicit correction endpoint rejects a second correction. Partial monetary credit notes, party changes, replacement invoices and dedicated correction mailing remain unsupported. Partial receipts and partial actual refunds of a full agreed cancellation are supported under refund-contract.md.

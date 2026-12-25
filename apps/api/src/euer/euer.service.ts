@@ -1,5 +1,4 @@
-import { createHash } from 'node:crypto';
-import { readDocumentOriginal } from '../documents/document-storage';
+import { documentReady } from '../documents/stored-files';
 import { Injectable } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { resolveNoVatComponentValidity } from '../bookings/no-vat-purchase';
@@ -260,21 +259,12 @@ export class EuerService {
         e.posting_kind === 'asset-disposal-depreciation' ||
         e.posting_kind === 'asset-disposal-residual'
       ) {
-        let valid = e.asset_disposal_valid === true && !!debit;
-        const doc = e.asset_document;
-        const content =
-          valid && doc?.path
-            ? await readDocumentOriginal(doc.path, tenant, 26214400).catch(
-                () => null,
-              )
-            : null;
-        valid =
-          !!content &&
-          content.length > 0 &&
-          content.length === Number(doc?.bytes) &&
-          createHash('sha256').update(content).digest('hex') ===
-            doc?.content_sha256;
-        if (!valid || !debit)
+        if (
+          e.asset_disposal_valid !== true ||
+          !debit ||
+          !e.asset_document ||
+          !documentReady(e.asset_document)
+        )
           blocking.push({
             id: e.id,
             reason: 'asset_disposal_source_evidence_invalid',

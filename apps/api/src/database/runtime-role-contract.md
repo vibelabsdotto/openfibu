@@ -105,10 +105,13 @@ the exact tenant/draft purge context and the complete existing purge admission.
 A deferred constraint checks that the draft is actually gone and its purge
 audit exists before commit. Standalone evidence deletion, every evidence UPDATE,
 and deletion of posted/reversed/archived or otherwise protected sources remain
-rejected. Each deleted draft-evidence row is retained byte-for-byte in a new
-`booking_evidence.db.delete` audit before-image; earlier audit events and original
-documents remain unchanged. Existing backup export includes these audit rows.
+rejected. Each deleted draft-evidence row is retained in a new `booking_evidence.db.delete`
+audit before-image with hash and size of its document, not the file; earlier audit
+events and original documents remain unchanged. Existing backup export includes these audit rows.
 No FK, restore permission, or general immutable-row guard is removed.
+
+The runtime appends to `stored_files` and never changes or deletes a row there. Emptying
+the file copies of older versions is the job of `files-move` with the operator role.
 
 PostgreSQL requires UPDATE permission for existing `SELECT ... FOR UPDATE/FOR SHARE` statements and for the closing source table SHARE locks. The runtime therefore needs UPDATE on `tenants`, `asset_categories`, `asset_depreciations`, `asset_disposals`, `invoice_corrections`, `booking_evidence` and `booking_capture_policies`, in addition to ordinarily mutable business tables. Immutable accounting rows still have their existing database guards. The global asset catalog and tenant rows are not claimed to be immutable against stolen database credentials. The runtime receives no INSERT or DELETE on those two global tables. Removing these lock-required grants without changing the actual business SQL breaks documents/import/auth locking, asset creation and closing preparation.
 

@@ -921,10 +921,7 @@ export class BookingsService {
         sql`, `,
       )}) and tenant_id = ${tid} and ${workflowRecordFilter('booking', sql`bookings.id`)} order by created_at asc`,
     );
-    await validateCapitalDisplay(
-      [...rows, ...(childRes.rows as BookingRow[])],
-      tid,
-    );
+    validateCapitalDisplay([...rows, ...(childRes.rows as BookingRow[])]);
     const byParent = new Map<string, BookingRow[]>();
     for (const c of childRes.rows as BookingRow[]) {
       const key = String(c.parent_booking_id);
@@ -1887,10 +1884,7 @@ export class BookingsService {
       filename: str(d.filename),
       info: str(d.info),
     }));
-    await validateCapitalDisplay(
-      [header, ...(childRes.rows as BookingRow[])],
-      tenantId(),
-    );
+    validateCapitalDisplay([header, ...(childRes.rows as BookingRow[])]);
     return this.removalDetails(
       withChildren(mapBase(header), childRes.rows as BookingRow[], documents),
       tx,

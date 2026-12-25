@@ -2,12 +2,11 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
-  HttpException,
   NotFoundException,
 } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
-import { createHash, randomUUID } from 'node:crypto';
-import { readDocumentOriginal } from '../documents/document-storage';
+import { randomUUID } from 'node:crypto';
+import { documentReady } from '../documents/stored-files';
 import { currentTenant } from './tenant';
 import { textArray } from './sql-arrays';
 import { ordinaryAdvanceEvidence } from './invoice-source-evidence';
@@ -35,32 +34,11 @@ interface DocumentRow {
   content_sha256: string | null;
   bytes: number | string;
 }
-/** Byte validation without journal, evidence or audit writes. */
-export async function readBookingOriginal(doc: DocumentRow, tenant: string) {
+export function assertDocumentReady(doc: DocumentRow): void {
   if (!doc.path || !doc.content_sha256 || Number(doc.bytes) < 1)
     throw new ConflictException({ error: 'document_original_missing' });
-  const invalid = () =>
-    new ConflictException({ error: 'document_integrity_failed' });
-  const limit = 26214400;
-  if (!Number.isInteger(Number(doc.bytes)) || Number(doc.bytes) > limit)
-    throw invalid();
-  const bytes = await readDocumentOriginal(doc.path, tenant, limit).catch(
-    (error: unknown) => {
-      if (
-        error instanceof RangeError ||
-        (error instanceof HttpException && error.getStatus() === 413) ||
-        (error as { code?: string })?.code === 'document_original_too_large'
-      )
-        throw invalid();
-      throw new ConflictException({ error: 'document_original_missing' });
-    },
-  );
-  if (
-    bytes.length !== Number(doc.bytes) ||
-    createHash('sha256').update(bytes).digest('hex') !== doc.content_sha256
-  )
-    throw invalid();
-  return bytes;
+  if (!documentReady(doc))
+    throw new ConflictException({ error: 'document_integrity_failed' });
 }
 
 export interface BookingEvidenceInspection {
@@ -94,14 +72,11 @@ export async function inspectBookingEvidence(
   return found.get(bookingId)!;
 }
 
-/** Same decision for many bookings (id to origin document IDs) in four queries.
- * `readable` remembers which originals passed the byte check, so a statement
- * shared by many bank rows is read once. */
+/** Same decision for many bookings (id to origin document IDs) in four queries. */
 export async function inspectBookingEvidences(
   tx: BookingEvidenceDb,
   tenant: string,
   requests: ReadonlyMap<string, readonly string[]>,
-  readable = new Map<string, boolean>(),
 ): Promise<Map<string, BookingEvidenceInspection>> {
   const inspections = new Map<string, BookingEvidenceInspection>();
   const ids = [...requests.keys()];
@@ -155,28 +130,18 @@ export async function inspectBookingEvidences(
   >();
   for (const doc of documentRows.rows as Array<
     DocumentRow & { booking_id: string; reviewed: boolean; internal: boolean }
-  >) {
+  >)
     documents.set(doc.booking_id, [
       ...(documents.get(doc.booking_id) ?? []),
       doc,
     ]);
-    if (readable.has(doc.id)) continue;
-    let valid = false;
-    try {
-      await readBookingOriginal(doc, tenant);
-      valid = true;
-    } catch (error) {
-      if (!(error instanceof ConflictException)) throw error;
-    }
-    readable.set(doc.id, valid);
-  }
   for (const requested of ids) {
     const id = requested.toLowerCase();
     const row = states.get(id);
     if (!row) throw new NotFoundException({ error: 'not_found' });
     const linked = (documents.get(id) ?? []).map((doc) => ({
       ...doc,
-      valid: readable.get(doc.id) === true,
+      valid: documentReady(doc),
     }));
     const shared = {
       ...row,
@@ -228,7 +193,8 @@ const localDay = (value: Date | string, timezone: string) =>
     day: '2-digit',
   }).format(new Date(value));
 
-/** The DB stores an immutable original copy, not a submitted hash claim. */
+/** The review names the document with its hash and size. The document can
+ * then neither change nor be deleted. */
 export async function addBookingEvidence(
   tx: BookingEvidenceDb,
   bookingId: string,
@@ -290,7 +256,7 @@ export async function addBookingEvidence(
   return row;
 }
 
-/** Links one checked original to bookings and stores its copy for each. The
+/** Links one original to bookings and stores its review for each. The
  * caller holds the tenant lock and the booking rows. */
 async function storeEvidence(
   tx: BookingEvidenceDb,
@@ -304,22 +270,20 @@ async function storeEvidence(
   );
   const doc = result.rows[0] as DocumentRow | undefined;
   if (!doc) throw new NotFoundException({ error: 'not_found' });
-  const bytes = await readBookingOriginal(doc, tenant);
+  assertDocumentReady(doc);
   await tx.execute(
     sql`insert into booking_documents(tenant_id,booking_id,document_id) select ${tenant},id,${doc.id} from unnest(${textArray(bookingIds)}::uuid[]) as x(id) on conflict do nothing`,
   );
-  // Bytes stay in storage/export; HTTP returns the review identity and provenance.
   const inserted =
-    await tx.execute(sql`insert into booking_evidence(id,tenant_id,booking_id,kind,document_id,document_sha256,document_bytes,content_base64,booking_snapshot,reason,no_input_vat,reviewed_by)
-    select x.id,${tenant},b.id,${input.kind},${doc.id},${doc.content_sha256},${bytes.length},${bytes.toString('base64')},booking_evidence_snapshot(b),${input.reason ?? ''},${input.no_input_vat ?? false},${actor}
+    await tx.execute(sql`insert into booking_evidence(id,tenant_id,booking_id,kind,document_id,document_sha256,document_bytes,booking_snapshot,reason,no_input_vat,reviewed_by)
+    select x.id,${tenant},b.id,${input.kind},${doc.id},${doc.content_sha256},${Number(doc.bytes)},booking_evidence_snapshot(b),${input.reason ?? ''},${input.no_input_vat ?? false},${actor}
     from unnest(${textArray(bookingIds.map(() => randomUUID()))}::uuid[],${textArray(bookingIds)}::uuid[]) as x(id,booking_id)
       join bookings b on b.tenant_id=${tenant} and b.id=x.booking_id
     returning id,tenant_id,booking_id,kind,document_id,document_sha256,document_bytes,booking_snapshot,reason,no_input_vat,reviewed_by,reviewed_at`);
   return inserted.rows as Array<Record<string, unknown>>;
 }
 
-/** The review rows posting and period lock write: each original is read and
- * stored once per statement, however many bookings share it. */
+/** The review rows posting and period lock write. */
 export async function addOriginalEvidence(
   tx: BookingEvidenceDb,
   tenant: string,
@@ -371,8 +335,7 @@ export async function assertBookingEvidence(
 
 /**
  * Same evidence decision the posting writer uses (`inspectPosting`): linked and
- * origin documents of the journal row, read and hash-/size-checked. Returns
- * the ids whose only gap is the review row that posting/period lock writes.
+ * origin documents of the journal row. Returns the ids whose only gap is the review row that posting/period lock writes.
  */
 export async function evidenceReadyAtPosting(
   tx: BookingEvidenceDb,
@@ -381,7 +344,6 @@ export async function evidenceReadyAtPosting(
 ): Promise<Map<string, string>> {
   const ready = new Map<string, string>();
   if (!ids.length) return ready;
-  const readable = new Map<string, boolean>();
   // `journalRows` takes at most 100 IDs; a month can hold more bank rows.
   for (let i = 0; i < ids.length; i += 100) {
     const batch = ids.slice(i, i + 100);
@@ -397,7 +359,6 @@ export async function evidenceReadyAtPosting(
       tx,
       tenant,
       new Map(batch.map((id) => [id, origins.get(id) ?? []])),
-      readable,
     );
     for (const [id, check] of checks)
       if (check.status === 'original_available' && check.record_document_id)

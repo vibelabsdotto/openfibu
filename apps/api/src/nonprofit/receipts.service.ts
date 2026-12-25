@@ -5,13 +5,19 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { type DbExecutor, writeAudit } from '../common/audit';
 import { masterdataWrite } from '../common/masterdata-history';
 import { type OwnCompany, readOwnCompany } from '../common/own-company';
 import { currentTenant, tenantId } from '../common/tenant';
 import { workflowRecordFilter } from '../common/workflow-removal';
 import { DatabaseService } from '../database/database.service';
+import {
+  openIssuedFile,
+  recordFiles,
+  storeFile,
+} from '../documents/stored-files';
+import { sha256Hex } from '../documents/upload-rules';
 import { LegalFormsService, today } from '../legal-forms/legal-forms.service';
 import { formatDe, fromMinor, toMinor } from '../money';
 import { NumberRangesService } from '../number-ranges/number-ranges.service';
@@ -550,12 +556,14 @@ export class ReceiptsService {
       }
       const number = await this.nextNumber(tx, Number(issuedOn.slice(0, 4)));
       const pdf = await this.render(content, number);
+      const upload = storeFile(pdf, 'application/pdf');
       const actor = currentTenant().email;
       await tx.execute(sql`update donation_receipts set status = 'issued', number = ${number},
         content = ${JSON.stringify({ ...content, source: RECEIPT_SOURCE, sample: receiptLayout(content).sample })}::jsonb,
-        issued_on = ${issuedOn}, issued_by = ${actor}, pdf_b64 = ${pdf.toString('base64')},
-        pdf_sha256 = ${createHash('sha256').update(pdf).digest('hex')}, updated_at = clock_timestamp()
+        issued_on = ${issuedOn}, issued_by = ${actor},
+        pdf_sha256 = ${sha256Hex(pdf)}, updated_at = clock_timestamp()
         where tenant_id = ${tenantId()} and id = ${id}`);
+      await recordFiles(tx, [await upload]);
       const after = await this.row(id, tx);
       await writeAudit(tx, {
         actor,
@@ -602,18 +610,12 @@ export class ReceiptsService {
         filename: 'Zuwendungsbestaetigung-Entwurf.pdf',
         bytes: await this.render(row.content, null),
       };
-    const res = await this.db.execute(
-      sql`select pdf_b64 from donation_receipts where tenant_id = ${tenantId()} and id = ${id}`,
+    const bytes = await openIssuedFile(
+      this.db,
+      'donation_receipt_pdf',
+      id,
+      () => new ConflictException({ error: 'document_integrity_failed' }),
     );
-    const bytes = Buffer.from(
-      (res.rows[0] as { pdf_b64: string | null }).pdf_b64 ?? '',
-      'base64',
-    );
-    if (
-      createHash('sha256').update(bytes).digest('hex') !== row.pdf_sha256 ||
-      !bytes.length
-    )
-      throw new ConflictException({ error: 'document_integrity_failed' });
     return { filename: `Zuwendungsbestaetigung-${row.number}.pdf`, bytes };
   }
 

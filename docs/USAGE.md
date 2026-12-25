@@ -52,7 +52,7 @@ Der [Deployment-Ablauf](../deploy/README.md) beschreibt Raw Compose für Coolify
 
 Der Z3-Export enthält Fachdaten, Beziehungen, Historie und Originalbytes samt Prüfsummen (GoBD-Datenzugriff, kein Restore-Format). Betriebliche Wiederherstellung läuft über Datenbankbackups in eine **leere, getrennte Ziel-Datenbank**, niemals über den laufenden Bestand. Auth-Zugänge werden separat eingerichtet.
 
-Originaldateien an den im wiederhergestellten Bestand gespeicherten Pfaden bereitstellen. Im Container gehört dazu das dauerhaft gemountete `/data`-Volume. Geschützte Belegpfade nicht per SQL nachträglich umschreiben. Eine freie Pfadmigration ist kein Bestandteil dieses Restore-Ablaufs. Originalhashes, Zeilenzahlen und zusätzliche Restore-Historie anschließend prüfen.
+Originaldateien an den im wiederhergestellten Bestand gespeicherten Pfaden bereitstellen. Im Container gehört dazu das dauerhaft gemountete `/data`-Volume. Datenbank und Dokumentenspeicher gehören zusammen: beide vom selben Zeitpunkt sichern und wiederherstellen. Geschützte Belegpfade nicht per SQL nachträglich umschreiben. Eine freie Pfadmigration ist kein Bestandteil dieses Restore-Ablaufs. Originalhashes, Zeilenzahlen und zusätzliche Restore-Historie anschließend prüfen.
 
 Bei `r2://<bucket>/<tenant-id>/<object-id>` die dekodierten Originalbytes nach Hashprüfung in genau diesen Bucket unter dem Schlüssel `<tenant-id>/<object-id>` hochladen, nicht ins Dateisystem. Bucketname, Tenant-UUID und Objektschlüssel müssen unverändert bleiben. Wiederherstellung unter einem anderen Bucketnamen oder als anderer Tenant wird nicht unterstützt. Ein Recovery-Konto mit identischem Bucketnamen und angepasstem `R2_ENDPOINT` ist nicht end-to-end geprüft. Bestehende Objekte nicht ungeprüft überschreiben.
 

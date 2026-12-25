@@ -228,7 +228,8 @@ export const invoices = pgTable(
     /** Immutable explicit pending-tax request plus server acceptance stamp. */
     pendingTax: jsonb('pending_tax'),
     pendingTaxFingerprint: text('pending_tax_fingerprint'),
-    /** Eingefrorenes XRechnung-XML + Hashes (P0-08, gesetzt bei finalize). */
+    /** Hashes der ausgestellten Dateien; die Dateien stehen in stored_files.
+     * Inhalte hier nur aus der Zeit vor 0080, bis `files-move` sie umzieht. */
     finalizedXml: text('finalized_xml'),
     finalizedPdfB64: text('finalized_pdf_b64'),
     xmlSha256: text('xml_sha256'),
@@ -364,7 +365,7 @@ export const invoiceCorrections = pgTable(
     taxTotal: bigint('tax_total', { mode: 'number' }).notNull(),
     grossTotal: bigint('gross_total', { mode: 'number' }).notNull(),
     finalizedXml: text('finalized_xml'),
-    finalizedPdfB64: text('finalized_pdf_b64').notNull(),
+    finalizedPdfB64: text('finalized_pdf_b64'),
     xmlSha256: text('xml_sha256'),
     pdfSha256: text('pdf_sha256').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true })

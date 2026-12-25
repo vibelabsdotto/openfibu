@@ -50,6 +50,7 @@ export const BACKUP_TABLE_ORDER: readonly string[] = [
   'tax_keys',
   'number_ranges',
   'documents',
+  'stored_files',
   'bank_connections',
   'bank_account_links',
   'bank_sync_runs',
@@ -120,7 +121,35 @@ export const BACKUP_TABLE_ORDER: readonly string[] = [
  * anderen Felder beschreibt der Datentyp. Die Felder werden unverändert
  * exportiert; eine Wiederherstellung übernimmt sie Wert für Wert.
  */
+const MOVED_FILE =
+  'Datei als Text aus Zeilen vor der Umstellung auf den Dokumentenspeicher; sonst null.';
 export const FIELD_MEANINGS: Readonly<Record<string, string>> = {
+  'invoices.pdf_sha256':
+    'SHA-256 der ausgestellten PDF; die Datei steht unter ausgestellte_dateien.',
+  'invoices.xml_sha256':
+    'SHA-256 der ausgestellten XML; die Datei steht unter ausgestellte_dateien.',
+  'invoices.finalized_pdf_b64': MOVED_FILE,
+  'invoices.finalized_xml': MOVED_FILE,
+  'invoice_corrections.pdf_sha256':
+    'SHA-256 der Korrektur-PDF; die Datei steht unter ausgestellte_dateien.',
+  'invoice_corrections.xml_sha256':
+    'SHA-256 der Korrektur-XML; die Datei steht unter ausgestellte_dateien.',
+  'invoice_corrections.finalized_pdf_b64': MOVED_FILE,
+  'invoice_corrections.finalized_xml': MOVED_FILE,
+  'invoice_tax_supplements.pdf_sha256':
+    'SHA-256 der Ergänzungs-PDF; die Datei steht unter ausgestellte_dateien.',
+  'invoice_tax_supplements.finalized_pdf_b64': MOVED_FILE,
+  'donation_receipts.pdf_sha256':
+    'SHA-256 der Bestätigung; die Datei steht unter ausgestellte_dateien.',
+  'donation_receipts.pdf_b64': MOVED_FILE,
+  'booking_evidence.document_sha256':
+    'SHA-256 des geprüften Belegs; die Datei steht unter originalbelege.',
+  'booking_evidence.content_base64': MOVED_FILE,
+  'closing_documents.content_sha256':
+    'SHA-256 des Nachweises; die Datei steht unter originalbelege.',
+  'closing_documents.content_base64': MOVED_FILE,
+  'invoice_service_contracts.content_base64': MOVED_FILE,
+  'invoice_service_events.content_base64': MOVED_FILE,
   'documents.counterparty':
     'Gegenpartei laut Beleg (Lieferant oder Kunde), vom Nutzer oder Agenten erfasst; leer, wenn nicht erfasst. Nicht aus info abgeleitet.',
   'documents.total_amount':
@@ -187,6 +216,15 @@ export function topoSortTables(
   if (rest.length)
     throw new Error(`Unsupported inter-table FK cycle: ${rest.join(', ')}`);
   return out;
+}
+
+/** A file OpenFibu made itself, named by its hash in the rows. */
+export interface BackupStoredFile {
+  sha256: string;
+  backup_path: string;
+  media_type: string;
+  bytes: number;
+  base64: string;
 }
 
 export interface BackupFilePart {
