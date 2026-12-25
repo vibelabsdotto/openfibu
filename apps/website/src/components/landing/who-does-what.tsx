@@ -1,7 +1,7 @@
 type Owner = "du" | "agent";
 
 const tasks: { task: string; note?: string; after: Owner }[] = [
-  { task: "Kontoumsätze abrufen", note: "per FinTS, mit deiner TAN", after: "du" },
+  { task: "Umsätze aller Bankkonten abrufen", note: "eine TAN gibst du selbst ein", after: "agent" },
   { task: "Belege sammeln", after: "agent" },
   { task: "Den Beleg zum Umsatz finden", after: "agent" },
   { task: "Buchung mit Konto und Steuerfall anlegen", note: "als Entwurf", after: "agent" },
@@ -72,7 +72,7 @@ export function WhoDoesWhat() {
       <p
         className="text-pretty text-muted-foreground"
         aria-live="polite"
-        data-after={`${yours} von ${tasks.length} Aufgaben bleiben bei dir: die TAN, das Ausstellen und die Festschreibung.`}
+        data-after={`${yours} von ${tasks.length} Aufgaben bleiben bei dir: das Ausstellen und die Festschreibung. Verlangt die Bank eine TAN, fragt sie dich.`}
       >
         Alle {tasks.length} Aufgaben liegen bei dir.
       </p>

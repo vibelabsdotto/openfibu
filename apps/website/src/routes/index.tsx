@@ -73,7 +73,7 @@ const scope = [
   },
   {
     title: "Belege und Bank",
-    items: ["Kontoumsätze per FinTS, wenn deine Bank es anbietet", "Originale unverändert archiviert", "Fehlende Belege als offener Punkt"],
+    items: ["Ein Abruf für alle Bankkonten, per FinTS und Vivid", "Kontoauszug als CAMT-Datei für andere Banken", "Originale unverändert archiviert", "Fehlende Belege als offener Punkt"],
   },
   {
     title: "Buchungen",
