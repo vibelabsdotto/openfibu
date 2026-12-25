@@ -31,10 +31,13 @@ const labels: Record<string, string> = {
   legal_form: "Unternehmensform", activity: "Tätigkeit", profit_method: "Gewinnermittlung", founded_on: "Gegründet am", fiscal_year_start_month: "Geschäftsjahr beginnt im Monat",
   vat_status: "Umsatzsteuer", vat_method: "Fällig", vat_period: "Meldung", vat_extension: "Einen Monat mehr Zeit", trade_tax_rate: "Hebesatz", municipality: "Gemeinde",
   federal_state: "Bundesland", tax_office: "Finanzamt", tax_advisor: "Mit Steuerberatung", charitable: "Gemeinnützig", corporate_tax_option: "Besteuerung wie eine GmbH",
-  in_formation: "In Gründung", in_liquidation: "In Auflösung", register_type: "Register", register_court: "Registergericht", register_number: "Registernummer",
+  in_formation: "In Gründung", in_liquidation: "In Auflösung", extras: "Auflösung", register_type: "Register", register_court: "Registergericht", register_number: "Registernummer",
   registered_office: "Sitz", management: "Leitung", supervisory_board_chair: "Vorsitz im Aufsichtsrat", share_capital: "Kapital", reserve_rate: "Jährliche Rücklage",
   reserve_minimum: "Rücklage bis", reserve_cap_rate: "Grenze der Rücklage",
 }
+
+/** Accounts of their own from the dissolution on, § 71 GmbHG, § 270 AktG, § 89 GenG. */
+const LIQUIDATION_YEARS: LegalForm["capital"][] = ["share_capital", "share_capital_with_partners", "cooperative"]
 
 export function LegalFormSettings() {
   const session = useSession()
@@ -72,7 +75,7 @@ function Summary({ profile, profiles, form, catalogue, onEdit }: { profile: Comp
   const facts = [
     ["Gewinnermittlung", profitMethodLabels[profile.profit_method]],
     ["Umsatzsteuer", profile.vat_status === "regular" ? `${vatStatus.regular}, ${vatMethod[profile.vat_method]}, ${vatPeriod[profile.vat_period]}` : vatStatus[profile.vat_status]],
-    ["Geschäftsjahr", profile.fiscal_year_start_month === 1 ? "Kalenderjahr" : `Beginnt am 01.${String(profile.fiscal_year_start_month).padStart(2, "0")}.`],
+    ["Geschäftsjahr", profile.in_liquidation && form && LIQUIDATION_YEARS.includes(form.capital) && profile.extras?.liquidation_keeps_fiscal_year !== true ? "Zwölf Monate ab der Auflösung" : profile.fiscal_year_start_month === 1 ? "Kalenderjahr" : `Beginnt am 01.${String(profile.fiscal_year_start_month).padStart(2, "0")}.`],
     ...(profile.trade_tax_rate !== null ? [["Hebesatz", `${profile.trade_tax_rate.toLocaleString("de-DE")} %`]] : []),
     ...(profile.share_capital !== null ? [["Kapital", `${profile.share_capital.toLocaleString("de-DE")} €`]] : []),
   ]
@@ -143,6 +146,7 @@ function ProfileEditor({ catalogue, profiles, current, onClose }: { catalogue: L
   async function check() {
     const wrong = (["trade_tax_rate", "share_capital", "reserve_rate", "reserve_minimum"] as const).filter((field) => value[field].trim() && parseNumber(value[field]) === null)
     if (wrong.length) { setIssues(Object.fromEntries(wrong.map((field) => [field, "Bitte eine Zahl angeben."]))); return }
+    if (form?.vat_default === null && !value.vat_status) { setIssues({ vat_status: "Bitte eine Antwort wählen." }); return }
     setBusy(true); setError(null); setIssues({})
     try {
       const body = profilePayload(value, validFrom)
@@ -176,12 +180,18 @@ function ProfileEditor({ catalogue, profiles, current, onClose }: { catalogue: L
             : <div className="flex items-center justify-between gap-3 rounded-lg border p-3"><p className="min-w-0 text-sm font-medium">{form.label}</p><Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => setPicking(true)}>Andere Form</Button></div>}
           {section && form ? <>
             <Section title="Unternehmen"><ActivityFields {...section} />
-              {form.liquidation_possible && <EditorSwitch label="In Auflösung" description="Das Unternehmen wird beendet („in Liquidation“)." checked={value.in_liquidation ?? false} disabled={busy} onChange={(in_liquidation) => patch({ in_liquidation })} />}
+              {form.liquidation_possible && <EditorSwitch label="In Auflösung" description="Das Unternehmen wird beendet („in Liquidation“). Trage oben bei „Gilt ab“ den Tag der Auflösung ein." checked={value.in_liquidation ?? false} disabled={busy} onChange={(in_liquidation) => patch({ in_liquidation })} />}
+              {form.liquidation_possible && value.in_liquidation && <>
+                <EditorInput label="Beendet am" type="date" value={String(value.extras?.liquidation_ended_on ?? "")} disabled={busy} issue={issues.extras} onChange={(day) => patch({ extras: { ...value.extras, liquidation_ended_on: day || undefined } })}
+                  description="Letzter Tag, wenn alles verteilt ist. Vorher leer lassen." />
+                {LIQUIDATION_YEARS.includes(form.capital) && <EditorSwitch label="Altes Geschäftsjahr bleibt" description="Sonst beginnt mit der Auflösung ein neues Geschäftsjahr von zwölf Monaten." checked={value.extras?.liquidation_keeps_fiscal_year === true} disabled={busy}
+                  onChange={(keeps) => patch({ extras: { ...value.extras, liquidation_keeps_fiscal_year: keeps || undefined } })} />}
+              </>}
               {form.corporate_tax_option_possible && <EditorSwitch label="Besteuerung wie eine GmbH" description="Nur mit Antrag beim Finanzamt (§ 1a KStG)." checked={value.corporate_tax_option ?? false} disabled={busy} onChange={(corporate_tax_option) => patch({ corporate_tax_option })} />}
             </Section>
             {(form.register || form.organs.management) && <Section title="Register und Leitung"><RegisterFields {...section} /></Section>}
             <Section title="Umsatzsteuer"><VatFields {...section} /></Section>
-            {(form.vat || form.income_tax !== "none") && <Section title="Finanzamt"><TaxOfficeFields {...section} /></Section>}
+            {(form.vat || (form.vat_option && value.vat_status === "regular") || form.income_tax !== "none") && <Section title="Finanzamt"><TaxOfficeFields {...section} /></Section>}
             {(hasCapitalStep(form) || hasReserveFields(form)) && <Section title="Kapital"><CapitalFields {...section} /></Section>}
             <Section title="Buchführung"><BookkeepingFields {...section} /></Section>
           </> : value.legal_form ? defaults.isError ? <Alert variant="destructive"><AlertDescription>{defaults.error.message}</AlertDescription></Alert> : <Skeleton className="h-64 w-full" /> : null}
@@ -221,6 +231,10 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 
 function showValue(field: string, value: unknown, catalogue: LegalFormCatalogue): string {
   if (value === null || value === undefined || value === "" || (Array.isArray(value) && !value.length)) return "leer"
+  if (field === "extras") {
+    const { liquidation_ended_on: ended, liquidation_keeps_fiscal_year: keeps } = value as Record<string, unknown>
+    return [typeof ended === "string" && `beendet am ${formatDate(ended)}`, keeps && "altes Geschäftsjahr bleibt"].filter(Boolean).join(", ") || "leer"
+  }
   if (typeof value === "boolean") return value ? "ja" : "nein"
   if (field === "legal_form") return catalogue.forms.find((item) => item.key === value)?.label ?? String(value)
   if (field === "activity") return catalogue.activities.find((item) => item.key === value)?.label ?? String(value)

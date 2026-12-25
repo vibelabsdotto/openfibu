@@ -162,9 +162,9 @@ describe('tax forecast', () => {
       eur(412.5),
       eur(7_000),
     ]);
-    // 50,000 - 24,500 = 25,500 x 3.5 % x 400 %.
+    // 50,000 - 24,500 = 25,500 x 3.5 % = 892.50, down to 892, x 400 %.
     const sole = forecast('sole_trader', 'commercial', 50_000);
-    expect([sole.corporate_tax, sole.trade_tax]).toEqual([null, eur(3_570)]);
+    expect([sole.corporate_tax, sole.trade_tax]).toEqual([null, eur(3_568)]);
     expect(forecast('sole_trader', 'commercial', 24_500).trade_tax).toBe(0);
     // Association: 5,000 for both taxes, 45,000 remain.
     const ev = forecast('ev', 'commercial', 50_000);
@@ -172,9 +172,9 @@ describe('tax forecast', () => {
   });
 
   it('rounds the trade income before the allowance', () => {
-    // 24,699 becomes 24,600, less 24,500: 100 x 3.5 % x 400 %.
+    // 24,699 becomes 24,600, less 24,500: 100 x 3.5 % = 3.50, down to 3, x 400 %.
     expect(forecast('sole_trader', 'commercial', 24_699).trade_tax).toBe(
-      eur(14),
+      eur(12),
     );
   });
 

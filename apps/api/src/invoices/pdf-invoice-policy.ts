@@ -23,6 +23,17 @@ export function isSmallBusiness(source: {
       ?.tax_regime === 'small_business'
   );
 }
+/** § 19 Abs. 1 UStG frees supplies made in Germany, whoever the customer is.
+ * Where the supply is made stays the issuer's explicit statement. */
+export function isDomesticSmallBusinessSupply(source: {
+  document_settings?: unknown;
+}): boolean {
+  return (
+    isSmallBusiness(source) &&
+    (source.document_settings as { place_of_supply?: unknown })
+      .place_of_supply === 'domestic'
+  );
+}
 /** § 34a UStDV: a small business may always issue a non-electronic invoice,
  * so the transition period of § 27 Abs. 38 UStG does not limit it. */
 export function pdfTransitionApplies(source: {
@@ -137,7 +148,9 @@ export function assertPdfScope(
     source.pdf_business_case !== 'domestic-standard' ||
     source.pdf_recipient_consent !== true ||
     source.seller_snapshot.country !== 'DE' ||
-    (source.buyer_snapshot.country !== 'DE' && !allowsMissingBuyer(source)) ||
+    (source.buyer_snapshot.country !== 'DE' &&
+      !allowsMissingBuyer(source) &&
+      !isDomesticSmallBusinessSupply(source)) ||
     [source.seller_snapshot.currency, source.buyer_snapshot.currency].some(
       (c) => c !== undefined && c !== 'EUR',
     ) ||

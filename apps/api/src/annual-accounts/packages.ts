@@ -1,18 +1,26 @@
 import type { ClosingDates } from '../deadlines/rules';
+import type { YearLinks } from '../legal-forms/assessment';
 import type { EBilanzFiles } from './ebilanz';
 import type { FormPeriod, FormSet } from './forms';
+import type { ClosingTraits } from './traits';
 import type { StoredItem } from './worklist';
 
-/** What has to be handed in, to whom, where, until when and how. Nothing is
- * sent from here. Sources are listed in docs/CONTRACT.md. */
+/** What has to be handed in, to whom, where, until when and how. Only the
+ * E-Bilanz can be sent from here, see ebilanz/. Sources are listed in docs/CONTRACT.md. */
 
 export type PackageKey =
   | 'opening_ebilanz'
   | 'ebilanz'
   | 'corporate_tax'
+  | 'profit_assessment'
+  | 'owner_tax'
   | 'trade_tax'
   | 'vat'
-  | 'register';
+  | 'register'
+  // Companies without a balance sheet, see cash-packages.ts.
+  | 'euer'
+  | 'assembly'
+  | 'statement';
 
 export interface PackageFile {
   name: string;
@@ -52,7 +60,13 @@ export function buildPackages(input: {
   form_sets: readonly FormSet[];
   ebilanz: EBilanzFiles;
   opening_ebilanz: EBilanzFiles | null;
+  /** What the check of the own E-Bilanz still finds. */
+  ebilanz_missing: readonly string[];
+  opening_ebilanz_missing: readonly string[];
+  /** A taxonomy for this fiscal year is stored. */
   taxonomy_available: boolean;
+  /** The import file for myebilanz fits this fiscal year. */
+  import_file_available: boolean;
   vat_available: boolean;
   accounts_ready: boolean;
   adopted: boolean;
@@ -60,14 +74,20 @@ export function buildPackages(input: {
   /** From the list of statutory dates (deadlines/rules). */
   dates: ClosingDates;
   donations: boolean;
+  liquidation: YearLinks['liquidation'];
+  /** Calendar year of the VAT return. */
+  vat_year: number;
+  traits: ClosingTraits;
+  /** Size class; null: not known yet or no size classes. */
+  size: 'micro' | 'small' | 'medium' | 'large' | null;
+  /** The balance sheet goes to the tax office, § 5b Abs. 1 EStG. */
+  ebilanz_needed: { needed: boolean; reason: string };
 }): SubmissionPackage[] {
   const { period } = input;
   const { dates } = input;
   const accountsOpen = input.accounts_ready
     ? []
     : ['Der Jahresabschluss hat noch offene Punkte.'];
-  const form = (key: FormSet['key']) =>
-    input.form_sets.find((f) => f.key === key)!;
   const skipped = (key: PackageKey) =>
     input.stored.find(
       (i) => i.key === packageItem(key) && i.status === 'not_applicable',
@@ -93,11 +113,12 @@ export function buildPackages(input: {
   const messages = (list: ReadonlyArray<{ message: string }>) =>
     list.map((i) => i.message);
   const typed = (
-    key: 'corporate_tax' | 'trade_tax' | 'vat',
+    key: Exclude<FormSet['key'], 'register' | 'euer'>,
     title: string,
     path: string,
   ) => {
-    const set = form(key);
+    const set = input.form_sets.find((f) => f.key === key);
+    if (!set) return null;
     const needed = set.sheets.some((s) => s.needed);
     return build({
       key,
@@ -107,14 +128,14 @@ export function buildPackages(input: {
       reason: set.sheets[0].reason,
       can_skip: key === 'vat' && needed && !input.vat_available,
       missing: messages(set.issues),
-      due_on: dates[key].date,
-      due_basis: dates[key].basis,
+      due_on: dates[key]?.date ?? null,
+      due_basis: dates[key]?.basis ?? '',
       place: 'Mein ELSTER',
       url: `${ELSTER}/${path}`,
       access: CERTIFICATE,
       cost: 'Kostenlos',
       steps: [
-        `In Mein ELSTER anmelden und das Formular für ${period.year} öffnen.`,
+        `In Mein ELSTER anmelden und das Formular für ${key === 'vat' ? input.vat_year : period.year} öffnen.`,
         'Die Werte aus dem Ausfüllblatt Zeile für Zeile eintragen. Eine Datei nimmt ELSTER hier nicht an.',
         'Prüfen lassen, senden und das Übertragungsprotokoll als PDF speichern.',
         'Das Protokoll hier hochladen.',
@@ -127,18 +148,12 @@ export function buildPackages(input: {
         : [],
     });
   };
-  const ebilanzSteps = (prefix: string) => [
-    'myebilanz BASIS öffnen (Windows, unter Linux mit Wine).',
-    `INI-Datei und Saldenliste in denselben Ordner legen und die Datei „${prefix}.ini“ öffnen.`,
-    'Rechtsform und Zertifikat im Programm auswählen. Die PIN fragt das Programm ab.',
-    'Prüfen, dann erst eine Testsendung, dann echt senden.',
-    'Das Übertragungsprotokoll hier hochladen.',
-  ];
   const ebilanz = (
     key: 'ebilanz' | 'opening_ebilanz',
     title: string,
     reason: string,
     files: EBilanzFiles,
+    missing: readonly string[],
     prefix: string,
     due: string | null,
     basis: string,
@@ -147,34 +162,63 @@ export function buildPackages(input: {
       key,
       title,
       recipient: 'Finanzamt',
-      reason,
-      can_skip: !input.taxonomy_available,
-      missing: messages(files.issues),
+      needed: input.ebilanz_needed.needed,
+      reason: input.ebilanz_needed.needed
+        ? reason
+        : input.ebilanz_needed.reason,
+      // Skipped before its taxonomy was stored: the decision stands, so a signed
+      // version stays valid. It can be taken back.
+      can_skip:
+        !input.taxonomy_available ||
+        // No file for this legal form yet: it has to be made elsewhere.
+        files.issues.some((i) => i.code === 'legal_form_pending') ||
+        skipped(key) !== undefined,
+      missing: [...missing],
       due_on: due,
       due_basis: basis,
-      place: 'myebilanz BASIS',
-      url: 'https://www.myebilanz.de/',
+      place: 'OpenFibu',
+      url: null,
       access: CERTIFICATE,
       cost: 'Kostenlos',
-      steps: ebilanzSteps(prefix),
-      files: [
-        { name: `${prefix}.ini`, label: 'Datei für myebilanz' },
-        { name: files.csv_name, label: 'Saldenliste' },
+      steps: [
+        'Vorschau ansehen: Bilanz, GuV und Konten müssen stimmen.',
+        'Mit dem Prüfprogramm der Finanzverwaltung prüfen.',
+        'Zertifikat und PIN eingeben und zuerst eine Testsendung machen.',
+        'Echt senden. Das Protokoll wird hier abgelegt.',
       ],
+      files: files.issues.some((i) => i.code === 'legal_form_pending')
+        ? []
+        : [
+            { name: `${prefix}.xbrl`, label: 'E-Bilanz (XBRL)' },
+            ...(input.import_file_available
+              ? [
+                  { name: `${prefix}.ini`, label: 'Datei für myebilanz' },
+                  { name: files.csv_name, label: 'Saldenliste für myebilanz' },
+                ]
+              : []),
+          ],
     });
 
-  const register = form('register');
+  const register = input.form_sets.find((f) => f.key === 'register');
+  // It belongs to the return that taxes the profit (§ 5b Abs. 1 EStG).
+  const profitReturn =
+    dates.corporate_tax.date !== null
+      ? dates.corporate_tax
+      : (dates.profit_assessment ?? dates.owner_tax ?? dates.corporate_tax);
   const list = [
     ...(input.opening_ebilanz
       ? [
           ebilanz(
             'opening_ebilanz',
             'E-Bilanz der Eröffnungsbilanz',
-            'Nur im Gründungsjahr (§ 5b Abs. 1 Satz 4 EStG).',
+            input.liquidation
+              ? 'Zum Beginn der Liquidation (§ 5b Abs. 1 EStG, § 11 Abs. 4 KStG).'
+              : 'Nur im Gründungsjahr (§ 5b Abs. 1 Satz 4 EStG).',
             input.opening_ebilanz,
+            input.opening_ebilanz_missing,
             `openfibu-eroeffnungsbilanz-${period.year}`,
             null,
-            'Eine eigene Frist steht nicht im Gesetz. Empfehlung: zusammen mit der ersten E-Bilanz senden.',
+            `Eine eigene Frist steht nicht im Gesetz. Empfehlung: zusammen mit der ${input.liquidation ? 'E-Bilanz dieses Jahres' : 'ersten E-Bilanz'} senden.`,
           ),
         ]
       : []),
@@ -183,17 +227,33 @@ export function buildPackages(input: {
       'E-Bilanz',
       'Bilanz, GuV und alle Konten (§ 5b EStG).',
       input.ebilanz,
+      input.ebilanz_missing,
       `openfibu-ebilanz-${period.year}`,
-      // It belongs to the corporate tax return (§ 5b Abs. 1 EStG).
-      dates.corporate_tax.date,
-      dates.corporate_tax.basis,
+      profitReturn.date,
+      profitReturn.basis,
     ),
-    typed('corporate_tax', 'Körperschaftsteuererklärung', 'kst'),
+    typed(
+      'corporate_tax',
+      input.traits.charitable
+        ? 'Steuererklärung für gemeinnützige Körperschaften'
+        : 'Körperschaftsteuererklärung',
+      'kst',
+    ),
+    typed('profit_assessment', 'Feststellungserklärung', 'est1b'),
+    typed('owner_tax', 'Werte für die Einkommensteuer', 'est'),
     typed('trade_tax', 'Gewerbesteuererklärung', 'gewst'),
     typed('vat', 'Umsatzsteuererklärung', 'ust'),
-    build({
+    register && input.traits.publication ? publication(register) : null,
+  ].filter((p) => p !== null);
+  return list.map((p, i) => ({ ...p, order: i + 1 }));
+
+  function publication(register: FormSet) {
+    // § 326 Abs. 2 HGB: only the smallest may deposit instead of publish.
+    const deposit = input.size === null || input.size === 'micro';
+    const small = input.size === 'small';
+    return build({
       key: 'register',
-      title: 'Bilanz hinterlegen',
+      title: deposit ? 'Bilanz hinterlegen' : 'Abschluss offenlegen',
       recipient: 'Unternehmensregister',
       reason: register.sheets[0].reason,
       needed: dates.publication.date !== null,
@@ -204,24 +264,37 @@ export function buildPackages(input: {
         ...messages(register.issues),
       ],
       due_on: dates.publication.date,
-      due_basis: '§ 325 Abs. 1a, § 326 Abs. 2 HGB',
+      due_basis: deposit
+        ? '§ 325 Abs. 1a, § 326 Abs. 2 HGB'
+        : small
+          ? '§ 325 Abs. 1a, § 326 Abs. 1 HGB'
+          : '§ 325 Abs. 1a, § 327 HGB',
       place: 'publikations-plattform.de',
       url: 'https://publikations-plattform.de',
       access:
         'Eigenes Konto. Wer sendet, weist sich vorher einmal aus (Online-Ausweis 12 € oder Video 22 €). Früh beginnen.',
-      cost: '21,50 € im Jahr',
-      steps: [
-        'Anmelden und unter „Unternehmensregister“ einen Auftrag anlegen.',
-        'Ausdrücklich „Hinterlegung“ wählen, nicht „Veröffentlichung“.',
-        'Die Werte aus dem Blatt in das Webformular eintragen. Eine GuV gehört nicht hinein.',
-        'Bestätigen, dass zwei der drei Größenmerkmale nicht überschritten sind.',
-        'Absenden und die Bestätigung hier hochladen.',
-      ],
+      cost: deposit
+        ? '21,50 € im Jahr'
+        : 'Nach der Gebührenliste des Registers',
+      steps: deposit
+        ? [
+            'Anmelden und unter „Unternehmensregister“ einen Auftrag anlegen.',
+            'Ausdrücklich „Hinterlegung“ wählen, nicht „Veröffentlichung“.',
+            'Die Werte aus dem Blatt in das Webformular eintragen. Eine GuV gehört nicht hinein.',
+            'Bestätigen, dass zwei der drei Größenmerkmale nicht überschritten sind.',
+            'Absenden und die Bestätigung hier hochladen.',
+          ]
+        : [
+            'Anmelden und unter „Unternehmensregister“ einen Auftrag zur Offenlegung anlegen.',
+            small
+              ? 'Bilanz und Anhang hochladen. Die GuV gehört nicht hinein.'
+              : 'Bilanz, GuV, Anhang, Lagebericht und Bestätigungsvermerk hochladen.',
+            'Absenden und die Bestätigung hier hochladen.',
+          ],
       files: [
         { name: 'ausfuellblatt-register.pdf', label: 'Werte für das Formular' },
         { name: 'bilanz-hinterlegung.pdf', label: 'Verkürzte Bilanz' },
       ],
-    }),
-  ];
-  return list.map((p, i) => ({ ...p, order: i + 1 }));
+    });
+  }
 }

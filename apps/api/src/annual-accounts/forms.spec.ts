@@ -1,3 +1,4 @@
+import { yearLinks } from '../legal-forms/assessment';
 import { toMinor } from '../money';
 import {
   corporateTaxForm,
@@ -11,6 +12,7 @@ import {
 import type { Answers } from './questions';
 import { annualStatements, type AccountBalance } from './statements';
 import { corporateTaxes } from './taxes';
+import { firstTraits } from './traits';
 
 const eur = (value: number) => toMinor(value);
 const account = (
@@ -68,6 +70,17 @@ const second = (answers: Answers): FormInput => {
       short: false,
       founding_year: false,
     },
+    links: yearLinks(
+      [
+        {
+          valid_from: '2025-07-01',
+          founded_on: '2025-07-01',
+          fiscal_year_start_month: 1,
+        },
+      ],
+      { year: 2026, from: '2026-01-01', to: '2026-12-31', short: false },
+    ),
+    opening_equity: null,
     company,
     partners: [
       {
@@ -101,6 +114,10 @@ const second = (answers: Answers): FormInput => {
       own_property_tax: null,
     }),
     answers,
+    traits: firstTraits(true),
+    taxable: true,
+    charity: null,
+    partner_income: [],
   };
 };
 const LATER: Answers = {
@@ -212,6 +229,8 @@ describe('forms of a corporation', () => {
       company,
       statements,
       previous: null,
+      basis: '',
+      appendix_ready: null,
       notes: ['Keine Haftungsverhältnisse.'],
       size_class: 'micro' as const,
       adopted_on: null,
@@ -225,6 +244,6 @@ describe('forms of a corporation', () => {
     expect(
       registerForm({ ...input, adopted_on: '2027-03-02', size_class: 'small' })
         .issues[0].code,
-    ).toBe('deposit_not_allowed');
+    ).toBe('appendix_missing');
   });
 });

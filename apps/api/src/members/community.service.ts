@@ -21,8 +21,8 @@ import {
   LegalFormsService,
   today,
 } from '../legal-forms/legal-forms.service';
-import { fromMinor, roundMinor, toMinor } from '../money';
-import { ledgerFacts } from '../nonprofit/facts';
+import { formatDe, fromMinor, roundMinor, toMinor } from '../money';
+import { ledgerFacts, VAT_ACCOUNT } from '../nonprofit/facts';
 import { SpheresService } from '../nonprofit/spheres.service';
 import type { CreatePlanDto, PlanQueryDto, SavePlanDto } from './dto';
 import {
@@ -35,6 +35,7 @@ import {
   type PlanUnit,
   settle,
   type StatementAllocation,
+  type VatShare,
 } from './plan';
 
 export type PlanKind = 'budget' | 'statement';
@@ -115,6 +116,12 @@ export class CommunityService {
       });
   }
 
+  /** The community waived the exemption (§ 9 Abs. 1 UStG) on that day. */
+  private async withVat(day: string, exec: DbExecutor): Promise<boolean> {
+    const state = await this.legalForms.profileOn(day, exec);
+    return !!state?.form.vat_option && state.profile.vat_status === 'regular';
+  }
+
   /** One entry per unit; the owner is the one of the given day. */
   async units(day: string, exec: DbExecutor = this.db): Promise<PlanUnit[]> {
     const owners = (await this.legalForms.partners(exec)).filter(
@@ -123,6 +130,7 @@ export class CommunityService {
         (!p.joined_on || p.joined_on <= day) &&
         (!p.left_on || p.left_on >= day),
     );
+    const vat = await this.withVat(day, exec);
     return owners
       .map((p) => ({
         key: unitKey(p),
@@ -131,6 +139,9 @@ export class CommunityService {
         unit_label: p.unit_label,
         shares: p.share_parts ?? 0,
         units: p.unit_count ?? 1,
+        ...(vat && p.extras.vat_option === true
+          ? { vat_option: true as const }
+          : {}),
       }))
       .sort((a, b) =>
         (a.unit_label || a.name).localeCompare(b.unit_label || b.name, 'de', {
@@ -179,14 +190,25 @@ export class CommunityService {
   private async ledger(exec: DbExecutor, year: number) {
     const { from, to } = yearRange(year);
     const { facts } = await ledgerFacts(exec, from, to, true);
-    const costs = new Map<string, number>();
+    const vat = await this.withVat(to, exec);
+    const cents = (amount: number) => Math.round(amount / 100) * 100;
+    const costs = new Map<string, { amount: number; tax: number }>();
     for (const f of facts)
-      if (f.direction === 'expense' || f.direction === 'investment')
-        costs.set(f.account_name, (costs.get(f.account_name) ?? 0) + f.gross);
+      if (
+        (f.direction === 'expense' || f.direction === 'investment') &&
+        // VAT settled with the tax office is no cost of the owners.
+        !(vat && VAT_ACCOUNT.test(f.account))
+      ) {
+        const sum = costs.get(f.account_name) ?? { amount: 0, tax: 0 };
+        sum.amount += f.gross;
+        sum.tax += f.tax;
+        costs.set(f.account_name, sum);
+      }
     return {
-      costs: [...costs].map(([cost_type, amount]) => ({
+      costs: [...costs].map(([cost_type, sum]) => ({
         cost_type,
-        amount: Math.round(amount / 100) * 100,
+        amount: cents(sum.amount),
+        ...(vat && sum.tax ? { input_tax: cents(sum.tax) } : {}),
       })),
       reserve_added: facts
         .filter(
@@ -247,6 +269,17 @@ export class CommunityService {
     if (row.kind === 'statement') {
       const budget = await this.valid(exec, 'budget', row.year);
       const paid = await this.paidAdvances(exec, row.year);
+      const changed = budget
+        ? units.find((u) => {
+            const due = budget.allocations.find((b) => b.key === u.key);
+            return due && !!due.vat !== !!u.vat_option;
+          })
+        : undefined;
+      if (changed)
+        issues.push({
+          code: 'vat_option_changed',
+          message: `Bei „${changed.unit_label || changed.name}“ passt die Umsatzsteuer nicht zum Wirtschaftsplan ${row.year}. Beschließe den Plan neu oder ändere den Eigentümer.`,
+        });
       const statement = settle(
         allocations,
         new Map(
@@ -258,6 +291,7 @@ export class CommunityService {
                 costs: due?.cost_total ?? 0,
                 reserve: due?.reserve ?? 0,
                 paid: paid.get(a.key) ?? 0,
+                vat: due?.vat,
               },
             ];
           }),
@@ -322,7 +356,11 @@ export class CommunityService {
       positions: row.positions.map((p) => ({
         ...p,
         amount: fromMinor(p.amount),
+        ...(p.input_tax === undefined
+          ? {}
+          : { input_tax: fromMinor(p.input_tax) }),
       })),
+      vat: vatSummary(row.positions, live?.allocations ?? row.allocations),
       reserve_amount: fromMinor(Number(row.reserve_amount)),
       cost_total: fromMinor(
         row.positions
@@ -395,7 +433,7 @@ export class CommunityService {
       ].map((p) => [p.cost_type, p] as const),
     );
     let source: 'books' | 'budget' | 'statement' | 'previous_books';
-    let positions: { cost_type: string; amount: number }[];
+    let positions: Pick<PlanPosition, 'cost_type' | 'amount' | 'input_tax'>[];
     if (kind === 'statement') {
       source = 'books';
       positions = (await this.ledger(this.db, y)).costs;
@@ -424,6 +462,8 @@ export class CommunityService {
           // Usage is measured every year, so only the plan reuses it.
           values: kind === 'budget' && known?.values ? known.values : undefined,
           from_reserve: false,
+          ...(p.input_tax ? { input_tax: fromMinor(p.input_tax) } : {}),
+          ...(known?.tax_rate ? { tax_rate: known.tax_rate } : {}),
         };
       }),
       reserve_amount: fromMinor(
@@ -453,12 +493,21 @@ export class CommunityService {
           error: 'values_invalid',
           message: `„${p.cost_type}“: Die Werte müssen Zahlen ab 0 sein.`,
         });
+      const amount = toMinor(p.amount);
+      const inputTax = toMinor(p.input_tax ?? 0);
+      if (inputTax * amount < 0 || Math.abs(inputTax) > Math.abs(amount))
+        throw new BadRequestException({
+          error: 'input_tax_invalid',
+          message: `„${p.cost_type}“: Die enthaltene Umsatzsteuer passt nicht zum Betrag.`,
+        });
       return {
         cost_type: p.cost_type,
-        amount: toMinor(p.amount),
+        amount,
         distribution_key: p.distribution_key,
         ...(values ? { values } : {}),
         ...(p.from_reserve ? { from_reserve: true } : {}),
+        ...(inputTax ? { input_tax: inputTax } : {}),
+        ...(p.tax_rate === 7 ? { tax_rate: 7 as const } : {}),
       };
     });
     const report: StoredReport = {
@@ -680,6 +729,11 @@ export class CommunityService {
     };
     const sheets: ReportSection[] = selected.map((a) => ({
       heading: `Einzelblatt ${[a.unit_label, a.name].filter(Boolean).join(', ')}`,
+      ...(a.vat
+        ? {
+            note: 'Mit Umsatzsteuer: Anteile ohne die Umsatzsteuer der Lieferanten.',
+          }
+        : {}),
       columns: ['Kostenart', 'Gesamt', 'Anteil'],
       rows: [
         ...a.costs.map((c) => ({
@@ -691,6 +745,13 @@ export class CommunityService {
                 .reduce((sum, p) => sum + p.amount, 0),
             ),
             minor(c.amount),
+          ],
+        })),
+        ...(a.vat ?? []).map((v) => ({
+          cells: [
+            `Umsatzsteuer ${v.rate} % auf ${formatDe(minor(v.net))} EUR`,
+            '',
+            minor(v.tax),
           ],
         })),
         {
@@ -796,6 +857,12 @@ const notDraft = () =>
       'Dieser Stand ist schon beschlossen. Lege für Änderungen eine neue Fassung an.',
   });
 
+const euroVat = (v: VatShare) => ({
+  rate: v.rate,
+  net: fromMinor(v.net),
+  tax: fromMinor(v.tax),
+});
+
 function euroAllocation(a: Allocation | StatementAllocation) {
   const statement = 'advance_due' in a ? a : null;
   return {
@@ -803,7 +870,12 @@ function euroAllocation(a: Allocation | StatementAllocation) {
     partner_id: a.partner_id,
     name: a.name,
     unit_label: a.unit_label,
-    costs: a.costs.map((c) => ({ ...c, amount: fromMinor(c.amount) })),
+    costs: a.costs.map((c) => ({
+      cost_type: c.cost_type,
+      amount: fromMinor(c.amount),
+    })),
+    vat: a.vat ? a.vat.map(euroVat) : null,
+    adjustment_vat: statement?.adjustment_vat?.map(euroVat) ?? null,
     cost_total: fromMinor(a.cost_total),
     reserve: fromMinor(a.reserve),
     total: fromMinor(a.total),
@@ -812,6 +884,42 @@ function euroAllocation(a: Allocation | StatementAllocation) {
     reserve_due: statement ? fromMinor(statement.reserve_due) : null,
     paid: statement ? fromMinor(statement.paid) : null,
     arrears: statement ? fromMinor(statement.arrears) : null,
+  };
+}
+
+/** Input tax of the year and the part that belongs to owners with VAT. */
+function vatSummary(
+  positions: readonly PlanPosition[],
+  allocations: readonly Allocation[],
+) {
+  const taxed = allocations.filter((a) => a.vat);
+  if (!taxed.length) return null;
+  const charged = positions.filter((p) => !p.from_reserve);
+  const rows = charged.map((p, i) => {
+    const total = p.input_tax ?? 0;
+    const deductible = taxed.reduce(
+      (sum, a) => sum + (a.costs[i].input_tax ?? 0),
+      0,
+    );
+    return {
+      cost_type: p.cost_type,
+      input_tax: fromMinor(total),
+      deductible: fromMinor(deductible),
+      deductible_percent: total
+        ? Math.round((deductible / total) * 1_000_000) / 10_000
+        : null,
+    };
+  });
+  const sum = (key: 'input_tax' | 'deductible') =>
+    fromMinor(rows.reduce((n, r) => n + toMinor(r[key]), 0));
+  return {
+    owners: taxed.length,
+    tax: fromMinor(
+      taxed.reduce((n, a) => n + a.vat!.reduce((m, v) => m + v.tax, 0), 0),
+    ),
+    input_tax: sum('input_tax'),
+    deductible: sum('deductible'),
+    positions: rows,
   };
 }
 

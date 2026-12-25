@@ -1,4 +1,3 @@
-import type { AnnualStatements } from './statements';
 import type { TaxResult } from './taxes';
 
 /** Closing entries as proposals for the normal booking path. Nothing here is
@@ -59,8 +58,25 @@ const NAMES: Record<string, string> = {
   '7765': 'Einstellungen gesetzliche Rücklage',
 };
 
+/** Reserve the law or the articles demand for the year. */
+export interface LegalReserve {
+  required: number;
+  booked: number;
+  basis?: string;
+}
+
+/** Why the amount is what it is, by the law behind it. */
+const RESERVE_REASONS: Record<string, string> = {
+  '§ 150 Abs. 2 AktG':
+    'Ein Zwanzigstel des Jahresüberschusses, vermindert um den Verlustvortrag, bis Rücklage und Kapitalrücklage zusammen ein Zehntel des Grundkapitals erreichen (§ 150 Abs. 2 AktG).',
+  '§ 7 Nr. 2 GenG, Satzung':
+    'Der Anteil am Jahresüberschuss, den die Satzung vorschreibt (§ 7 Nr. 2 GenG).',
+};
+
 export interface ProposalInput {
   year: number;
+  /** See `FiscalYear.part`. */
+  part?: number;
   from: string;
   to: string;
   chart: ReadonlySet<string>;
@@ -71,16 +87,20 @@ export interface ProposalInput {
   closing_costs_released: number | null;
   deferrals: readonly Deferral[];
   previous_deferrals: readonly Deferral[];
-  statements: AnnualStatements;
   taxes: TaxResult;
-  /** § 5a Abs. 3 GmbHG, null if the legal form has no such reserve. */
-  reserve_required: number | null;
+  /** null if the legal form has no such reserve. */
+  reserve: LegalReserve | null;
   /** Everything before the taxes is done. */
   before_taxes_done: boolean;
 }
 
+/** Start of the document numbers of a closing. A second fiscal year in the same
+ * calendar year has numbers of its own. */
+export const closingPrefix = (range: { year: number; part?: number }): string =>
+  `JA${range.year}${range.part ? `/${range.part + 1}` : ''}-`;
+
 export function bookingProposals(input: ProposalInput): BookingProposal[] {
-  const { year, statements, taxes } = input;
+  const { taxes } = input;
   const result: BookingProposal[] = [];
   const add = (
     p: Pick<
@@ -91,7 +111,7 @@ export function bookingProposals(input: ProposalInput): BookingProposal[] {
      * shrink when the entry is posted. */
     fixed: boolean,
   ) => {
-    const document_number = `JA${year}-${p.key.toUpperCase()}`;
+    const document_number = `${closingPrefix(input)}${p.key.toUpperCase()}`;
     const entry = input.booked.get(document_number);
     if (fixed && entry && entry.status !== 'draft' && entry.amount === p.amount)
       return;
@@ -247,9 +267,8 @@ export function bookingProposals(input: ProposalInput): BookingProposal[] {
     taxes.to_book.solidarity,
   );
 
-  if (input.reserve_required !== null) {
-    const open =
-      input.reserve_required - statements.equity.appropriation.add_legal;
+  if (input.reserve !== null) {
+    const open = input.reserve.required - input.reserve.booked;
     const taxesOpen =
       waiting ||
       [
@@ -264,6 +283,7 @@ export function bookingProposals(input: ProposalInput): BookingProposal[] {
           item: 'reserve',
           title: 'Gesetzliche Rücklage',
           reason:
+            RESERVE_REASONS[input.reserve.basis ?? ''] ??
             'Ein Viertel des Jahresüberschusses, vermindert um den Verlustvortrag (§ 5a Abs. 3 GmbHG).',
           debit: '7765',
           credit: '2930',

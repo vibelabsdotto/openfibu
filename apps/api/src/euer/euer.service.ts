@@ -106,7 +106,12 @@ export class EuerService {
     private readonly legalForms: LegalFormsService,
   ) {}
 
-  async getEuer(year: number): Promise<{
+  /** `only`: the bookings of one sphere of a charitable body. Monthly services
+   * have no sphere and are left out then. */
+  async getEuer(
+    year: number,
+    only?: ReadonlySet<string>,
+  ): Promise<{
     year: number;
     annual_accounts: false;
     report_scope: 'cash-with-evidenced-disposal-deductions';
@@ -178,12 +183,14 @@ export class EuerService {
     const bankRes = await this.database.db.execute<{ skr_account: string }>(
       sql`SELECT skr_account FROM bank_accounts WHERE tenant_id = ${tenant}`,
     );
-    const entries = entriesRes.rows as unknown as EntryRow[];
-    await resolveNoVatComponentValidity(
-      this.database.db,
-      tenant,
-      entriesRes.rows,
+    const entries = (entriesRes.rows as unknown as EntryRow[]).filter(
+      (e) =>
+        !only ||
+        only.has(e.id) ||
+        (typeof e.tax_source_booking_id === 'string' &&
+          only.has(e.tax_source_booking_id)),
     );
+    await resolveNoVatComponentValidity(this.database.db, tenant, entries);
     const sourceRows = entries.map(readTaxSource);
     const taxSources = new Map(sourceRows.map((row) => [row.id, row]));
     const evidence = new Map(
@@ -345,7 +352,7 @@ export class EuerService {
         id: issue.item_id ?? issue.invoice_id,
       })),
     );
-    for (const allocation of monthly.cash_allocations) {
+    for (const allocation of only ? [] : monthly.cash_allocations) {
       const revenue = accounts.get(allocation.revenue_coa_id);
       if (!revenue || classifyAccount(revenue.number).kind !== 'ertrag') {
         blocking.push({

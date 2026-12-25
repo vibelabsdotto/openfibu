@@ -5,14 +5,18 @@ import { useState, type ReactNode } from "react";
 import { ChevronDownIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
 import {
+  Field,
+  FieldContent,
   FieldDescription,
   FieldGroup,
+  FieldLabel,
   FieldLegend,
   FieldSet,
 } from "@/components/ui/field";
@@ -26,6 +30,7 @@ import {
 import {
   changeTaxRegime,
   changeServiceTiming,
+  isGermany,
   serviceTimingMode,
   ISSUABLE_PAYMENT_METHODS,
   type ServiceTiming,
@@ -282,11 +287,14 @@ export function InvoiceDocumentOptions({
   disabled,
   sellers,
   loading,
+  buyerCountry,
 }: DocumentProps & {
   sellers: InvoiceContact[];
   loading: boolean;
+  buyerCountry?: string | null;
 }) {
   const settings = form.document_settings ?? {};
+  const askPlace = settings.tax_regime === "small_business" && !!buyerCountry?.trim() && !isGermany(buyerCountry);
   const cash = settings.cash_discount;
   const [showExistingNotes] = useState(!!form.notes);
   const singleSeller = sellers.length === 1 &&
@@ -330,7 +338,7 @@ export function InvoiceDocumentOptions({
       forceOpen={hasIssue(issues, ["document_settings.currency", "document_settings.language",
         "document_settings.payment_method", "document_settings.contact_person", "document_settings.cost_center",
         "document_settings.cash_discount", "document_settings.tax_regime", "document_settings.tax_exemption_reason",
-        "seller_contact_id", "notes", "buyer_reference"])}
+        "document_settings.place_of_supply", "seller_contact_id", "notes", "buyer_reference"])}
     >
     <FieldSet disabled={disabled} className="@container/options min-w-0">
       <FieldLegend className="sr-only">Weitere Optionen</FieldLegend>
@@ -498,9 +506,25 @@ export function InvoiceDocumentOptions({
           />
           <FieldDescription>
             {settings.tax_regime === "small_business"
-              ? "Alle Positionen stehen auf 0 %. Ausstellen geht für Kunden in Deutschland, als ZUGFeRD oder PDF."
+              ? "Alle Positionen stehen auf 0 %."
               : "Ausstellen geht derzeit nur mit Umsatzsteuer im Inland. Alle Positionen stehen auf 0 %."}
           </FieldDescription>
+          {askPlace && (
+            <Field orientation="horizontal">
+              <Checkbox
+                id="document_settings.place_of_supply"
+                checked={settings.place_of_supply === "domestic"}
+                onCheckedChange={(checked) => update("place_of_supply", checked === true ? "domestic" : undefined)}
+                disabled={disabled}
+              />
+              <FieldContent>
+                <FieldLabel htmlFor="document_settings.place_of_supply">Ort der Leistung ist Deutschland</FieldLabel>
+                <FieldDescription>
+                  Passt meist bei Privatkunden im Ausland. Dienstleistungen an Firmen im Ausland gehen noch nicht.
+                </FieldDescription>
+              </FieldContent>
+            </Field>
+          )}
         </>
       )}
       {(specialRegime || settings.tax_exemption_reason) && (

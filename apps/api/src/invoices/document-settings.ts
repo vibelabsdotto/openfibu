@@ -46,6 +46,9 @@ export interface DocumentSettings {
     | 'export'
     | 'non_taxable_abroad'
     | 'small_business';
+  /** The issuer states that the supply is made in Germany (§§ 3, 3a UStG).
+   * Needed for a small business invoice to a customer abroad. */
+  place_of_supply?: 'domestic';
   tax_exemption_reason?: string | null;
 }
 const defaults = {
@@ -76,6 +79,7 @@ const enums = {
     'non_taxable_abroad',
     'small_business',
   ],
+  place_of_supply: ['domestic'],
 };
 const textLimits = {
   subject: 300,

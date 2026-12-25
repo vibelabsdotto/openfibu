@@ -260,6 +260,8 @@ export const profitAppropriations = pgTable(
     tenantId: tenantRef(),
     /** Calendar year in which the fiscal year ends. */
     fiscalYear: integer('fiscal_year').notNull(),
+    /** Place among the fiscal years ending in that year. */
+    fiscalYearPart: integer('fiscal_year_part').notNull().default(0),
     /** annual: result of the year; distribution/reserve/interim: others. */
     kind: text('kind').notNull().default('annual'),
     status: text('status').notNull().default('draft'),
@@ -293,7 +295,7 @@ export const profitAppropriations = pgTable(
       .on(t.tenantId, t.reversalOf)
       .where(sql`${t.reversalOf} IS NOT NULL`),
     uniqueIndex('profit_appropriations_one_annual_unique')
-      .on(t.tenantId, t.fiscalYear)
+      .on(t.tenantId, t.fiscalYear, t.fiscalYearPart)
       .where(
         sql`${t.kind}='annual' AND ${t.status} IN ('draft','posted') AND ${t.reversalOf} IS NULL`,
       ),

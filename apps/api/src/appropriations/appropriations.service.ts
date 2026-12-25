@@ -24,7 +24,8 @@ import {
 } from '../common/workflow-removal';
 import { DatabaseService } from '../database/database.service';
 import {
-  fiscalYearRange,
+  pickFiscalYear,
+  previousFiscalYear,
   type FiscalYear,
   profileAt,
 } from '../legal-forms/profile';
@@ -47,7 +48,11 @@ import {
   type PartnerFacts,
   type PlannedBooking,
 } from './compute';
-import type { AppropriationPreviewDto, CreateAppropriationDto } from './dto';
+import type {
+  AppropriationPreviewDto,
+  CreateAppropriationDto,
+  YearQueryDto,
+} from './dto';
 import {
   formLayout,
   formStatements,
@@ -80,6 +85,7 @@ const partnerFacts = (p: CompanyPartner): PartnerFacts & CapitalPartner => ({
   contribution_paid: minorOrNull(p.contribution_paid),
   liability_amount: minorOrNull(p.liability_amount),
   loss_participation: p.loss_participation,
+  natural_person: p.natural_person,
   joined_on: p.joined_on,
   left_on: p.left_on,
 });
@@ -95,6 +101,7 @@ const SOLE_OWNER: PartnerFacts & CapitalPartner = {
   contribution_paid: null,
   liability_amount: null,
   loss_participation: true,
+  natural_person: true,
   joined_on: null,
   left_on: null,
 };
@@ -118,7 +125,18 @@ const requestOf = (dto: AppropriationPreviewDto): AppropriationRequest => ({
   credit_to_shares: dto.credit_to_shares ?? false,
   resolved_on: dto.resolved_on ?? null,
   payout_on: dto.payout_on ?? null,
+  ...(dto.church_tax?.length
+    ? {
+        church_tax: dto.church_tax.map((c) => ({
+          partner_id: c.partner_id,
+          rate: c.rate,
+          community: c.community ?? '',
+        })),
+      }
+    : {}),
 });
+
+type Wanted = Pick<YearQueryDto, 'year' | 'ends_on'>;
 
 /** Annual accounts by legal form, capital accounts of the partners and the
  * one way to use the result: proposal, check, booking, reversal. Bookings go
@@ -136,10 +154,10 @@ export class AppropriationsService {
 
   /** Balance sheet and income statement in the order of the legal form. */
   async statements(
-    year: number,
+    wanted: Wanted,
     options: { full?: boolean; includeDrafts?: boolean } = {},
   ) {
-    const company = await this.company(year);
+    const company = await this.company(wanted);
     const now = await this.figures(company, company.year, options);
     const size = await this.size(company, now.statements);
     const layout =
@@ -186,7 +204,7 @@ export class AppropriationsService {
       revenue: s.totals.revenue,
       employees: Infinity,
     });
-    const before = fiscalYearRange(company.profiles, company.year.year - 1);
+    const before = previousFiscalYear(company.profiles, company.year);
     let computed: SizeClass;
     if (before) {
       const previous = await this.figures(company, before, {});
@@ -205,8 +223,8 @@ export class AppropriationsService {
   }
 
   /** Development of the capital accounts per owner or partner. */
-  async capitalAccounts(year: number, includeDrafts = false) {
-    const company = await this.company(year);
+  async capitalAccounts(wanted: Wanted, includeDrafts = false) {
+    const company = await this.company(wanted);
     const now = await this.figures(company, company.year, { includeDrafts });
     const supported = ['owner', 'partners', 'limited_partners'].includes(
       company.form.capital,
@@ -257,8 +275,8 @@ export class AppropriationsService {
     };
   }
 
-  async capitalAccountsCsv(year: number, includeDrafts = false) {
-    const report = await this.capitalAccounts(year, includeDrafts);
+  async capitalAccountsCsv(wanted: Wanted, includeDrafts = false) {
+    const report = await this.capitalAccounts(wanted, includeDrafts);
     const lines = [
       'geschaeftsjahr;von;bis;name;rolle;bereich;konten;anfang;einlagen;entnahmen;verguetung;ergebnisanteil;ende',
     ];
@@ -294,11 +312,11 @@ export class AppropriationsService {
 
   // -- appropriation -------------------------------------------------------
 
-  async list(year: number) {
-    const company = await this.company(year);
+  async list(wanted: Wanted) {
+    const company = await this.company(wanted);
     const [records, preview] = await Promise.all([
-      this.records(this.database.db, year),
-      this.preview({ year }),
+      this.records(this.database.db, company.year),
+      this.preview({ year: wanted.year, ends_on: wanted.ends_on }),
     ]);
     return {
       fiscal_year: company.year,
@@ -320,12 +338,12 @@ export class AppropriationsService {
   }
 
   private async plan(exec: DbExecutor, dto: AppropriationPreviewDto) {
-    const company = await this.company(dto.year, exec);
+    const company = await this.company(dto, exec);
     const now = await this.figures(company, company.year, {
       includeDrafts: true,
       exec,
     });
-    const records = await this.records(exec, dto.year);
+    const records = await this.records(exec, company.year);
     const annualOpen = !records.some(
       (r) => r.kind === 'annual' && r.status === 'posted',
     );
@@ -485,9 +503,9 @@ export class AppropriationsService {
         distribution: preview.distribution,
       };
       await tx.execute(
-        sql`insert into profit_appropriations (id, tenant_id, fiscal_year, kind, status,
+        sql`insert into profit_appropriations (id, tenant_id, fiscal_year, fiscal_year_part, kind, status,
             result_amount, basis, distribution, resolved_on, paid_on, note, posted_at, created_by)
-          values (${id}, ${tenantId()}, ${input.year}, ${preview.kind}, 'posted',
+          values (${id}, ${tenantId()}, ${input.year}, ${preview.fiscal_year.part ?? 0}, ${preview.kind}, 'posted',
             ${preview.figures.result}, ${JSON.stringify(basis)}::jsonb,
             ${JSON.stringify(distribution)}::jsonb, ${request.resolved_on},
             ${request.payout_on}, ${note}, clock_timestamp(), ${actor})`,
@@ -546,7 +564,7 @@ export class AppropriationsService {
     await masterdataWrite(this.database, async (tx) => {
       const found = (
         await tx.execute(
-          sql`select fiscal_year, kind, status, result_amount, reversal_of
+          sql`select fiscal_year, fiscal_year_part, kind, status, result_amount, reversal_of
             from profit_appropriations
             where tenant_id = ${tenantId()} and id = ${id} for update`,
         )
@@ -560,6 +578,7 @@ export class AppropriationsService {
       const later = await tx.execute(
         sql`select 1 from profit_appropriations
           where tenant_id = ${tenantId()} and fiscal_year = ${Number(found.fiscal_year)}
+            and fiscal_year_part = ${Number(found.fiscal_year_part)}
             and status = 'posted' and reversal_of is null and id <> ${id}
             and ${String(found.kind)} = 'annual' limit 1`,
       );
@@ -585,9 +604,10 @@ export class AppropriationsService {
       }[];
       const reversal = randomUUID();
       await tx.execute(
-        sql`insert into profit_appropriations (id, tenant_id, fiscal_year, kind, status,
+        sql`insert into profit_appropriations (id, tenant_id, fiscal_year, fiscal_year_part, kind, status,
             result_amount, reversal_of, reversal_reason, posted_at, created_by)
-          values (${reversal}, ${tenantId()}, ${Number(found.fiscal_year)}, ${String(found.kind)},
+          values (${reversal}, ${tenantId()}, ${Number(found.fiscal_year)},
+            ${Number(found.fiscal_year_part)}, ${String(found.kind)},
             'posted', ${-Number(found.result_amount) || 0}, ${id}, ${reason},
             clock_timestamp(), ${actor})`,
       );
@@ -645,7 +665,7 @@ export class AppropriationsService {
   /** Newest first, without the technical reversal rows. */
   private async records(
     exec: DbExecutor,
-    year: number | null,
+    year: FiscalYear | null,
     id: string | null = null,
   ) {
     const res = await exec.execute(
@@ -669,7 +689,8 @@ export class AppropriationsService {
         from profit_appropriations a
         left join profit_appropriations r on r.tenant_id = a.tenant_id and r.reversal_of = a.id
         where a.tenant_id = ${tenantId()} and a.reversal_of is null
-          and (${year}::int is null or a.fiscal_year = ${year}::int)
+          and (${year?.year ?? null}::int is null or (a.fiscal_year = ${year?.year ?? null}::int
+            and a.fiscal_year_part = ${year?.part ?? 0}::int))
           and (${id}::uuid is null or a.id = ${id}::uuid)
         order by a.created_at desc, a.id`,
     );
@@ -719,7 +740,7 @@ export class AppropriationsService {
   // -- readers -------------------------------------------------------------
 
   private async company(
-    year: number,
+    { year, ends_on }: Wanted,
     exec: DbExecutor = this.database.db,
   ): Promise<Company> {
     const profiles = await this.legalForms.profiles(exec);
@@ -728,11 +749,13 @@ export class AppropriationsService {
         error: 'profile_required',
         message: 'Lege zuerst die Unternehmensform fest.',
       });
-    const range = fiscalYearRange(profiles, year);
+    const range = pickFiscalYear(profiles, year, ends_on);
     if (!range)
       throw new BadRequestException({
         error: 'fiscal_year_unknown',
-        message: `${year} endet kein Geschäftsjahr.`,
+        message: ends_on
+          ? `Am ${german(ends_on)} endet kein Geschäftsjahr.`
+          : `${year} endet kein Geschäftsjahr.`,
       });
     const profile = profileAt(profiles, range.to);
     if (!profile)

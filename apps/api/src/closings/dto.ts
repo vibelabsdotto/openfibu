@@ -37,7 +37,14 @@ export class ClosingDecisionDto {
   @Max(Number.MAX_SAFE_INTEGER)
   amount?: number;
 }
-export class CreateClosingDto {
+/** Last day of the fiscal year, where two end in the same calendar year. */
+export class EndsOnDto {
+  @ValidateIf((_object, value: unknown) => value !== undefined)
+  @IsISO8601({ strict: true })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  ends_on?: string;
+}
+export class CreateClosingDto extends EndsOnDto {
   @IsInt() @Min(1900) @Max(9998) year!: number;
   @IsString() @Matches(/\S/) @MaxLength(2000) reason!: string;
   @ValidateIf((_object, value: unknown) => value !== undefined)
@@ -88,6 +95,9 @@ export const INPUT_KINDS = [
   'deferrals',
   'account_positions',
   'resolution',
+  // Without a balance sheet.
+  'euer_lines',
+  'partner_amounts',
 ] as const;
 export class ClosingYearDto {
   @Transform(integer) @IsInt() @Min(1900) @Max(9998) year!: number;
@@ -101,7 +111,8 @@ export class ClosingProposalDto extends ClosingYearDto {
 export class ClosingFileDto extends ClosingIdDto {
   @Matches(/^[\w.-]{1,120}$/) name!: string;
 }
-/** Money in EUR as entered. answers and account_positions are merged into what
+/** Money in EUR as entered. account_positions holds positions of the E-Bilanz
+ * or, without a balance sheet, groups of the Anlage AVEÜR. answers and account_positions are merged into what
  * is stored, null removes an entry; the other kinds replace it. */
 export class ClosingInputDto {
   @IsIn(INPUT_KINDS) kind!: (typeof INPUT_KINDS)[number];

@@ -1,4 +1,16 @@
+import type { AccountMovement } from '../appropriations/capital-development';
+import { requiredReserve } from '../appropriations/compute';
+import {
+  formStatements,
+  type FormStatements,
+} from '../appropriations/form-statements';
 import type { ClosingDates } from '../deadlines/rules';
+import type { PartnerAccountFacts } from '../legal-forms/accounts';
+import {
+  isPlainYear,
+  monthsPerYear,
+  type YearLinks,
+} from '../legal-forms/assessment';
 import type { AssetFacts, AssetScheduleRow } from './asset-schedule';
 import { assetSchedule } from './asset-schedule';
 import {
@@ -8,8 +20,20 @@ import {
   type EBilanzFiles,
   type EBilanzPerson,
 } from './ebilanz';
+import { addressParts, equityMovement } from './equity-movement';
+import {
+  businessTaxed,
+  closingTaxes,
+  partnerIncome,
+  type CharityFacts,
+  type EarlierYears,
+  type PartnerIncome,
+  type ShareOwner,
+} from './closing-taxes';
 import {
   corporateTaxForm,
+  ownerTaxForm,
+  profitAssessmentForm,
   registerForm,
   tradeTaxForm,
   vatForm,
@@ -24,6 +48,7 @@ import {
   type BookedEntry,
   type BookingProposal,
   type Deferral,
+  type LegalReserve,
 } from './proposals';
 import {
   amountOf,
@@ -47,15 +72,26 @@ import {
 } from './statements';
 import { AMBIGUOUS_TAX_ACCOUNTS } from './tax-accounts';
 import {
-  corporateTaxes,
   type TaxAdjustment,
+  type TaxInputs,
   type TaxMissing,
   type TaxResult,
 } from './taxes';
 import { TAXONOMY_YEARS } from './taxonomy';
+import {
+  hasPartners,
+  hasShares,
+  isCorporateTaxed,
+  isFirstKind,
+  paysTradeTax,
+  type ClosingTraits,
+} from './traits';
+import { closingEBilanz, type ClosingReport } from './xbrl';
+import { formEBilanz, type FormReport } from './xbrl/from-forms';
+import { taxonomyFor } from './xbrl/official';
 import { buildWorkList, type StoredItem, type WorkItem } from './worklist';
 
-/** One fiscal year of a corporation from booked balances to the packages for
+/** One fiscal year of a company with a balance sheet from booked balances to the packages for
  * tax office and register. Pure: the same facts always give the same result,
  * so a frozen version can be compared with the books. */
 export const ANNUAL_CLOSING_VERSION = 'annual-closing-v1';
@@ -68,6 +104,8 @@ export interface ClosingPeriod {
   to: string;
   short: boolean;
   founding_year: boolean;
+  /** See `FiscalYear.part`. */
+  part?: number;
 }
 
 export interface Resolution {
@@ -93,17 +131,43 @@ export interface ClosingCompany extends FormCompany {
   assembly: string | null;
 }
 
+/** Owner with the accounts of his capital, § 120, § 167 HGB. */
+export type ClosingOwner = PartnerAccountFacts &
+  ShareOwner & {
+    /** Running number, the same over the years. */
+    number: number;
+    natural_person: boolean;
+  };
+
 export interface ClosingFacts {
+  traits: ClosingTraits;
+  /** Owners and partners with capital accounts of their own. */
+  owners: ClosingOwner[];
+  capital_movements: AccountMovement[];
+  /** Capital accounts that belong to nobody. */
+  unassigned_capital: string[];
+  /** Rule of the articles for the reserve, per cent and minor units. */
+  reserve_rule: {
+    rate: number | null;
+    minimum: number | null;
+    cap_rate: number | null;
+  };
+  charity: CharityFacts | null;
   period: ClosingPeriod;
   previous_period: { from: string; to: string } | null;
+  /** Assessment, VAT return and winding up of this fiscal year. */
+  links: YearLinks;
+  earlier: EarlierYears | null;
+  /** § 267 HGB: only for a short year that is not the first one. */
+  revenue_twelve_months: number | null;
   company: ClosingCompany;
   company_issues: TaxMissing[];
   partners: FormPartner[];
   share_capital: number | null;
   trade_tax_rate: number | null;
   allowances: { corporate: number; trade: number };
-  /** Legal reserve of the entrepreneurial company, § 5a GmbHG. */
-  has_quarter_reserve: boolean;
+  /** `taxes.rules_version` of the last frozen version of this year. */
+  frozen_tax_rules?: string | null;
   dates: ClosingDates;
   stored_size: SizeClass | null;
   balances: AccountBalance[];
@@ -144,6 +208,12 @@ export interface EvaluatedQuestion extends Omit<Question, 'when'> {
 
 export interface AnnualClosing {
   version: string;
+  /** Only where the fiscal year does not stand alone or the company is being
+   * wound up. */
+  links?: YearLinks;
+  earlier?: EarlierYears;
+  /** Missing in versions from before the other legal forms. */
+  traits?: ClosingTraits;
   period: ClosingPeriod;
   previous_period: { from: string; to: string } | null;
   company: ClosingCompany;
@@ -156,7 +226,10 @@ export interface AnnualClosing {
   notes: string[];
   asset_schedule: { rows: AssetScheduleRow[]; total: AssetScheduleRow };
   taxes: TaxResult;
-  reserve: { required: number; booked: number } | null;
+  reserve: LegalReserve | null;
+  /** Income per partner; missing where the company pays the tax itself. */
+  partner_income?: PartnerIncome[];
+  charity?: CharityFacts;
   resolution: Resolution | null;
   /** Balance sheet profit less everything the resolution uses. */
   carried_forward: number;
@@ -170,20 +243,18 @@ export interface AnnualClosing {
   forms: FormSet[];
   ebilanz: EBilanzFiles;
   opening_ebilanz: EBilanzFiles | null;
+  /** Owners, capital and taxable profit of the forms beyond GmbH and UG. */
+  ebilanz_form?: {
+    annual: FormReport;
+    opening: FormReport | null;
+    corrected: boolean;
+  };
   packages: SubmissionPackage[];
   /** Every point of the accounts themselves is settled. */
   accounts_ready: boolean;
   /** Every package that is needed can be handed in. */
   submission_ready: boolean;
 }
-
-const splitStreet = (street: string): [string, string] => {
-  const match =
-    /^(.*\S)\s+(\d+\s*[a-zA-Z]?(?:\s*[-/]\s*\d+\s*[a-zA-Z]?)?)$/.exec(
-      street.trim(),
-    );
-  return match ? [match[1], match[2]] : [street.trim(), ''];
-};
 
 export const accountAmount = (
   balances: readonly AccountBalance[],
@@ -219,15 +290,72 @@ function balanceNotes(answers: Answers): string[] {
   return notes;
 }
 
+/** Statements with the equity block of the legal form. GmbH and UG keep the
+ * plain result, so versions that are already signed stay the same. */
+export function closingStatements(
+  traits: ClosingTraits,
+  owners: readonly PartnerAccountFacts[],
+  balances: readonly AccountBalance[],
+  asBalanceProfit = false,
+): AnnualStatements | FormStatements {
+  return isFirstKind(traits)
+    ? annualStatements(balances, asBalanceProfit)
+    : formStatements(balances, traits, owners, asBalanceProfit);
+}
+
+/** Result and carry-forward less everything already used in the year. */
+const profitLeft = (s: AnnualStatements | FormStatements): number =>
+  'figures' in s
+    ? s.figures.result + s.figures.carry - s.figures.used
+    : s.equity.balance_profit;
+
+/** § 268 Abs. 8 HGB: own intangible assets and deferred tax assets beyond the
+ * deferred tax liabilities. */
+export function lockedProfit(s: AnnualStatements): number {
+  const amount = (list: AnnualStatements['assets'], key: string) =>
+    list.find((l) => l.key === key)?.amount ?? 0;
+  return Math.max(
+    0,
+    amount(s.assets, 'a.A.I.1') +
+      amount(s.assets, 'a.D') -
+      amount(s.liabilities, 'l.E'),
+  );
+}
+/** Everything the packages are built from. */
+export type ClosingContent = Omit<
+  AnnualClosing,
+  'packages' | 'submission_ready'
+>;
+
+/** Errors of the own E-Bilanz. The date in the file does not matter here. */
+const ebilanzMissing = (
+  closing: ClosingContent,
+  which: ClosingReport,
+): string[] => {
+  const errors = (
+    closingEBilanz(closing, which, closing.period.to)?.issues ?? []
+  ).filter((i) => i.level === 'error');
+  // Without a file for this legal form nothing else has to be settled.
+  const pending = errors.filter((i) => i.code === 'legal_form_pending');
+  return (pending.length ? pending : errors).map((i) => i.message);
+};
+
 export function composeClosing(facts: ClosingFacts): AnnualClosing {
-  const { period, answers, company } = facts;
-  const statements = annualStatements(facts.balances);
+  const { period, answers, company, traits, links, earlier } = facts;
+  /** First assessment of the company: nothing can be carried forward. */
+  const firstAssessment = period.founding_year || earlier?.founding === true;
+  const winding = links.liquidation;
+  const statements = closingStatements(traits, facts.owners, facts.balances);
   const previous = facts.previous_balances
-    ? annualStatements(
+    ? closingStatements(
+        traits,
+        facts.owners,
         facts.previous_balances,
         statements.equity.after_appropriation,
       )
     : null;
+  const corporate = isCorporateTaxed(traits);
+  const taxable = !traits.charitable || businessTaxed(facts.charity);
   const booked = (from: number, to = from) =>
     accountAmount(facts.balances, from, to) -
     accountAmount(facts.balances, from, to, 'opening');
@@ -235,8 +363,38 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
     (n) => booked(Number(n)) !== 0,
   );
   const reserveAdded = -booked(2920, 2928);
+  const employees = answers.employees;
+  let size: AnnualClosing['size'] = null;
+  if (traits.size_classes && typeof employees === 'number') {
+    const current = {
+      total: statements.totals.size_total,
+      revenue: facts.revenue_twelve_months ?? statements.totals.revenue,
+      employees,
+    };
+    const before = previous && {
+      total: previous.totals.size_total,
+      revenue: previous.totals.revenue,
+      employees,
+    };
+    size = {
+      employees,
+      class: sizeClass(
+        current,
+        before
+          ? { facts: before, applied: facts.stored_size ?? sizeAtDate(before) }
+          : null,
+      ),
+    };
+  }
+
+  const remuneration = booked(6028);
   const context: QuestionContext = {
-    founding_year: period.founding_year,
+    traits,
+    partners: facts.owners,
+    partner_remuneration: remuneration !== 0,
+    size: size?.class ?? null,
+    taxable_business: businessTaxed(facts.charity),
+    founding_year: firstAssessment,
     loss: statements.equity.net_income < 0,
     donations: booked(6391, 6393) + booked(6395, 6398) !== 0,
     capital_yields_tax: booked(7630) + booked(7633) !== 0,
@@ -257,7 +415,7 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
       facts.vat !== null &&
       facts.vat_special_prepayment,
   };
-  const questions = questionsFor(context).map(({ when, ...q }) => {
+  const questions = questionsFor(context, answers).map(({ when, ...q }) => {
     void when;
     return { ...q, answered: answered(q, answers) };
   });
@@ -270,15 +428,18 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
   }
   const lost = amountOf(answers, 'loss_lost');
   const carried = amountOf(answers, 'corporate_loss_carryforward');
-  const computed = corporateTaxes({
+  const inputs: TaxInputs = {
     year: period.year,
-    founding_year: period.founding_year,
+    founding_year: firstAssessment,
     statements,
+    frozen_rules: facts.frozen_tax_rules,
     trade_tax_rate: facts.trade_tax_rate,
     corporate_tax_allowance: facts.allowances.corporate,
     trade_tax_allowance: facts.allowances.trade,
     corporate_loss_carryforward:
-      carried === null || lost === null ? null : Math.max(0, carried - lost),
+      carried === null || (lost === null && hasShares(traits))
+        ? null
+        : Math.max(0, carried - (lost ?? 0)),
     trade_loss_carryforward: amountOf(answers, 'trade_loss_carryforward'),
     corporate_loss_carryback: amountOf(answers, 'corporate_loss_carryback'),
     hidden_distributions: amountOf(answers, 'hidden_distributions'),
@@ -303,11 +464,24 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
     ambiguous_accounts: decisions,
     electric_rent: amountOf(answers, 'electric_rent'),
     own_property_tax: amountOf(answers, 'own_property_tax'),
+    ...(links.assessment.liquidation
+      ? { trade_months: monthsPerYear(links.assessment.from, period.to) }
+      : {}),
+  };
+  const computed = closingTaxes(traits, inputs, {
+    answers,
+    owners: facts.owners,
+    remuneration,
+    membership_fees: -booked(4090, 4095),
+    general_partners:
+      traits.capital === 'share_capital_with_partners' ? booked(7800, 7899) : 0,
+    charity: facts.charity,
+    earlier,
   });
   const unsupported: TaxMissing[] = [];
   const rejects = (code: string, message: string) =>
     unsupported.push({ code, message });
-  if (!period.founding_year && (lost ?? 0) > 0)
+  if (!firstAssessment && (lost ?? 0) > 0)
     rejects(
       'share_sale_trade_loss',
       'Der Anteilsverkauf betrifft auch den Gewerbeverlust (§ 10a Satz 10 GewStG). Das wird noch nicht berechnet.',
@@ -322,7 +496,12 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
       'allocation_unsupported',
       'Mehrere Gemeinden brauchen die Zerlegung (GewSt 1 D). Sie wird noch nicht berechnet.',
     );
-  if (context.movable_rent && amountOf(answers, 'electric_rent') === null)
+  if (
+    context.movable_rent &&
+    paysTradeTax(traits) &&
+    taxable &&
+    amountOf(answers, 'electric_rent') === null
+  )
     rejects(
       'electric_rent',
       'Wie viel der Miete für bewegliche Sachen betrifft Elektrofahrzeuge?',
@@ -332,44 +511,16 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
     missing: [...computed.missing, ...unsupported],
   };
 
-  const reserve = facts.has_quarter_reserve
-    ? {
-        required: legalReserveRequired(
-          statements.equity.net_income,
-          statements.equity.carry_forward,
-        ),
-        booked: statements.equity.appropriation.add_legal,
-      }
-    : null;
-
-  const employees = answers.employees;
-  let size: AnnualClosing['size'] = null;
-  if (typeof employees === 'number') {
-    const current = {
-      total: statements.totals.size_total,
-      revenue: statements.totals.revenue,
-      employees,
-    };
-    const before = previous && {
-      total: previous.totals.size_total,
-      revenue: previous.totals.revenue,
-      employees,
-    };
-    size = {
-      employees,
-      class: sizeClass(
-        current,
-        before
-          ? { facts: before, applied: facts.stored_size ?? sizeAtDate(before) }
-          : null,
-      ),
-    };
-  }
+  const reserve = reserveOf(facts, statements, booked);
+  const partners =
+    hasPartners(traits) && !corporate
+      ? partnerIncome(taxes, facts.owners, answers, earlier)
+      : [];
 
   const names = new Map(facts.balances.map((a) => [a.number, a.name]));
   const schedule = assetSchedule(facts.assets, period, names);
 
-  const [street, houseNo] = splitStreet(company.street);
+  const [street, houseNo] = addressParts(company.street);
   const eCompany: EBilanzCompany = {
     name: company.name,
     street,
@@ -395,8 +546,44 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
       }
     : null;
   const mapping = { decisions, overrides: facts.account_positions };
-  const opening = facts.opening_day
-    ? openingEBilanz({
+  const firstKind = isFirstKind(traits);
+  const openingBalances =
+    facts.opening_day?.map((a) => ({
+      number: a.number,
+      name: a.name,
+      // The winding up starts with everything the company had earned before.
+      opening: winding?.own_years ? a.balance : 0,
+      closing: a.balance,
+    })) ?? null;
+  const openingStatements =
+    openingBalances && closingStatements(traits, facts.owners, openingBalances);
+  const movement = equityMovement(statements, previous, openingStatements);
+  const formInputs = {
+    period,
+    legal_form: company.legal_form_key,
+    traits,
+    taxable,
+    owners: facts.owners,
+    movements: facts.capital_movements,
+    answers,
+    mapping,
+  };
+  const openingForm =
+    openingBalances && !firstKind
+      ? formEBilanz({
+          ...formInputs,
+          opening: true,
+          statements: openingStatements as FormStatements,
+          previous: null,
+          opening_statements: null,
+          balances: openingBalances,
+          taxes: null,
+          deviations: true,
+        })
+      : null;
+  const opening = firstKind
+    ? facts.opening_day &&
+      openingEBilanz({
         date: period.from,
         year: period.year,
         balances: facts.opening_day,
@@ -404,45 +591,47 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
         sender,
         mapping,
       })
-    : null;
-  const openingEquity = facts.opening_day
-    ? -facts.opening_day
-        .filter((a) => {
-          const n = Number(a.number);
-          return n === 1298 || (n >= 2900 && n < 3000);
-        })
-        .reduce((sum, a) => sum + a.balance, 0)
-    : null;
-  const previousEquity = previous
-    ? previous.equity.total
-    : period.founding_year
-      ? openingEquity
-      : null;
-  // Paid-in capital of the year: share capital and capital reserve.
-  const capital = (s: AnnualStatements) =>
-    s.equity.subscribed - s.equity.uncalled + s.equity.capital_reserve;
-  const contributions =
-    previousEquity === null
-      ? 0
-      : capital(statements) - (previous ? capital(previous) : previousEquity);
-  const ebilanz = annualEBilanz({
-    statements,
-    balances: facts.balances,
-    period: {
-      year: period.year,
-      from: period.from,
-      to: period.to,
-      previous: facts.previous_period,
-    },
-    company: eCompany,
-    sender,
-    asset_schedule: schedule.rows,
-    previous_equity: previousEquity,
-    contributions,
-    deviations: facts.adjustments ? facts.adjustments.length : null,
-    mapping,
-    corrected: facts.submitted.includes('ebilanz'),
-  });
+    : (openingForm?.files ?? null);
+  const annualForm = firstKind
+    ? null
+    : formEBilanz({
+        ...formInputs,
+        opening: false,
+        statements: statements as FormStatements,
+        previous: previous as FormStatements | null,
+        opening_statements: openingStatements as FormStatements | null,
+        balances: facts.balances,
+        taxes,
+        deviations: facts.adjustments !== null,
+      });
+  const ebilanz =
+    annualForm?.files ??
+    annualEBilanz({
+      statements,
+      balances: facts.balances,
+      period: {
+        year: period.year,
+        from: period.from,
+        to: period.to,
+        previous: facts.previous_period,
+      },
+      company: eCompany,
+      sender,
+      asset_schedule: schedule.rows,
+      previous_equity: movement.opening,
+      contributions: movement.contributions,
+      deviations: facts.adjustments ? facts.adjustments.length : null,
+      mapping,
+      corrected: facts.submitted.includes('ebilanz'),
+    });
+
+  const ebilanzForm = annualForm
+    ? {
+        annual: annualForm.report,
+        opening: openingForm?.report ?? null,
+        corrected: facts.submitted.includes('ebilanz'),
+      }
+    : undefined;
 
   const unfiled = facts.vat?.advance_missing ?? [];
   const extra = unfiled.length ? amountOf(answers, 'vat_advances_unfiled') : 0;
@@ -459,46 +648,87 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
   };
 
   const resolution = facts.resolution;
-  const usable = statements.equity.balance_profit;
+  const usable = profitLeft(statements);
   const carriedForward =
     usable -
     (resolution?.other_reserves ?? 0) -
     (resolution?.distribution ?? 0);
   const notes = balanceNotes(answers);
   const formInput = {
-    period,
+    period: {
+      ...period,
+      from: links.assessment.from,
+      founding_year: firstAssessment,
+    },
+    links,
     company,
     partners: facts.partners,
     statements,
     taxes,
     answers,
+    traits,
+    taxable,
+    charity: facts.charity,
+    partner_income: partners,
+    opening_equity:
+      openingStatements?.equity.total ?? earlier?.opening_equity ?? null,
   };
+  const taxForms = (): FormSet[] => [
+    ...(corporate ? [corporateTaxForm(formInput)] : []),
+    ...(traits.income_tax === 'partners' && !corporate
+      ? [profitAssessmentForm(formInput)]
+      : []),
+    ...(traits.income_tax === 'owner' ? [ownerTaxForm(formInput)] : []),
+    ...(paysTradeTax(traits) && taxable ? [tradeTaxForm(formInput)] : []),
+  ];
   const forms: FormSet[] = [
-    corporateTaxForm(formInput),
-    tradeTaxForm(formInput),
-    vatForm({
-      period,
-      method: facts.vat_method,
-      status: facts.vat_status,
-      vat,
-      issues: facts.vat_issues,
-    }),
-    registerForm({
-      period,
-      company,
-      statements,
-      previous,
-      notes,
-      size_class: size?.class ?? null,
-      adopted_on: resolution?.adopted_on ?? null,
-      signed_on: resolution?.prepared_on ?? null,
-      signatories: company.managers,
-    }),
+    // The returns belong to the closing that ends their period.
+    ...(links.assessment.final ? taxForms() : []),
+    ...(links.vat
+      ? [
+          vatForm({
+            period: {
+              ...period,
+              year: links.vat.year,
+              from: links.vat.from,
+              to: links.vat.to,
+              founding_year: links.vat.founding,
+            },
+            method: facts.vat_method,
+            status: facts.vat_status,
+            vat,
+            issues: facts.vat_issues,
+          }),
+        ]
+      : []),
+    ...(traits.publication
+      ? [
+          registerForm({
+            period,
+            basis:
+              traits.capital === 'cooperative'
+                ? 'Jede Genossenschaft legt ihre Bilanz offen (§ 339 HGB).'
+                : hasPartners(traits)
+                  ? 'Ohne einen Menschen, der voll haftet, gelten die Regeln für Kapitalgesellschaften (§§ 264a, 325 HGB).'
+                  : 'Jede Kapitalgesellschaft legt ihre Bilanz offen (§ 325 HGB).',
+            appendix_ready: yesNo(answers, 'appendix_ready'),
+            company,
+            statements,
+            previous,
+            notes,
+            size_class: size?.class ?? null,
+            adopted_on: resolution?.adopted_on ?? null,
+            signed_on: resolution?.prepared_on ?? null,
+            signatories: company.managers,
+          }),
+        ]
+      : []),
   ];
 
   const deferrals = facts.deferrals ?? [];
   const proposalInput = {
     year: period.year,
+    part: period.part,
     from: period.from,
     to: period.to,
     chart: new Set(facts.chart),
@@ -507,9 +737,8 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
     closing_costs_released: amountOf(answers, 'closing_costs_released'),
     deferrals,
     previous_deferrals: facts.previous_deferrals,
-    statements,
     taxes,
-    reserve_required: reserve?.required ?? null,
+    reserve,
   };
   const workInput = {
     facts,
@@ -523,6 +752,13 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
     vat,
     carried_forward: carriedForward,
     reserve_added: reserveAdded,
+    usable,
+    locked:
+      hasShares(traits) || traits.no_natural_full_partner
+        ? lockedProfit(statements)
+        : 0,
+    partner_income: partners,
+    opening_statements: openingStatements,
   };
   // The taxes wait for everything before them, so the list is built twice.
   // A draft of the taxes themselves must not hold up the next tax.
@@ -556,43 +792,25 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
     .filter((i) => i.group !== 'filing')
     .every((i) => i.status !== 'open');
 
-  const packages = buildPackages({
-    period,
-    form_sets: forms,
-    ebilanz,
-    opening_ebilanz: opening,
-    taxonomy_available: TAXONOMY_YEARS.includes(period.year),
-    vat_available: facts.vat !== null,
-    accounts_ready: accountsReady,
-    adopted: !!resolution?.adopted_on,
-    stored: facts.items,
-    dates: facts.dates,
-    donations: context.donations,
-  });
-
-  return {
+  const closing: ClosingContent = {
     version: ANNUAL_CLOSING_VERSION,
+    traits,
     period,
     previous_period: facts.previous_period,
     company,
     partners: facts.partners,
     statements,
     previous_statements: previous,
-    opening_statements:
-      facts.opening_day &&
-      annualStatements(
-        facts.opening_day.map((a) => ({
-          number: a.number,
-          name: a.name,
-          opening: 0,
-          closing: a.balance,
-        })),
-      ),
+    opening_statements: openingStatements,
+    ...(isPlainYear(links, period) ? {} : { links }),
+    ...(earlier ? { earlier } : {}),
     size,
     notes,
     asset_schedule: schedule,
     taxes,
     reserve,
+    ...(partners.length ? { partner_income: partners } : {}),
+    ...(facts.charity ? { charity: facts.charity } : {}),
     resolution,
     carried_forward: carriedForward,
     questions,
@@ -605,10 +823,114 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
     forms,
     ebilanz,
     opening_ebilanz: opening,
-    packages,
+    ...(ebilanzForm ? { ebilanz_form: ebilanzForm } : {}),
     accounts_ready: accountsReady,
+  };
+  const packages = buildPackages({
+    period,
+    form_sets: forms,
+    ebilanz,
+    opening_ebilanz: opening,
+    ebilanz_missing: ebilanzMissing(closing, 'annual'),
+    opening_ebilanz_missing: ebilanzMissing(closing, 'opening'),
+    taxonomy_available: taxonomyFor(period.from, period.to) !== null,
+    import_file_available: firstKind && TAXONOMY_YEARS.includes(period.year),
+    vat_available: facts.vat !== null,
+    accounts_ready: accountsReady,
+    adopted: !!resolution?.adopted_on,
+    stored: facts.items,
+    dates: facts.dates,
+    donations: context.donations,
+    liquidation: winding,
+    vat_year: links.vat?.year ?? period.year,
+    traits,
+    size: size?.class ?? null,
+    ebilanz_needed: {
+      needed: taxable && traits.income_tax !== 'none',
+      reason:
+        'Nur für den steuerpflichtigen Geschäftsbetrieb (§ 5b Abs. 1 EStG, § 64 Abs. 3 AO).',
+    },
+  });
+
+  return {
+    ...closing,
+    packages,
     submission_ready:
       accountsReady && packages.every((p) => !p.needed || p.ready),
+  };
+}
+
+function reserveOf(
+  facts: ClosingFacts,
+  statements: AnnualStatements | FormStatements,
+  booked: (from: number, to?: number) => number,
+): LegalReserve | null {
+  const { traits } = facts;
+  if (traits.reserve === 'none') return null;
+  if (traits.reserve === 'ug')
+    return {
+      required: legalReserveRequired(
+        statements.equity.net_income,
+        statements.equity.carry_forward,
+      ),
+      booked: statements.equity.appropriation.add_legal,
+    };
+  const account = traits.capital === 'mutual' ? 7775 : 7765;
+  const added = booked(account);
+  const net =
+    statements.equity.net_income -
+    (traits.capital === 'share_capital_with_partners' ? booked(7800, 7899) : 0);
+  const { amount, basis } = requiredReserve(
+    {
+      capital: traits.capital,
+      reserve: traits.reserve,
+      carry:
+        'figures' in statements
+          ? statements.figures.carry
+          : statements.equity.carry_forward,
+      booked: new Map([[String(account), added]]),
+      share_capital: facts.share_capital,
+      reserve_rate: facts.reserve_rule.rate,
+      reserve_minimum: facts.reserve_rule.minimum,
+      reserve_cap_rate: facts.reserve_rule.cap_rate,
+    },
+    net,
+    (number) => -accountAmount(facts.balances, Number(number)) || 0,
+    // A missing rule is an open point of the company data.
+    () => undefined,
+  );
+  return { required: amount, booked: added, ...(basis ? { basis } : {}) };
+}
+
+/** What the next fiscal year of the same assessment needs from this one. */
+export function earlierYears(c: AnnualClosing): EarlierYears {
+  const { taxes, statements, earlier } = c;
+  const wages = statements.income.find((l) => l.key === '6a')?.amount ?? 0;
+  const { corporate, solidarity, trade, to_book } = taxes;
+  return {
+    from: earlier?.from ?? c.period.from,
+    to: c.period.to,
+    founding: c.period.founding_year || earlier?.founding === true,
+    result: {
+      income: corporate.income,
+      weighted: trade.weighted_total,
+      property: trade.property_deduction,
+      confirmed_donations:
+        (amountOf(c.answers, 'confirmed_donations') ?? 0) +
+        (earlier?.result.confirmed_donations ?? 0),
+      turnover:
+        statements.totals.revenue + wages + (earlier?.result.turnover ?? 0),
+      settled: {
+        corporate: corporate.tax - to_book.corporate,
+        solidarity: solidarity.tax - to_book.solidarity,
+        trade: (trade.tax ?? 0) - (to_book.trade ?? 0),
+      },
+    },
+    trade_income: trade.income,
+    partner_income: c.partner_income ?? [],
+    opening_equity: c.links?.liquidation?.begins
+      ? (c.opening_statements?.equity.total ?? null)
+      : (earlier?.opening_equity ?? null),
   };
 }
 
@@ -618,7 +940,7 @@ export const euro = (minor: number): string =>
     maximumFractionDigits: 2,
   }) + ' €';
 
-const WORDING = new Set(['label', 'basis', 'text']);
+const WORDING = new Set(['label', 'basis', 'text', 'closing_basis']);
 
 /**
  * What a frozen version states: figures, answers and decisions. A new wording
@@ -644,7 +966,14 @@ export function closingFacts(annual: AnnualClosing) {
     account_positions,
     deferrals,
   } = annual;
+  const { traits, partner_income, charity, links, earlier } = annual;
   const facts = {
+    // Versions from before the other legal forms have no such fields.
+    ...(traits && !isFirstKind(traits)
+      ? { traits, partner_income, charity }
+      : {}),
+    ...(links ? { links } : {}),
+    ...(earlier ? { earlier } : {}),
     period,
     company,
     partners,

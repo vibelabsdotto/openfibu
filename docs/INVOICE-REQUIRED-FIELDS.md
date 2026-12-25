@@ -48,7 +48,9 @@ Der Entwurf friert die Angaben in `seller_snapshot.letterhead` ein; ausgestellte
 
 ## Rechnung als Kleinunternehmer
 
-Nach [§ 34a UStDV](https://www.gesetze-im-internet.de/ustdv_1980/__34a.html) braucht die Rechnung einen Hinweis auf die Steuerbefreiung und kein E-Format. OpenFibu setzt „Steuerfrei nach § 19 UStG (Kleinunternehmer).“, alle Positionen stehen auf 0 %. Ausstellen geht als ZUGFeRD (Kategorie `E`) oder PDF an Kunden in Deutschland in EUR. Die PDF-Grenze von 250 € und der Stichtag 31.12.2026 gelten hier nicht.
+Nach [§ 34a UStDV](https://www.gesetze-im-internet.de/ustdv_1980/__34a.html) braucht die Rechnung einen Hinweis auf die Steuerbefreiung und kein E-Format. OpenFibu setzt „Steuerfrei nach § 19 UStG (Kleinunternehmer).“, alle Positionen stehen auf 0 %. Ausstellen geht als ZUGFeRD und XRechnung (Kategorie `E`, Hinweis als Befreiungsgrund BT-120) oder PDF in EUR. Die PDF-Grenze von 250 € und der Stichtag 31.12.2026 gelten hier nicht.
+
+[§ 19 Abs. 1 UStG](https://www.gesetze-im-internet.de/ustg_1980/__19.html) befreit nur Umsätze, die in Deutschland ausgeführt werden (§ 1 Abs. 1 Nr. 1 UStG). Bei Kunden im Ausland verlangt das Ausstellen deshalb die ausdrückliche Angabe `document_settings.place_of_supply: "domestic"`. Sie wird nie aus dem Land abgeleitet und beim Wechsel des Kunden im Web gelöscht. Dienstleistungen an Unternehmen im Ausland werden dort ausgeführt (§ 3a Abs. 2 UStG) und sind nicht unterstützt (`small_business_abroad_unsupported`): Die EU-Reverse-Charge-Rechnung bucht in die Zusammenfassende Meldung, die Kleinunternehmer nicht abgeben (§ 18a Abs. 4 UStG). Ebenso offen: § 19a UStG in anderen EU-Staaten.
 
 ## Zahlungsvereinbarung
 

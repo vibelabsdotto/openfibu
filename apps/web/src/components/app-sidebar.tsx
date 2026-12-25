@@ -90,6 +90,7 @@ export function AppSidebar({ user, ...props }: React.ComponentProps<typeof Sideb
   const items = [
     ...navigation,
     ...(company?.charitable ? [{ href: "/nonprofit", label: "Gemeinnützigkeit", icon: HeartHandshakeIcon }] : []),
+    ...(company?.donations ? [{ href: "/nonprofit", label: "Spenden", icon: HeartHandshakeIcon }] : []),
     ...(company?.memberRole ? [{ href: "/members", label: company.memberRole.label_plural, icon: UsersIcon }] : []),
     ...(company?.publicBody ? [{ href: "/public-business", label: "Betrieb", icon: LandmarkIcon }] : []),
   ]

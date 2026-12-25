@@ -370,10 +370,12 @@ EU-Reverse-Charge (sonstige B2B-Leistung, § 3a Abs. 2 und § 13b UStG):
 
 Kleinunternehmer (§ 19 UStG): Steht das Firmenprofil am Leistungstag auf Kleinunternehmer, legt
   invoice add den Entwurf mit document_settings.tax_regime small_business an; alle Positionen
-  0 Prozent, die Rechnung trägt den Hinweis auf die Steuerbefreiung. Ausstellen als ZUGFeRD oder
-  PDF (--business-case domestic-standard --recipient-consent true), auch über 250 EUR und nach 2026.
-  Nur Kunden in Deutschland und EUR (small_business_invoice_requirements), keine XRechnung
-  (small_business_format_unsupported), keine Monatsleistungen. Buchung 10000 an 4185. Storno
+  0 Prozent, die Rechnung trägt den Hinweis auf die Steuerbefreiung. Ausstellen als ZUGFeRD, XRechnung
+  oder PDF (--business-case domestic-standard --recipient-consent true), auch über 250 EUR und nach 2026.
+  Kunde im Ausland: nur, wenn der Ort der Leistung Deutschland ist. Im Entwurf ausdrücklich angeben:
+  document_settings.place_of_supply domestic (sonst small_business_invoice_requirements). Dienstleistungen
+  an Unternehmen im Ausland gehören nicht dazu (§ 3a Abs. 2 UStG, small_business_abroad_unsupported).
+  Nur EUR, keine Monatsleistungen. Buchung 10000 an 4185. Storno
   einer unbezahlten Rechnung geht, Rückzahlung noch nicht (small_business_refund_unsupported).
   Andere Formatwahl bei ausgestellten Originalen: invoice_format_locked.
   Historischer Korrektur-XML-Befehl bleibt invoice correction xml mit /correction/xrechnung.
@@ -691,20 +693,23 @@ Bearbeitbarer Steuernummer-Ergänzungsentwurf, keine automatische Finalisierung 
 
 ## Jahresabschluss
 
-Geführter Jahresabschluss (Kapitalgesellschaft mit Bilanz, Geschäftsjahr ab Januar), Reihenfolge für Agenten:
+Geführter Jahresabschluss, mit Bilanz (auch abweichende Geschäftsjahre, Rumpfjahre und Auflösung) und ohne (EÜR, Vereine, Eigentümergemeinschaft; dann kind "cash"), Reihenfolge für Agenten:
   1. closing year --year YYYY --json        Alles auf einmal: items (Arbeitsliste), questions, proposals, packages, documents, closing, submissions. next nennt immer den nächsten Schritt mit Befehl.
   2. closing questions --year YYYY          Fragen, dann closing answer --year YYYY --answers '{"employees":0,"gifts":false}'. Beträge in EUR. Eine Antwort Ja braucht zusätzlich <key>_detail als Text. null löscht eine Antwort. suggestions enthält Werte aus dem Vorjahr, erst prüfen, dann als Antwort speichern.
-  3. closing input --year YYYY --kind deferrals|adjustments|account_positions|resolution --data '<json>'
+  3. closing input --year YYYY --kind <art> --data '<json>'. Mit Bilanz: deferrals, adjustments, account_positions, resolution. Ohne Bilanz: euer_lines, partner_amounts, account_positions.
        deferrals: {"items":[{"label":"Hosting","side":"prepaid","account":"6810","amount":120}]}, side prepaid (Ausgabe) oder income (Einnahme) für das nächste Jahr. Leere Liste heißt: es gibt keine.
-       adjustments: {"items":[{"label":"Drohverlustrückstellung","amount":500}]}, Abweichungen zur Steuerbilanz.
-       account_positions: {"<konto>":"<taxonomie-position>"}, nur für Konten ohne Zuordnung.
+       adjustments: {"items":[{"label":"Drohverlustrückstellung","amount":500,"position":"bs.eqLiab.accruals.other.imminentLoss","earlier":0}]}, Abweichungen zur Steuerbilanz. amount ist die Wirkung auf den Gewinn des Jahres, earlier die Summe der Vorjahre. position ist die Bilanzposition, die abweicht; ohne sie gibt es keine E-Bilanz. Auswahl: closing ebilanz --year YYYY --json, adjustment_positions.
+       account_positions: {"<konto>":"<taxonomie-position>"}, nur für Konten ohne Zuordnung. Ohne Bilanz {"<anlagekonto>":"<gruppe>"}, Gruppen in asset_group_options.
        resolution: {"prepared_on":"2027-03-01","adopted_on":"2027-03-15","place":"Berlin","other_reserves":0,"distribution":0}. Datum erst eintragen, wenn wirklich unterschrieben bzw. beschlossen wird; sonst null.
+       euer_lines: {"items":[{"key":"home_office_days","amount":400}]}, was zum Gewinn gehört und in keiner Zahlung steht. Erlaubte key in entry_rules, auch in closing questions. Leere Liste heißt: es gibt nichts.
+       partner_amounts: {"items":[{"partner_id":"<uuid>","prior":6000,"special":-500,"share":null}]}, Vorab-Anteil und Sonderbetriebsergebnis je Beteiligtem. share nur, wenn sich die Verteilung im Jahr geändert hat.
   4. closing item --year YYYY --key <key> --status done --fingerprint <aus closing year>   Bestätigt, was nur ein Mensch beurteilen kann. Punkte mit check "books" löst nur die Buchung selbst. not_applicable verlangt --reason. package:<key> nur mit can_skip.
-  5. closing proposals --year YYYY, closing book --year YYYY --key <key>   Legt Eigenbeleg, fehlendes Konto und Entwurf an. Festschreiben wie jede Buchung: period preview, dann period lock. Ist der letzte Monat schon gesperrt: period unlock --period YYYY-12 --reason, buchen, wieder sperren.
+  5. Nur mit Bilanz: closing proposals --year YYYY, closing book --year YYYY --key <key>   Legt Eigenbeleg, fehlendes Konto und Entwurf an. Festschreiben wie jede Buchung: period preview, dann period lock. Ist der letzte Monat schon gesperrt: period unlock --period YYYY-12 --reason, buchen, wieder sperren.
   6. closing add --year YYYY --reason <grund>   Hält den Stand fest (ab dem ersten Stand mit --replaces-id).
-  7. closing file <id> --name jahresabschluss.pdf --out <datei>, unterschreiben lassen, document add, closing event add <id> --type approved_preparation ...
-  8. closing file <id> --name <datei aus packages[].files> --out <datei>, außerhalb einreichen, Protokoll mit document add ablegen, closing submit <id> --package <key> --submitted-on <datum> --document-id <uuid>
-closing file ohne <id> liefert mit --year den Entwurf, mit --submission-id das eingereichte Original. Die API sendet nichts an Behörden. Lesen braucht read, Schreiben die Rolle Inhaber und write/admin.
+  7. Nur wenn signature nicht null ist: closing file <id> --name <signature.document> --out <datei>, unterschreiben lassen, document add, closing event add <id> --type approved_preparation ...
+  8. Nur mit Bilanz: closing ebilanz --year YYYY   Vorschau der E-Bilanz: Bilanz, GuV, Konten, offene Fehler. Mit --report opening die Eröffnungsbilanz. closing ebilanz check --year YYYY prüft mit dem Prüfprogramm der Finanzverwaltung (ERiC) und sendet nichts. Die Datei: closing file --year YYYY --name openfibu-ebilanz-YYYY.xbrl --out <datei>. Senden kann nur der Inhaber im Browser mit Zertifikat und PIN, nie ein Token. Eine erfolgreiche Sendung steht danach in closing submissions.
+  9. closing file <id> --name <datei aus packages[].files> --out <datei>, außerhalb einreichen, Protokoll mit document add ablegen, closing submit <id> --package <key> --submitted-on <datum> --document-id <uuid>
+closing file ohne <id> liefert mit --year den Entwurf, mit --submission-id das eingereichte Original. Außer der E-Bilanz im Browser sendet die API nichts an Behörden. Enden in einem Jahr mehrere Geschäftsjahre (choices in closing year), gilt ohne weitere Angabe das letzte; --ends-on YYYY-MM-DD wählt eines über seinen letzten Tag, bei jedem Befehl mit --year. Lesen braucht read, Schreiben die Rolle Inhaber und write/admin.
 
 ## Mahnen
 
@@ -762,8 +767,9 @@ sphere report [--year] [--format json|csv|pdf --out <datei>] zeigt Einnahmen, Au
 reserves [--year] liest Rücklagen (§ 62 AO), Höchstbetrag der freien Rücklage und Mittelverwendung. reserve add --year --kind project|replacement|free|shareholding|assets|foundation --amount [--purpose] [--planned-until <jahr>] [--opening true] [--note]. reserve release --id --year --amount [--note]. reserve rm --id.
 donation options nennt Muster, Sperrgrund und Vorgaben, donation candidates [--year] unbestätigte Spendenbuchungen. donation add|update --file <json> speichert einen Entwurf, donation issue --id [--issued-on] [--place] stellt aus (Nummer, Inhalt und PDF sind dann fest), donation void --id --reason macht ungültig, donation pdf --id --out <datei>, donation rm löscht nur Entwürfe.
 members liest Mitglieder oder Eigentümer mit offenen Beträgen, bei Genossenschaften Anteile und Geschäftsguthaben.
-fees listet Beitragsläufe. fee preview --kind membership|housing --from --to [--plan-id] rechnet schreibfrei, fee add zusätzlich mit --due-on [--label] legt den Entwurf an, fee item update --id --item-id --amount [--note], fee post macht fällig (Forderungen nur bei Bilanz), fee pay --id --item-ids <id,id> mit --coa-id und --paid-on oder --bank-booking-id bucht Zahlungen als Entwürfe, fee undo-payment --id --item-id --reason, fee reverse --id --reason, fee rm.
+fees listet Beitragsläufe. fee preview --kind membership|housing --from --to [--plan-id] rechnet schreibfrei, fee add zusätzlich mit --due-on [--label] legt den Entwurf an, fee item update --id --item-id --amount [--note], fee post macht fällig (Forderungen nur bei Bilanz), fee pay --id --item-ids <id,id> mit --coa-id und --paid-on oder --bank-booking-id bucht Zahlungen als Entwürfe, fee undo-payment --id --item-id --reason, fee reverse --id --reason, fee rm. fee invoice --id --item-id --out <datei> lädt die Rechnung eines Eigentümers, der mit Umsatzsteuer zahlt.
 plans [--year] [--kind budget|statement] listet Wirtschaftspläne und Jahresabrechnungen (§ 28 WEG). plan proposal --kind [--year] schlägt Werte aus Plan und Buchungen vor. plan add --kind --year --file <json> und plan update --id --file <json> mit positions [{cost_type, amount, distribution_key: shares|units|usage, values, from_reserve}], reserve_amount, reserve_opening, other_assets, note. plan show --id [--format json|csv|pdf --out <datei>] [--unit <einheit>], plan resolve --id --resolved-on, plan void --id --reason, plan rm.
+WEG mit Umsatzsteuer (Verzicht nach § 9 Abs. 1 UStG): company profile set mit --vat-status regular --vat-method ist, dann je Eigentümer, der die Einheit für sein Unternehmen nutzt, company partner update --id --extras '{"vat_option":true}'. In positions zusätzlich input_tax (im Betrag enthaltene Umsatzsteuer der Lieferanten) und tax_rate 19|7. Die Antwort nennt je Kostenart den abziehbaren Anteil (vat.positions[].deductible_percent) für die Kontierung mit input_tax_deduction to-apportion.
 public-business [--year] zeigt Ergebnis und Freibetrag (§ 24 KStG) eines Betriebs gewerblicher Art.
 
 ## Termine, Grenzen und Steuervorschau

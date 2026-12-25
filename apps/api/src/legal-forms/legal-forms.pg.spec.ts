@@ -49,6 +49,18 @@ describe('company profile on PostgreSQL', () => {
 
   afterAll(() => close?.());
 
+  it('asks an association whether it charges VAT instead of assuming it', async () => {
+    const form = { valid_from: '2026-01-01', legal_form: 'ev' };
+    const c = randomUUID();
+    const preview = await as(c, () => service.save({ ...form, dry_run: true }));
+    expect(preview.warnings.map((w) => w.code)).toContain(
+      'vat_status_required',
+    );
+    await expect(as(c, () => service.save(form))).rejects.toMatchObject({
+      response: { fields: [{ field: 'vat_status' }] },
+    });
+  });
+
   it('keeps profiles, partners and accounts of two tenants apart', async () => {
     const form = { valid_from: '2026-01-01', legal_form: 'gbr' };
     await as(a, () => service.save(form));

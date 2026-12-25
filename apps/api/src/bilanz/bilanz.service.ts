@@ -8,7 +8,14 @@ import { workflowRecordFilter } from '../common/workflow-removal';
 import { classifyAccount, type AccountKind } from '../common/account-class';
 import { toEur } from '../money';
 import type { DbExecutor } from '../common/audit';
+import { currentPlan, rowEnd, yearKey } from '../assets/depreciation';
 import { validatedFrozenPlan } from '../assets/frozen-plan';
+import {
+  type FiscalYear,
+  fiscalYearAt,
+  fiscalYears,
+} from '../legal-forms/profile';
+import { readYearFacts } from '../legal-forms/year-facts';
 import {
   assetSourceColumns,
   readTaxFields,
@@ -861,7 +868,9 @@ export class BilanzService {
     return Math.floor((jahresueberschuss - verlustvortrag) / 4);
   }
 
-  async statutoryReserve(year: number): Promise<{
+  async statutoryReserve(
+    wanted: number | Pick<FiscalYear, 'year' | 'from' | 'to'>,
+  ): Promise<{
     year: number;
     jahresueberschuss: number;
     verlustvortrag: number;
@@ -873,8 +882,10 @@ export class BilanzService {
     skipped_foreign: number;
     warn: string[];
   }> {
-    const from = `${year}-01-01`;
-    const to = `${year}-12-31`;
+    const { year, from, to } =
+      typeof wanted === 'number'
+        ? { year: wanted, from: `${wanted}-01-01`, to: `${wanted}-12-31` }
+        : wanted;
     const guv = await this.incomeStatement(from, to);
     const jahresueberschuss = guv.ergebnis;
     // Use the same as-of balances as SuSa: carryforward and reserve stock
@@ -971,7 +982,7 @@ export class BilanzService {
 
   // -- Anlagenverzeichnis (read-only) --------------------------------------------
 
-  async assetRegister(year: number, exec?: DbExecutor) {
+  async assetRegister(year: number | FiscalYear, exec?: DbExecutor) {
     if (exec) {
       // Include the GL reconciliation in the caller's snapshot.
       const adapter = new Proxy(this.databaseService, {
@@ -985,9 +996,20 @@ export class BilanzService {
     return this.calculateAssetRegister(year);
   }
 
-  private async calculateAssetRegister(year: number) {
+  /** A number means the last fiscal year ending in it. */
+  private async calculateAssetRegister(wanted: number | FiscalYear) {
     const tid = tenantId();
-    const asOf = `${year}-12-31`;
+    const facts = await readYearFacts(this.db);
+    const yearsOf = (y: number) => fiscalYears(facts, y);
+    const range = typeof wanted === 'number' ? yearsOf(wanted).at(-1) : wanted;
+    const year = range?.year ?? (wanted as number);
+    const asOf = range?.to ?? `${year}-12-31`;
+    // The first year of a company counts from January, as before.
+    const firstDay =
+      range && (range.part || !asOf.endsWith('-12-31'))
+        ? range.from
+        : `${year}-01-01`;
+    const key = yearKey({ year, part: range?.part });
     const assetsRes = await this.db.execute(
       sql`select a.*, c.name as category_name, f.number as fixed_account,
         to_jsonb(b) as acquisition_tax_source,
@@ -1006,21 +1028,21 @@ export class BilanzService {
         order by a.inventory_number, a.id`,
     );
     const depsRes = await this.db
-      .execute(sql`select d.asset_id,d.year,d.amount,d.booking_id,d.book_value_start,d.book_value_end,
+      .execute(sql`select d.asset_id,d.year,d.part,b.booking_date::text as booked_on,d.amount,d.booking_id,d.book_value_start,d.book_value_end,
         b.status as journal_status,
         (b.id is not null and (b.status='posted' or
           (b.status='reversed' and exists(select 1 from bookings r where r.tenant_id=b.tenant_id
             and r.id=b.reversed_by and r.reversal_of=b.id and r.status in ('posted','reversed') and r.booking_date>${asOf}))) and b.type='entry' and b.currency='EUR'
           and b.posting_kind='asset-depreciation' and b.amount=d.amount
           and b.coa_id=a.depreciation_coa_id and b.counter_coa_id=a.fixed_asset_coa_id
-          and b.booking_date=make_date(d.year,12,31) and b.booking_date<=${asOf}
+          and b.booking_date<=${asOf}
           and b.tax_amount=0 and b.tax_rate is null and b.tax_rate_status='not-applicable'
           and b.tax_category is null and b.input_tax_deduction='not-applicable' and b.reversal_of is null) as verified
       from asset_depreciations d
       join assets a on a.tenant_id=d.tenant_id and a.id=d.asset_id
       left join bookings b on b.tenant_id=d.tenant_id and b.id=d.booking_id
       where d.tenant_id=${tid} and d.year<=${year} and a.acquired_at<=${asOf}
-      order by d.asset_id,d.year`);
+      order by d.asset_id,d.year,d.part`);
     const disposalResult = await this.db.execute(sql`select d.*,
       ((d.depreciation_booking_id is null or p.status in ('posted','reversed'))
         and (d.residual_booking_id is null or r.status in ('posted','reversed'))) as journal_posted,
@@ -1094,7 +1116,7 @@ export class BilanzService {
       .filter((a) => isoDay(a.acquired_at) <= asOf)
       .map((a) => {
         const rows = deps.filter(
-          (d) => String(d.asset_id) === String(a.id) && num(d.year) <= year,
+          (d) => String(d.asset_id) === String(a.id) && keyOf(d) <= key,
         );
         const sum = (values: typeof rows) =>
           values.reduce((s, d) => num(s + num(d.amount)), 0);
@@ -1110,8 +1132,13 @@ export class BilanzService {
         const disposal = disposals.find(
           (d) => String(d.asset_id) === String(a.id),
         );
-        const disposalYear = disposal
-          ? Number(isoDay(disposal.disposed_at).slice(0, 4))
+        const disposedOn = disposal ? isoDay(disposal.disposed_at) : null;
+        const disposalKey = disposedOn
+          ? yearKey(
+              fiscalYearAt(facts, disposedOn) ?? {
+                year: Number(disposedOn.slice(0, 4)),
+              },
+            )
           : null;
         const disposalAfa =
           disposal?.journal_posted === true
@@ -1123,21 +1150,40 @@ export class BilanzService {
             : 0;
         const cumulative = num(sum(actualRows) + disposalAfa),
           annual = num(
-            sum(actualRows.filter((d) => num(d.year) === year)) +
-              (disposalYear === year ? disposalAfa : 0),
+            sum(actualRows.filter((d) => keyOf(d) === key)) +
+              (disposalKey === key ? disposalAfa : 0),
           );
-        const verified = rows.filter((d) => d.verified === true);
-        const plan = validatedFrozenPlan({
+        const stored = validatedFrozenPlan({
           cost: a.cost,
           basisAmount: a.basis_amount,
           basisYear: a.basis_year,
           planSnapshot: a.plan_snapshot,
           disposalYear: a.disposal_year,
         });
+        const plan =
+          stored &&
+          currentPlan(
+            stored,
+            {
+              costMinor: num(a.cost),
+              acquiredAt: isoDay(a.acquired_at),
+              usefulLifeYears: a.useful_life_years as number | null,
+              method: String(a.method),
+              decliningRatePct: a.declining_rate_pct as number | null,
+            },
+            yearsOf,
+          );
+        const planned = (d: Record<string, unknown>) =>
+          plan?.find((p) => yearKey(p) === keyOf(d));
+        const verified = rows.filter(
+          (d) =>
+            d.verified === true &&
+            d.booked_on === rowEnd(planned(d) ?? { year: num(d.year) }),
+        );
         const matchesPlan =
           !!plan &&
           rows.every((d) => {
-            const p = plan.find((item) => item.year === num(d.year));
+            const p = planned(d);
             return (
               !!p &&
               p.amount === num(d.amount) &&
@@ -1148,10 +1194,10 @@ export class BilanzService {
         const pending =
           plan?.filter(
             (p) =>
-              p.year <= year &&
-              (disposalYear === null || p.year < disposalYear) &&
+              yearKey(p) <= key &&
+              (disposalKey === null || yearKey(p) < disposalKey) &&
               p.amount > 0 &&
-              !verified.some((d) => num(d.year) === p.year),
+              !verified.some((d) => keyOf(d) === yearKey(p)),
           ) ?? [];
         const reconciled =
           matchesPlan &&
@@ -1181,12 +1227,12 @@ export class BilanzService {
             ids: [String(a.id)],
           });
         const bookValueStart =
-          isoDay(a.acquired_at) >= `${year}-01-01`
+          isoDay(a.acquired_at) >= firstDay
             ? 0
             : num(
                 actualCost -
                   num(cumulative - annual) -
-                  (disposalYear !== null && disposalYear < year
+                  (disposalKey !== null && disposalKey < key
                     ? disposalResidual
                     : 0),
               );
@@ -1199,11 +1245,11 @@ export class BilanzService {
           (!disposal || disposal.verified === true) &&
           bookValue >= 0;
         const plannedAnnual = plan
-          ? disposalYear !== null && disposalYear <= year
-            ? disposalYear === year
+          ? disposalKey !== null && disposalKey <= key
+            ? disposalKey === key
               ? num(disposal?.depreciation_amount)
               : 0
-            : (plan.find((p) => p.year === year)?.amount ?? 0)
+            : (plan.find((p) => yearKey(p) === key)?.amount ?? 0)
           : null;
         return {
           ...a,
@@ -1219,8 +1265,8 @@ export class BilanzService {
           verified_book_value: valuesVerified ? bookValue : null,
           planned_depreciation: plannedAnnual,
           posted_depreciation: num(
-            sum(verified.filter((d) => num(d.year) === year)) +
-              (disposalYear === year && disposal?.verified === true
+            sum(verified.filter((d) => keyOf(d) === key)) +
+              (disposalKey === key && disposal?.verified === true
                 ? disposalAfa
                 : 0),
           ),
@@ -1239,8 +1285,7 @@ export class BilanzService {
           disposed_at: disposal ? isoDay(disposal.disposed_at) : null,
           disposal_residual: disposalResidual,
           book_value: bookValue,
-          acquisitions:
-            isoDay(a.acquired_at) >= `${year}-01-01` ? actualCost : 0,
+          acquisitions: isoDay(a.acquired_at) >= firstDay ? actualCost : 0,
           reconciliation_status:
             reconciled && bookValue >= 0
               ? ('reconciled' as const)
@@ -1285,6 +1330,9 @@ export class BilanzService {
     };
   }
 }
+
+const keyOf = (d: Record<string, unknown>) =>
+  yearKey({ year: num(d.year), part: num(d.part) });
 
 // -- Helfer ---------------------------------------------------------------------
 

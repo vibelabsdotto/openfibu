@@ -102,6 +102,22 @@ export class MembersController {
     return this.fees.undoPayment(id, itemId, dto.reason);
   }
 
+  /** Invoice of an owner who is charged with VAT, as PDF. */
+  @Get('fee-runs/:id/items/:itemId/invoice')
+  async invoice(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('itemId', ParseUUIDPipe) itemId: string,
+    @Res() res: Response,
+  ) {
+    const pdf = await reportPdf(await this.fees.invoice(id, itemId));
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="rechnung-${itemId.slice(0, 8)}.pdf"`,
+    );
+    res.type('application/pdf').send(pdf);
+  }
+
   @Post('fee-runs/:id/reverse')
   @HttpCode(200)
   reverse(@Param('id', ParseUUIDPipe) id: string, @Body() dto: ReasonDto) {

@@ -1,4 +1,4 @@
-import { findLegalForm } from './catalogue';
+import { findLegalForm, profileForm } from './catalogue';
 import type {
   Activity,
   IncomeTaxKind,
@@ -51,15 +51,63 @@ export interface FiscalYear {
   to: string;
   /** Rumpfgeschäftsjahr: shorter than twelve months. */
   short: boolean;
+  /** Only when more than one fiscal year ends in `year`: its place, from 0. A
+   * later change of the fiscal year only adds places behind it. */
+  part?: number;
 }
 
-type YearFacts = Pick<
+export type YearFacts = Pick<
   ProfileFacts,
   'valid_from' | 'founded_on' | 'fiscal_year_start_month'
->;
+> & {
+  legal_form?: string;
+  in_liquidation?: boolean;
+  extras?: Record<string, unknown>;
+};
+
+/** Entries of `extras` for a company that is being wound up. */
+export const LIQUIDATION_ENDED = 'liquidation_ended_on';
+export const LIQUIDATION_KEEPS_YEAR = 'liquidation_keeps_fiscal_year';
+
+/** Opening balance sheet and yearly accounts from the dissolution on: § 71
+ * GmbHG, § 270 AktG, § 89 GenG. Partnerships keep their years, § 148 Abs. 4
+ * HGB. */
+const LIQUIDATION_YEARS = [
+  'share_capital',
+  'share_capital_with_partners',
+  'cooperative',
+];
+export const hasLiquidationYears = (legalForm: string | undefined): boolean =>
+  LIQUIDATION_YEARS.includes(findLegalForm(legalForm)?.capital ?? '');
+
+const sameDay = (date: string, year: number): string =>
+  date.slice(5) === '02-29' &&
+  new Date(Date.UTC(year, 1, 29)).getUTCDate() !== 29
+    ? `${pad(year, 4)}-03-01`
+    : `${pad(year, 4)}${date.slice(4)}`;
+
+/** Winding up of the company: its first day and, once it is over, its last. */
+export function liquidationPeriod(
+  profiles: readonly YearFacts[],
+): { from: string; ended_on: string | null; own_years: boolean } | null {
+  const states = [...profiles].sort((a, b) =>
+    a.valid_from.localeCompare(b.valid_from),
+  );
+  const last = states.at(-1);
+  if (!last?.in_liquidation) return null;
+  let first = states.length - 1;
+  while (first > 0 && states[first - 1].in_liquidation) first--;
+  const ended = last.extras?.[LIQUIDATION_ENDED];
+  return {
+    from: states[first].valid_from,
+    ended_on: typeof ended === 'string' ? ended : null,
+    own_years: hasLiquidationYears(last.legal_form),
+  };
+}
 
 /** All fiscal years ending in `year`. Usually one; two when the start month
- * moves within the year, none before the founding. */
+ * moves within the year, none before the founding. The winding up of a
+ * corporation starts a year of its own. */
 export function fiscalYears(
   profiles: YearFacts | readonly YearFacts[],
   year: number,
@@ -71,37 +119,49 @@ export function fiscalYears(
     (found, s) => s.founded_on ?? found,
     null,
   );
+  const liquidation = liquidationPeriod(states);
+  const own =
+    liquidation?.own_years && liquidation.from > states[0].valid_from
+      ? liquidation.from
+      : null;
+  const ended = liquidation?.ended_on ?? null;
   // First days of fiscal years around `year`, per state of the profile.
   const starts = new Set<string>();
   states.forEach((state, i) => {
     const from = i === 0 ? '0000-01-01' : state.valid_from;
     const until = states[i + 1]?.valid_from ?? '9999-12-31';
+    const keeps = state.extras?.[LIQUIDATION_KEEPS_YEAR] === true;
     for (let y = year - 2; y <= year + 1; y++) {
-      const start = iso(y, state.fiscal_year_start_month, 1);
+      const start =
+        own && state.in_liquidation && from >= own && !keeps
+          ? sameDay(own, y)
+          : iso(y, state.fiscal_year_start_month, 1);
       if (start >= from && start < until) starts.add(start);
     }
+    if (from === own) starts.add(own);
     const previous = states[i - 1];
     if (
       previous &&
-      previous.fiscal_year_start_month !== state.fiscal_year_start_month
+      previous.fiscal_year_start_month !== state.fiscal_year_start_month &&
+      !(own && from > own && !keeps)
     )
       starts.add(state.valid_from);
   });
-  const sorted = [...starts].filter((s) => !founded || s > founded);
+  const sorted = [...starts].filter(
+    (s) => (!founded || s > founded) && (!ended || s <= ended),
+  );
   if (founded) sorted.push(founded);
+  if (ended) sorted.push(addDays(ended, 1));
   sorted.sort();
   const result: FiscalYear[] = [];
   for (let i = 0; i + 1 < sorted.length; i++) {
     const from = sorted[i];
     const to = addDays(sorted[i + 1], -1);
     if (Number(to.slice(0, 4)) !== year) continue;
-    const full = addDays(
-      iso(Number(from.slice(0, 4)) + 1, Number(from.slice(5, 7)), 1),
-      -1,
-    );
-    result.push({ year, from, to, short: from.slice(8) !== '01' || to < full });
+    const full = addDays(sameDay(from, Number(from.slice(0, 4)) + 1), -1);
+    result.push({ year, from, to, short: to < full });
   }
-  return result;
+  return result.length > 1 ? result.map((r, part) => ({ ...r, part })) : result;
 }
 
 /** The fiscal year ending in `year`, or null before the founding. If the start
@@ -112,6 +172,23 @@ export function fiscalYearRange(
 ): FiscalYear | null {
   return fiscalYears(profiles, year).at(-1) ?? null;
 }
+
+/** One fiscal year ending in `year`: the one ending on `endsOn`, otherwise the
+ * last. */
+export function pickFiscalYear(
+  profiles: readonly YearFacts[],
+  year: number,
+  endsOn?: string,
+): FiscalYear | null {
+  const years = fiscalYears(profiles, year);
+  return (endsOn ? years.find((y) => y.to === endsOn) : years.at(-1)) ?? null;
+}
+
+/** The fiscal year that ended the day before this one began. */
+export const previousFiscalYear = (
+  profiles: readonly YearFacts[],
+  range: Pick<FiscalYear, 'from'>,
+): FiscalYear | null => fiscalYearAt(profiles, addDays(range.from, -1));
 
 /** The fiscal year that contains a date. */
 export function fiscalYearAt(
@@ -149,10 +226,12 @@ export interface TaxProperties {
 /** Tax properties of a stored profile: form, activity and additions. */
 export function taxProperties(profile: {
   legal_form: string;
+  vat_status?: string;
   activity: Activity;
   corporate_tax_option?: boolean;
+  charitable?: boolean;
 }): TaxProperties | undefined {
-  const form = findLegalForm(profile.legal_form);
+  const form = profileForm(profile);
   if (!form) return undefined;
   // § 1a KStG, § 2 Abs. 8 GewStG: treated as a corporation.
   const option = profile.corporate_tax_option === true;
@@ -171,7 +250,13 @@ export function taxProperties(profile: {
     income_tax: option ? 'corporate' : form.income_tax,
     trade_tax: tradeTax,
     trade_tax_allowance:
-      option || tradeTax === 'no' ? 0 : form.trade_tax_allowance,
+      option || tradeTax === 'no'
+        ? 0
+        : // § 11 Abs. 1 Satz 3 Nr. 2 GewStG names the charitable bodies of
+          // § 3 Nr. 6, a gGmbH among them.
+          profile.charitable && form.income_tax === 'corporate'
+          ? 5_000
+          : form.trade_tax_allowance,
     corporate_tax_allowance: form.corporate_tax_allowance,
     cash_vat: !form.vat
       ? 'none'
@@ -212,6 +297,7 @@ export function profileIssues(profile: {
   founded_on: string | null;
   fiscal_year_start_month: number;
   vat_status: string;
+  vat_method: string;
   vat_period: string;
   vat_extension: boolean;
   charitable: boolean;
@@ -221,11 +307,12 @@ export function profileIssues(profile: {
   register_type: string | null;
   /** EUR */
   share_capital: number | null;
+  extras?: Record<string, unknown>;
 }): FieldIssue[] {
   const issues: FieldIssue[] = [];
   const add = (field: string, code: string, message: string) =>
     issues.push({ field, code, message });
-  const form = findLegalForm(profile.legal_form);
+  const form = profileForm(profile);
   if (!form) {
     add(
       'legal_form',
@@ -263,7 +350,19 @@ export function profileIssues(profile: {
     add(
       'vat_status',
       'vat_not_supported',
-      `${form.label} wird ohne Umsatzsteuer geführt.`,
+      form.vat_option
+        ? `${form.label}: Möglich ist nur der Verzicht auf die Steuerbefreiung (${form.vat_option}).`
+        : `${form.label} wird ohne Umsatzsteuer geführt.`,
+    );
+  if (
+    form.vat_option &&
+    profile.vat_status === 'regular' &&
+    profile.vat_method !== 'ist'
+  )
+    add(
+      'vat_method',
+      'cash_method_required',
+      `${form.label}: Hausgeld wird erst bei Zahlung gebucht. Deshalb geht nur die Versteuerung nach Zahlung (§ 20 UStG).`,
     );
   if (
     profile.vat_extension &&
@@ -304,6 +403,17 @@ export function profileIssues(profile: {
       'contradiction',
       'Gründung und Liquidation schließen sich aus.',
     );
+  const ended = profile.extras?.[LIQUIDATION_ENDED];
+  if (ended !== undefined && ended !== null) {
+    if (typeof ended !== 'string' || !isDate(ended))
+      add('extras', 'liquidation_end_invalid', 'Das Ende ist kein Datum.');
+    else if (!profile.in_liquidation || ended < profile.valid_from)
+      add(
+        'extras',
+        'liquidation_end_invalid',
+        'Das Ende der Liquidation liegt nach ihrem Beginn.',
+      );
+  }
   if (profile.register_type !== null && profile.register_type !== form.register)
     add(
       'register_type',
@@ -332,6 +442,11 @@ export function profileIssues(profile: {
   }
   return issues;
 }
+
+const isDate = (value: string): boolean =>
+  /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+  !Number.isNaN(Date.parse(value)) &&
+  new Date(value).toISOString().slice(0, 10) === value;
 
 const euro = (value: number) => `${value.toLocaleString('de-DE')} €`;
 

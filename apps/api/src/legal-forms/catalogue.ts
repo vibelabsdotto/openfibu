@@ -123,12 +123,15 @@ const BASE = {
   capital_below: null,
   minimum_capital_basis: null,
   charitable_possible: false,
+  donation_issuer: null,
   corporate_tax_option_possible: false,
   in_formation_possible: false,
   liquidation_possible: false,
   liquidation: null,
   silent_partners_possible: false,
   vat: true,
+  vat_option: null,
+  vat_default: 'regular',
   foreign: false,
 } satisfies Partial<LegalForm>;
 
@@ -337,6 +340,7 @@ const CORPORATION = {
   closing: CLOSING_GMBH,
   letterhead: LETTER_GMBH,
   charitable_possible: true,
+  donation_issuer: 'body',
   in_formation_possible: true,
   liquidation_possible: true,
   liquidation: LIQUIDATION,
@@ -407,10 +411,13 @@ const NONPROFIT_BODY = {
   closing: CLOSING_NONE,
   letterhead: LETTER_NAME,
   charitable_possible: true,
+  donation_issuer: 'body',
   liquidation_possible: true,
   liquidation: LIQUIDATION,
   organs: organs('Vorstand', 'Vorstand', 'Mitglieder', 'Mitgliederversammlung'),
   partner_roles: [role('member', 'Mitglied', 'Mitglieder', 0)],
+  // Fees and donations are no sales; only the body itself knows its sales.
+  vat_default: null,
 } satisfies Partial<LegalForm>;
 
 const COOPERATIVE = {
@@ -436,6 +443,7 @@ const COOPERATIVE = {
   closing: CLOSING_COOPERATIVE,
   letterhead: LETTER_EG,
   charitable_possible: true,
+  donation_issuer: 'body',
   in_formation_possible: true,
   liquidation_possible: true,
   liquidation: LIQUIDATION,
@@ -473,6 +481,7 @@ const PUBLIC_BODY = {
   closing: CLOSING_NONE,
   letterhead: LETTER_NAME,
   charitable_possible: true,
+  donation_issuer: 'public',
   organs: organs('Leitung', 'Leitung', null, null),
   partner_roles: [],
 } satisfies Partial<LegalForm>;
@@ -965,6 +974,27 @@ const FORMS: LegalForm[] = [
   },
   {
     ...NONPROFIT_BODY,
+    key: 'party',
+    label: 'Politische Partei',
+    explanation:
+      'Partei nach dem Parteiengesetz, auch ein Orts- oder Kreisverband.',
+    search: ['Partei', 'Ortsverband', 'Kreisverband', 'Landesverband'],
+    // § 2 PartG; a party is never charitable (§ 55 Abs. 1 Nr. 1 Satz 3 AO).
+    register: 'VR',
+    charitable_possible: false,
+    donation_issuer: 'party',
+    activities: ['nonprofit'],
+    profit_methods: [
+      rule(
+        'nonprofit',
+        ['records', 'euer'],
+        'Einnahmen und Ausgaben genügen hier. Den Rechenschaftsbericht für den Bundestag erstellt OpenFibu nicht.',
+        '§§ 23, 24 PartG',
+      ),
+    ],
+  },
+  {
+    ...NONPROFIT_BODY,
     key: 'economic_association',
     label: 'Wirtschaftlicher Verein',
     explanation:
@@ -992,6 +1022,7 @@ const FORMS: LegalForm[] = [
     search: ['Stiftung', 'Stiftung bürgerlichen Rechts', 'Familienstiftung'],
     register: 'StiftR',
     capital: 'foundation',
+    donation_issuer: 'foundation',
     organs: organs('Vorstand', 'Vorstand', null, null, 'possible'),
     partner_roles: [],
   },
@@ -1003,6 +1034,7 @@ const FORMS: LegalForm[] = [
       'Ein Vermögen für einen festgelegten Zweck, das ein Treuhänder verwaltet.',
     search: ['Treuhandstiftung', 'unselbstständige Stiftung', 'Stiftung'],
     capital: 'foundation',
+    donation_issuer: 'foundation',
     liquidation_possible: false,
     liquidation: null,
     organs: organs('Treuhänder', 'Treuhänder', null, null, 'possible'),
@@ -1075,8 +1107,10 @@ const FORMS: LegalForm[] = [
     partner_roles: [role('unit_owner', 'Eigentümer', 'Eigentümer', 2)],
     fiscal_year: 'calendar',
     fiscal_year_basis: '§ 28 Abs. 1 WEG',
-    // VAT and all profit taxes are hidden; optional VAT is not supported.
+    // Exempt (§ 4 Nr. 13 UStG) and hidden until the community waives it.
     vat: false,
+    vat_option: '§ 4 Nr. 13, § 9 Abs. 1 UStG',
+    vat_default: 'exempt',
   },
   {
     ...PUBLIC_BODY,
@@ -1112,6 +1146,16 @@ const FORMS: LegalForm[] = [
     activities: ['public', 'commercial'],
   },
   {
+    ...PUBLIC_BODY,
+    key: 'public_foundation',
+    label: 'Stiftung des öffentlichen Rechts',
+    explanation:
+      'Eine Stiftung, die der Staat durch Gesetz oder Verwaltungsakt errichtet hat.',
+    search: ['SdöR', 'öffentliche Stiftung', 'staatliche Stiftung'],
+    donation_issuer: 'public_foundation',
+    activities: ['public', 'commercial'],
+  },
+  {
     ...BASE,
     key: 'vvag',
     group: 'other',
@@ -1124,6 +1168,8 @@ const FORMS: LegalForm[] = [
     register: 'HRB',
     register_required: true,
     capital: 'mutual',
+    // R 24 Abs. 1 Satz 2 KStR names them.
+    corporate_tax_allowance: 5_000,
     // § 193 VAG: loss reserve, amount set by the articles.
     reserve: 'statute',
     income_tax: 'corporate',
@@ -1172,4 +1218,17 @@ const BY_KEY = new Map(LEGAL_FORMS.map((form) => [form.key, form]));
 
 export function findLegalForm(key: string | null | undefined) {
   return key ? BY_KEY.get(key) : undefined;
+}
+
+/** The form as it applies to a profile: a waived exemption brings VAT. */
+export function profileForm(
+  profile: { legal_form: string; vat_status?: string } | null | undefined,
+): LegalForm | undefined {
+  const form = findLegalForm(profile?.legal_form);
+  return form &&
+    !form.vat &&
+    form.vat_option &&
+    profile?.vat_status === 'regular'
+    ? { ...form, vat: true }
+    : form;
 }

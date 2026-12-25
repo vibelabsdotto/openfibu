@@ -15,7 +15,7 @@ import {
 } from "@/components/company-data/profile-sections"
 import { OpenFibuLogo } from "@/components/openfibu-logo"
 import {
-  changeLegalForm, companyFromContact, companyRequest, CompanySetupError, defaultValidFrom, emptyCompany, emptyProfile, managedByPartners, newPartner,
+  changeLegalForm, companyFromContact, companyRequest, CompanySetupError, completeDate, defaultValidFrom, emptyCompany, emptyProfile, managedByPartners, newPartner,
   parseNumber, partnerIssues, partnerPayload, previewProfile, profilePayload, setupRoles, TAX_NUMBER, useCompanyProfile, useLegalForms, useProfileDefaults, VAT_ID,
   type CompanyForm, type PartnerForm, type ProfileForm,
 } from "@/lib/company-setup"
@@ -38,12 +38,12 @@ const stepFields: Record<StepKey, string[]> = {
   partners: ["share_capital", "reserve_rate", "reserve_minimum"],
   books: ["profit_method", "fiscal_year_start_month", "valid_from"],
 }
-function stepsFor(form: LegalForm | undefined): StepKey[] {
+function stepsFor(form: LegalForm | undefined, vatStatus?: ProfileForm["vat_status"]): StepKey[] {
   if (!form) return ["form", "company", "vat", "tax", "books"]
   const steps: StepKey[] = ["form", "company"]
   if (form.register || (form.organs.management && !managedByPartners(form))) steps.push("register")
-  if (form.vat) steps.push("vat")
-  if (form.vat || form.income_tax !== "none") steps.push("tax")
+  if (form.vat || form.vat_option) steps.push("vat")
+  if (form.vat || (form.vat_option && vatStatus === "regular") || form.income_tax !== "none") steps.push("tax")
   if (setupRoles(form).length || hasCapitalStep(form) || hasReserveFields(form)) steps.push("partners")
   steps.push("books")
   return steps
@@ -107,7 +107,7 @@ function Wizard({ storageKey, catalogue, state, contact, today }: { storageKey: 
   const heading = useRef<HTMLHeadingElement>(null)
   const { profile, company, partners } = draft
   const form = catalogue.forms.find((item) => item.key === profile.legal_form)
-  const steps = stepsFor(form)
+  const steps = stepsFor(form, profile.vat_status)
   const step = form && steps.includes(draft.step) ? draft.step : "form"
   const index = steps.indexOf(step)
   const defaults = useProfileDefaults(profile, today)
@@ -153,6 +153,8 @@ function Wizard({ storageKey, catalogue, state, contact, today }: { storageKey: 
   function localIssues(): Record<string, string> {
     const found: Record<string, string> = {}
     if (step === "company" && !company.name.trim()) found.name = "Bitte einen Namen angeben."
+    if (step === "company" && profile.founded_on && !completeDate(profile.founded_on)) found.founded_on = "Bitte ein vollständiges Datum angeben."
+    if (step === "vat" && form?.vat_default === null && !profile.vat_status) found.vat_status = "Bitte eine Antwort wählen."
     if (step === "tax") {
       if (company.tax_number.trim() && !TAX_NUMBER.test(company.tax_number.trim())) found.tax_number = "Format 123/456/78901 oder 13 Ziffern."
       if (company.vat_id.trim() && !VAT_ID.test(company.vat_id.trim())) found.vat_id = "Format DE und 9 Ziffern."
@@ -300,7 +302,7 @@ function stepText(step: StepKey, form: LegalForm | undefined): { title: string; 
     case "register": return form?.register
       ? { title: managedByPartners(form) ? "Register" : "Register und Leitung", text: "Diese Angaben kommen auf Rechnungen und Briefe." }
       : { title: form?.organs.management ?? "Leitung", text: "Wer das Unternehmen nach außen vertritt." }
-    case "vat": return { title: "Umsatzsteuer", text: "Die Vorschläge passen für die meisten. Später änderbar." }
+    case "vat": return { title: "Umsatzsteuer", text: form?.vat_default === null ? "Entscheidend ist, was ihr verkauft. Später änderbar." : "Die Vorschläge passen für die meisten. Später änderbar." }
     case "tax": return { title: "Finanzamt", text: "Alles hier kannst du überspringen und später nachtragen." }
     case "partners": {
       const people = form && setupRoles(form).length ? form.organs.partners : null

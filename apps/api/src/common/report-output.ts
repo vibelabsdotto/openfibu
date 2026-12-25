@@ -61,13 +61,22 @@ const LEFT = 50;
 const WIDTH = 495;
 const BOTTOM = 780;
 
-export function reportPdf(report: ReportDocument): Promise<Buffer> {
+/** `created`: fixed date, so that a frozen report gives the same file. */
+export function reportPdf(
+  report: ReportDocument,
+  created = new Date(),
+): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const doc = new PDFDocument({
       size: 'A4',
       margin: LEFT,
       bufferPages: true,
-      info: { Title: report.title, Author: report.issuer },
+      info: {
+        Title: report.title,
+        Author: report.issuer,
+        CreationDate: created,
+        ModDate: created,
+      },
     });
     registerInvoiceFonts(doc);
     const chunks: Buffer[] = [];

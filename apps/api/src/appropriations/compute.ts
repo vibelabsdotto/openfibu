@@ -127,6 +127,7 @@ export interface PartnerFacts extends PartnerAccountFacts {
   contribution: number;
   contribution_paid: number | null;
   loss_participation: boolean;
+  natural_person: boolean;
   joined_on: string | null;
   left_on: string | null;
 }
@@ -168,7 +169,20 @@ export interface AppropriationRequest {
   credit_to_shares: boolean;
   resolved_on: string | null;
   payout_on: string | null;
+  /** Answers of the Bundeszentralamt für Steuern, § 51a Abs. 2c EStG. */
+  church_tax?: ChurchTax[];
 }
+
+export interface ChurchTax {
+  partner_id: string;
+  /** Per cent of the income tax; 0: nothing to withhold. */
+  rate: ChurchRate;
+  /** Religious community, named in the tax return and the certificate. */
+  community: string;
+}
+/** The two rates the Bundeszentralamt für Steuern answers with (KiStAM). */
+export const CHURCH_RATES = [0, 8, 9] as const;
+export type ChurchRate = (typeof CHURCH_RATES)[number];
 
 export interface Finding {
   code: string;
@@ -209,6 +223,9 @@ export interface RecipientLine {
   gross: number;
   capital_gains_tax: number;
   solidarity: number;
+  church_tax: number;
+  church_rate: ChurchRate;
+  church_community: string;
   net: number;
 }
 
@@ -252,6 +269,11 @@ export interface Proposal {
     amount: number;
     capital_gains_tax: number;
     solidarity: number;
+    church_tax: number;
+    /** § 51a Abs. 2c Satz 1 Nr. 4 EStG: one sum per community. */
+    church_communities: { community: string; amount: number }[];
+    /** Owners who may owe church tax: natural persons only. */
+    church_owners: { partner_id: string; name: string }[];
     net: number;
     recipients: RecipientLine[];
     remittance: { amount: number; due_on: string } | null;
@@ -669,7 +691,9 @@ export function propose(
       'Geschäftsguthaben gibt es nur bei einer Genossenschaft.',
     );
   const recipients =
-    gross > 0 && gross <= maxDistribution ? distribute(facts, gross, warn) : [];
+    gross > 0 && gross <= maxDistribution
+      ? distribute(facts, request, warn, block)
+      : [];
   for (const r of recipients) {
     const of = r.name ? ` ${r.name}` : '';
     book(
@@ -685,14 +709,24 @@ export function propose(
       request.resolved_on,
       '2970',
       '3760',
-      r.capital_gains_tax + r.solidarity,
+      r.capital_gains_tax + r.solidarity + r.church_tax,
       'withheld_tax',
-      `Kapitalertragsteuer und Soli${of}`,
+      r.church_tax > 0
+        ? `Kapitalertragsteuer, Soli und Kirchensteuer${of}`
+        : `Kapitalertragsteuer und Soli${of}`,
       r.partner_id,
     );
   }
   const tax = sum(recipients.map((r) => r.capital_gains_tax));
   const solidarity = sum(recipients.map((r) => r.solidarity));
+  const churchTax = sum(recipients.map((r) => r.church_tax));
+  const communities = new Map<string, number>();
+  for (const r of recipients)
+    if (r.church_tax > 0)
+      communities.set(
+        r.church_community,
+        (communities.get(r.church_community) ?? 0) + r.church_tax,
+      );
 
   return {
     supported: mode !== 'none',
@@ -717,13 +751,26 @@ export function propose(
       amount: gross,
       capital_gains_tax: tax,
       solidarity,
-      net: recipients.length ? gross - tax - solidarity : 0,
+      church_tax: churchTax,
+      church_communities: [...communities].map(([community, amount]) => ({
+        community,
+        amount,
+      })),
+      church_owners: possible
+        ? shareOwners(facts).flatMap((p) =>
+            p.natural_person && p.id
+              ? [{ partner_id: p.id, name: p.name }]
+              : [],
+          )
+        : [],
+      net: recipients.length ? gross - tax - solidarity - churchTax : 0,
       recipients,
       remittance:
         recipients.length && request.resolved_on
           ? {
               // § 44 Abs. 1 Satz 6 EStG: the tax down to the full euro.
-              amount: Math.floor(tax / 10_000) * 10_000 + solidarity,
+              amount:
+                Math.floor(tax / 10_000) * 10_000 + solidarity + churchTax,
               // § 44 Abs. 1 Satz 5, Abs. 2 EStG: on the day of the payment;
               // without a day in the resolution, the day after it.
               due_on: request.payout_on ?? addDays(request.resolved_on, 1),
@@ -737,8 +784,18 @@ export function propose(
 }
 
 /** Statutory addition to the legal reserve for the whole year. */
-function requiredReserve(
-  facts: AppropriationFacts,
+export function requiredReserve(
+  facts: Pick<
+    AppropriationFacts,
+    | 'capital'
+    | 'reserve'
+    | 'carry'
+    | 'booked'
+    | 'share_capital'
+    | 'reserve_rate'
+    | 'reserve_minimum'
+    | 'reserve_cap_rate'
+  >,
   net: number,
   stock: (number: string) => number,
   block: (code: string, message: string) => void,
@@ -903,32 +960,58 @@ function splitPool(
 }
 
 /** § 43a Abs. 1 Satz 1 Nr. 1 EStG: 25 percent. § 4 SolzG: 5.5 percent of it,
- * fractions of a cent are dropped. Church tax and exemptions are not known. */
-export function withholding(gross: number): {
-  capital_gains_tax: number;
-  solidarity: number;
-  net: number;
-} {
-  const capital_gains_tax = downToCent(gross / 4);
+ * fractions of a cent are dropped. With church tax the income tax is
+ * e / (4 + k), § 43a Abs. 1 Satz 2 and 3 with § 32d Abs. 1 Satz 4 EStG, and
+ * the church tax k of it, § 51a Abs. 2b EStG. Exemptions are not known. */
+export function withholding(gross: number, church?: ChurchTax) {
+  const rate = church?.rate ?? 0;
+  const capital_gains_tax = downToCent((gross * 100) / (400 + rate));
   const solidarity = downToCent((capital_gains_tax * 55) / 1000);
+  const church_tax = downToCent((capital_gains_tax * rate) / 100);
   return {
     capital_gains_tax,
     solidarity,
-    net: gross - capital_gains_tax - solidarity,
+    church_tax,
+    church_rate: rate,
+    church_community: rate ? church!.community : '',
+    net: gross - capital_gains_tax - solidarity - church_tax,
   };
 }
 
-/** § 29 Abs. 3 GmbHG by shares; § 19 Abs. 1 GenG by the paid amounts. */
-function distribute(
-  facts: AppropriationFacts,
-  gross: number,
-  warn: (code: string, message: string) => void,
-): RecipientLine[] {
-  const owners = facts.partners.filter(
+const shareOwners = (
+  facts: Pick<AppropriationFacts, 'partners' | 'fiscal_year'>,
+) =>
+  facts.partners.filter(
     (p) =>
       ['shareholder', 'member'].includes(p.role) &&
       (!p.left_on || p.left_on >= facts.fiscal_year.to),
   );
+
+/** § 29 Abs. 3 GmbHG by shares; § 19 Abs. 1 GenG by the paid amounts. */
+function distribute(
+  facts: AppropriationFacts,
+  request: AppropriationRequest,
+  warn: (code: string, message: string) => void,
+  block: (code: string, message: string) => void,
+): RecipientLine[] {
+  const gross = request.distribution;
+  const owners = shareOwners(facts);
+  const church = new Map(
+    (request.church_tax ?? []).map((c) => [c.partner_id, c]),
+  );
+  for (const c of church.values()) {
+    const owner = owners.find((p) => p.id === c.partner_id);
+    if (!owner?.natural_person)
+      block(
+        'church_tax_partner',
+        'Kirchensteuer gibt es nur bei Beteiligten, die Menschen sind und an dieser Ausschüttung teilnehmen.',
+      );
+    else if (c.rate > 0 && !c.community)
+      block(
+        'church_tax_community',
+        `Trage die Religionsgemeinschaft von ${owner.name} ein.`,
+      );
+  }
   const cooperative = facts.capital === 'cooperative';
   const paid = owners.map((p) => p.contribution_paid ?? p.contribution);
   const weights = cooperative
@@ -943,12 +1026,23 @@ function distribute(
     );
     return [{ partner_id: null, name: '', gross, ...withholding(gross) }];
   }
-  return splitByWeights(gross, weights)
+  const lines = splitByWeights(gross, weights)
     .map((s, i) => ({
       partner_id: owners[i].id,
       name: owners[i].name,
       gross: s.amount,
-      ...withholding(s.amount),
+      ...withholding(s.amount, church.get(owners[i].id ?? '')),
     }))
     .filter((r) => r.gross > 0);
+  const open = lines.filter(
+    (r) =>
+      !church.has(r.partner_id ?? '') &&
+      owners.find((p) => p.id === r.partner_id)?.natural_person,
+  );
+  if (open.length)
+    warn(
+      'church_tax_open',
+      `Kirchensteuer noch offen: ${open.map((r) => r.name).join(', ')}. Frage den Satz beim Bundeszentralamt für Steuern ab (§ 51a Abs. 2c EStG).`,
+    );
+  return lines;
 }

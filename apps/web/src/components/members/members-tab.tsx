@@ -2,7 +2,7 @@ import { useState } from "react"
 import { PlusIcon } from "lucide-react"
 import { BookkeepingDrawer, ResourceState } from "@/components/bookkeeping/bookkeeping-shared"
 import { useBookkeepingResource } from "@/components/bookkeeping/use-bookkeeping-resource"
-import { ContactField, SaveButton, SelectField, TextField, useWrite, WriteError } from "@/components/nonprofit/parts"
+import { CheckField, ContactField, SaveButton, SelectField, TextField, useWrite, WriteError } from "@/components/nonprofit/parts"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { FieldGroup } from "@/components/ui/field"
@@ -47,6 +47,7 @@ export function MembersTab({ owner, canWrite }: { owner: BookkeepingOwner; canWr
             {canWrite ? <Button variant="link" className="h-auto max-w-full justify-start px-0 text-left whitespace-normal text-foreground" onClick={(event) => setEditing({ opener: event.currentTarget, member })}><span className="min-w-0 break-words">{member.name}</span></Button> : <span className="font-medium break-words">{member.name}</span>}
             <span className="block text-xs text-muted-foreground">{[housing ? member.unit_label : member.member_number && `Nr. ${member.member_number}`, member.joined_on && `seit ${formatDate(member.joined_on)}`, member.left_on && `bis ${formatDate(member.left_on)}`].filter(Boolean).join(" · ")}</span>
             <span className="block text-xs text-muted-foreground sm:hidden">{housing ? `${count.format(member.share_parts ?? 0)} Anteile` : feeText(member)}{cooperative ? ` · Guthaben ${formatAmount(member.contribution_paid ?? 0)}` : ""}</span>
+            {data.vat_option && member.extras.vat_option === true && <Badge variant="outline" className="mt-1">Mit Umsatzsteuer</Badge>}
             {!member.active && <Badge variant="outline" className="mt-1">Nicht aktiv</Badge>}
             {member.payout && <Badge variant="secondary" className="mt-1">{formatAmount(member.payout.amount)} auszahlen bis {formatDate(member.payout.due_by)}</Badge>}
           </TableCell>
@@ -76,7 +77,7 @@ function MemberDrawer({ owner, data, member, opener, onClosed }: { owner: Bookke
     parts: member?.share_parts == null ? "" : String(member.share_parts), units: member?.unit_count == null ? "" : String(member.unit_count).replace(".", ","),
     fee: euroInput(member?.fee_amount), interval: member?.fee_interval ?? "yearly",
     shares: member?.share_count == null ? "" : String(member.share_count), contribution: member?.contribution ? euroInput(member.contribution) : "", paid: euroInput(member?.contribution_paid),
-    joined: member?.joined_on ?? "", left: member?.left_on ?? "",
+    joined: member?.joined_on ?? "", left: member?.left_on ?? "", vat: member?.extras.vat_option === true,
   })
   const [closed, setClosed] = useState(false)
   const { busy, error, write } = useWrite(owner)
@@ -89,7 +90,8 @@ function MemberDrawer({ owner, data, member, opener, onClosed }: { owner: Bookke
   async function save() {
     const body = {
       name: form.name.trim(), contact_id: form.contactId, joined_on: form.joined || null, left_on: form.left || null,
-      ...(housing ? { unit_label: form.unit.trim(), share_parts: values.share_parts, unit_count: values.unit_count }
+      ...(housing ? { unit_label: form.unit.trim(), share_parts: values.share_parts, unit_count: values.unit_count,
+        ...(data.vat_option || form.vat ? { extras: { ...member?.extras, vat_option: form.vat } } : {}) }
         : { member_number: form.number.trim(), fee_amount: values.fee_amount, fee_interval: values.fee_amount === null ? null : form.interval }),
       ...(cooperative ? { share_count: values.share_count, contribution: values.contribution ?? 0, contribution_paid: values.contribution_paid } : {}),
     }
@@ -107,6 +109,7 @@ function MemberDrawer({ owner, data, member, opener, onClosed }: { owner: Bookke
         <TextField label="Einheit" value={form.unit} onChange={(unit) => change({ unit })} placeholder="z. B. Wohnung 3" />
         <TextField label="Miteigentumsanteile" value={form.parts} inputMode="numeric" invalid={values.share_parts === undefined} onChange={(parts) => change({ parts })} hint="Nur der Zähler, z. B. 125 bei 125/1.000" />
         <TextField label="Zählt als Einheiten" value={form.units} inputMode="decimal" invalid={values.unit_count === undefined} onChange={(units) => change({ units })} hint="Leer: 1" />
+        {(data.vat_option || form.vat) && <CheckField label="Zahlt mit Umsatzsteuer" checked={form.vat} onChange={(vat) => change({ vat })} />}
       </> : <>
         <TextField label="Mitgliedsnummer" value={form.number} onChange={(number) => change({ number })} />
         <div className="grid grid-cols-2 gap-3">

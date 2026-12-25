@@ -31,7 +31,7 @@ export class AppropriationsController {
 
   @Get('reports/statements')
   statements(@Query() query: StatementsQueryDto) {
-    return this.service.statements(query.year, {
+    return this.service.statements(query, {
       full: query.layout === 'full',
       includeDrafts: query.include_drafts === 'true',
     });
@@ -45,14 +45,14 @@ export class AppropriationsController {
     const drafts = query.include_drafts === 'true';
     if (query.format === 'csv') {
       res.type('text/csv; charset=utf-8');
-      return this.service.capitalAccountsCsv(query.year, drafts);
+      return this.service.capitalAccountsCsv(query, drafts);
     }
-    return this.service.capitalAccounts(query.year, drafts);
+    return this.service.capitalAccounts(query, drafts);
   }
 
   @Get('appropriations')
   list(@Query() query: YearQueryDto) {
-    return this.service.list(query.year);
+    return this.service.list(query);
   }
 
   @Get('appropriations/:id')

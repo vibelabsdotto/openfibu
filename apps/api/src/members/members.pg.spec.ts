@@ -131,6 +131,7 @@ describe('nonprofit and members on PostgreSQL', () => {
       await forms.save({
         valid_from: '2026-01-01',
         legal_form: 'ev',
+        vat_status: 'small_business',
         charitable: true,
         charitable_notice_kind: 'exemption',
         charitable_notice_date: '2024-05-02',

@@ -6,6 +6,8 @@ export type ActiveForm = {
   profile: CompanyProfile
   form: LegalForm
   charitable: boolean
+  /** Donation receipts without the rest of the rules for charitable bodies. */
+  donations: boolean
   memberRole: LegalForm["partner_roles"][number] | null
   publicBody: boolean
   /** No VAT and no taxes on profit: only deadlines and the export are left. */
@@ -21,13 +23,15 @@ export function useCompanyForm(userId: string): ActiveForm | null | undefined {
   const profile = state.current
   if (!profile) return null
   if (!catalogue) return undefined
-  const form = catalogue.forms.find((item) => item.key === profile.legal_form)
-  if (!form) return undefined
+  const entry = catalogue.forms.find((item) => item.key === profile.legal_form)
+  if (!entry) return undefined
+  const form = entry.vat_option && profile.vat_status === "regular" ? { ...entry, vat: true } : entry
   return {
     state,
     profile,
     form,
     charitable: profile.charitable,
+    donations: !profile.charitable && !!form.donation_issuer && !["body", "foundation"].includes(form.donation_issuer),
     memberRole: form.partner_roles.find((role) => role.role === "member" || role.role === "unit_owner") ?? null,
     publicBody: form.capital === "public",
     taxFree: !form.vat && form.income_tax === "none",
@@ -48,7 +52,9 @@ const partnerCapital = ["partners", "limited_partners"]
  * profile the general reports stay as they were. */
 export function reportsOf(company: ActiveForm | null) {
   if (!company) return { vat: true, balance: true, euer: true, capital: false, appropriation: false, forecast: false, deadlines: false }
-  const { form, state, taxFree } = company
+  const { form, state } = company
+  // VAT alone brings neither a profit report nor its distribution.
+  const taxFree = company.taxFree || (!!form.vat_option && form.income_tax === "none")
   const balance = state.profiles.some((item) => item.profit_method === "balance")
   // Partners share the result under both methods; everyone else needs a balance sheet for it.
   const usesResult = balance || partnerCapital.includes(form.capital)

@@ -264,11 +264,13 @@ export function formStatements(
   balances: readonly AccountBalance[],
   facts: FormFacts,
   partners: readonly PartnerAccountFacts[] = [],
+  /** Shows the balance profit like the year beside it, § 265 Abs. 2 HGB. */
+  asBalanceProfit = false,
 ): FormStatements {
   const own = balances.filter((a) => isOwnEquity(a.number, facts.capital));
   const base = annualStatements(
     balances.filter((a) => !own.includes(a)),
-    false,
+    asBalanceProfit && isCorporate(facts.capital),
     targetFor(facts),
   );
   const uses = own.filter((a) => within(a.number, ANY_APPROPRIATION));

@@ -90,8 +90,20 @@ describe('fiscalYearRange', () => {
     expect(fiscalYearRange(toJuly, 2027)?.from).toBe('2026-07-01');
     const toJanuary = [state('2020-01-01', 7), state('2027-01-01', 1)];
     expect(fiscalYears(toJanuary, 2026)).toEqual([
-      { year: 2026, from: '2025-07-01', to: '2026-06-30', short: false },
-      { year: 2026, from: '2026-07-01', to: '2026-12-31', short: true },
+      {
+        year: 2026,
+        from: '2025-07-01',
+        to: '2026-06-30',
+        short: false,
+        part: 0,
+      },
+      {
+        year: 2026,
+        from: '2026-07-01',
+        to: '2026-12-31',
+        short: true,
+        part: 1,
+      },
     ]);
   });
 
@@ -122,6 +134,14 @@ describe('tax properties', () => {
       trade_tax: 'yes',
       trade_tax_allowance: 0,
     });
+    // § 11 Abs. 1 Satz 3 Nr. 2 with § 3 Nr. 6 GewStG
+    expect(
+      taxProperties({
+        legal_form: 'gmbh',
+        activity: 'commercial',
+        charitable: true,
+      })?.trade_tax_allowance,
+    ).toBe(5_000);
   });
 });
 
@@ -143,6 +163,7 @@ describe('profileIssues', () => {
     founded_on: null,
     fiscal_year_start_month: 1,
     vat_status: 'regular',
+    vat_method: 'soll',
     vat_period: 'quarterly',
     vat_extension: false,
     charitable: false,

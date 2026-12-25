@@ -56,7 +56,8 @@ Seitenleiste: Übersicht, Rechnungen, Belege, Umsätze, Buchhaltung, Steuern, Ko
 | Buchung anlegen, stornieren, entfernen | `posting-dialog.tsx`, `booking-reverse-drawer.tsx`, `record-removal.tsx` | Login, Schreibrecht | Neue Buchung erscheint im Journal; Storno erzeugt Gegenbuchung statt Änderung |
 | Monatsübersicht (`?tab=months`) mit Periodensperre | `months-tab.tsx`, `period-lock-dialog.tsx`, `period-unlock-drawer.tsx` | Login, Admin für Sperren | Gesperrter Monat lehnt Schreiben ab; Entsperren verlangt Grund |
 | Anlagen und Abschreibung (`?tab=assets`) | `assets-tab.tsx`, `asset-create-drawer.tsx`, `asset-schedule.tsx` | Login, Schreibrecht | Anlage mit Abschreibungsplan sichtbar; Plan stimmt mit `openfibu --json assets` überein |
-| Jahresabschluss (`?tab=closing&year=YYYY`) | `annual-closing.tsx`, `annual-forms.tsx`, `closings-section.tsx` | Login, Schreiben Inhaber | Arbeitsliste nennt offene Punkte mit Weg dorthin; Vorschlag wird Entwurf; Stand festhalten, unterschriebenes PDF und Einreichung je Mappe ablegen; danach ändert sich der Stand nicht mehr. Ohne Unternehmensprofil nur die Liste der Abschlussstände |
+| Jahresabschluss (`?tab=closing&year=YYYY`) | `annual-closing.tsx`, `annual-forms.tsx`, `closings-section.tsx` | Login, Schreiben Inhaber | Arbeitsliste nennt offene Punkte mit Weg dorthin; Vorschlag wird Entwurf; Stand festhalten, unterschriebenes PDF und Einreichung je Mappe ablegen; danach ändert sich der Stand nicht mehr. Jede Form mit Bilanz, Unterlagen und Mappen je Form; enden zwei Geschäftsjahre im Jahr, steht eine Auswahl darüber (`ends_on`). Ohne Bilanz (EÜR, Verein, WEG) dieselbe Seite mit eigenen Fragen, Ausfüllblatt je Vordruck und ohne Buchungsvorschläge. Ohne Unternehmensprofil nur die Liste der Abschlussstände |
+| E-Bilanz (`?tab=closing`, Karte E-Bilanz, „Ansehen und senden“) | `ebilanz-drawer.tsx` | Login, Senden nur Inhaber in der Web-Session | Vorschau zeigt Bilanz, GuV und Konten wie der Abschluss; Datei lässt sich laden; ohne ERiC steht kurz da, was fehlt; Prüfen und Testsendung erzeugen keine Einreichung; echt senden fragt nach und legt Protokoll und Einreichung ab; unklar sperrt weiteres Senden bis zur Klärung |
 
 ### Steuern
 
@@ -91,6 +92,7 @@ Seitenleiste: Übersicht, Rechnungen, Belege, Umsätze, Buchhaltung, Steuern, Ko
 | Mitglieder oder Eigentümer mit offenen Beträgen, bei eG Anteile und Geschäftsguthaben | `/members`, `components/members/members-tab.tsx` | Login, Schreiben Inhaber | Neues Mitglied erscheint; offener Betrag passt zu `openfibu members` |
 | Beitragslauf und Hausgeld: berechnen, fällig stellen, Zahlung, zurücknehmen | `/members`, Tab Beiträge oder Hausgeld, `fees-tab.tsx` | Login, Schreiben Inhaber | Zahlung erscheint als Buchungsentwurf; Zurücknehmen entfernt ihn |
 | Wirtschaftsplan und Jahresabrechnung mit Vermögensbericht | `/members`, bei WEG, `plans-tab.tsx` | Login, Schreiben Inhaber | Summe je Eigentümer gleich Gesamtbetrag; nach dem Beschluss unveränderlich |
+| WEG mit Umsatzsteuer für einzelne Eigentümer | `/settings/company` (Umsatzsteuer), `/members`, `plans-tab.tsx`, `fees-tab.tsx` | Login, Schreiben Inhaber | Plan zeigt Umsatzsteuer je Eigentümer und abziehbaren Anteil je Kostenart; bezahlter Betrag bietet „Rechnung (PDF)“; Umsatz steht in der UStVA |
 | Betrieb gewerblicher Art | `/public-business`, `components/members/public-business-page.tsx` | Login, nur öffentliche Hand | Ergebnis, Freibetrag und Rest stimmen mit `openfibu public-business` |
 
 ### Kontakte und Produkte
@@ -106,6 +108,7 @@ Seitenleiste: Übersicht, Rechnungen, Belege, Umsätze, Buchhaltung, Steuern, Ko
 | --- | --- | --- | --- |
 | Unternehmen: Stammdaten, Logo, Profil | `/settings/company`, `components/company-data/company-profile-settings.tsx`, `editor-logo.tsx` | Login, Admin | Änderung speichern, neu laden, Wert bleibt |
 | Unternehmensform ab Datum, Beteiligte | `/settings/company`, `components/company-data/legal-form-settings.tsx` | Login; ändern nur Inhaber | „Änderungen ansehen“ zeigt alt und neu; nach dem Speichern steht ein späterer Stand als „Geplant“ in der Liste; stimmt mit `openfibu company profile` überein |
+| Darstellung hell, dunkel oder wie das Gerät | Benutzermenü, `nav-user.tsx`, `lib/theme.ts` | Login, gilt je Browser | Auswahl wirkt sofort und bleibt nach Neuladen |
 | Benutzer und Zugriff: Benutzer, Einladungen | `/settings/users`, `components/settings/users-settings.tsx`, `invitations-list.tsx` | Login, Inhaber | Einladung erscheint als offen; Rolle owner oder member sichtbar |
 | Bankzugänge mit write-only FinTS-Zugangsdaten (Anmeldename, PIN) | `/settings/banking`, `banking-settings.tsx`, `bank-credentials-dialog.tsx` | Login, Inhaber; nie per Token | Nach dem Speichern zeigt die Karte "verschlüsselt hinterlegt (seit …)"; weder Seite noch `GET /v1/banking/connections` enthalten Anmeldename oder PIN; Löschen setzt den Status auf "Nicht hinterlegt" |
 | API-Tokens | `/settings/tokens`, `components/token-settings.tsx` | Login | Token mit Scope und Ablauf anlegen; Klartext nur einmal sichtbar; Widerruf setzt `revokedAt` |

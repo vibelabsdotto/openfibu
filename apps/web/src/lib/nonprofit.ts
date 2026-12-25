@@ -1,3 +1,5 @@
+import type { DonationIssuer } from "./legal-forms"
+
 /** Answers of the endpoints for charitable bodies, members and communities.
  * Money in EUR, dates as YYYY-MM-DD. All rules live in the API. */
 export const SPHERES = [
@@ -72,7 +74,7 @@ export type Receipt = {
   }
 }
 export type ReceiptOptions = {
-  issuer_type: "body" | "foundation" | "public" | null; allowed: boolean; valid_until: string | null
+  issuer_type: DonationIssuer | null; allowed: boolean; valid_until: string | null
   message?: string; notice: { kind: "exemption" | "determination"; date: string } | null
   kinds: { key: ReceiptKind; label: string; collective: boolean }[]
   defaults: { purpose: string; assessment_period: string; place: string }
@@ -91,11 +93,11 @@ export type Member = {
   contribution: number; contribution_paid: number | null; share_parts: number | null; share_count: number | null
   unit_label: string; unit_count: number | null; fee_amount: number | null; fee_interval: FeeInterval | null
   joined_on: string | null; left_on: string | null; active: boolean; open: number
-  payout: { amount: number; due_by: string } | null
+  payout: { amount: number; due_by: string } | null; extras: Record<string, unknown>
 }
 export type Members = {
   role: { role: Member["role"]; label: string; label_plural: string }
-  kind: "membership" | "housing"; capital: string; data: Member[]
+  kind: "membership" | "housing"; capital: string; vat_option: boolean; data: Member[]
   totals: { active: number; open: number; share_parts: number; shares: number | null; contribution: number | null; contribution_paid: number | null }
 }
 export type FeeRun = {
@@ -106,7 +108,7 @@ export type FeeRuns = { kind: Members["kind"]; data: FeeRun[]; money_accounts: {
 export type FeeRunDetail = FeeRun & {
   items: {
     id: string; name: string; member_number: string; unit_label: string; amount: number; note: string
-    paid: boolean; paid_on: string | null; payment_booking_id: string | null; payment_status: string | null
+    paid: boolean; paid_on: string | null; payment_booking_id: string | null; payment_status: string | null; vat: boolean
   }[]
 }
 export type FeePreview = {
@@ -116,10 +118,12 @@ export type FeePreview = {
 
 export type PlanKind = "budget" | "statement"
 export type DistributionKey = "shares" | "units" | "usage"
-export type PlanUnit = { key: string; name: string; unit_label: string; shares: number; units: number }
+export type PlanUnit = { key: string; name: string; unit_label: string; shares: number; units: number; vat_option?: boolean }
 export type PlanPosition = {
   cost_type: string; amount: number; distribution_key: DistributionKey; values?: Record<string, number>; from_reserve?: boolean
+  input_tax?: number; tax_rate?: 7 | 19
 }
+export type VatShare = { rate: number; net: number; tax: number }
 export type PlanSummary = {
   id: string; year: number; kind: PlanKind; version: number; status: "draft" | "resolved" | "void"
   resolved_on: string | null; reserve_amount: number; cost_total: number
@@ -132,7 +136,12 @@ export type Plan = PlanSummary & {
   allocations: {
     key: string; name: string; unit_label: string; costs: AssetLine[]; cost_total: number; reserve: number; total: number
     advance_due: number | null; adjustment: number | null; paid: number | null; arrears: number | null
+    vat: VatShare[] | null; adjustment_vat: VatShare[] | null
   }[]
+  vat: {
+    owners: number; tax: number; input_tax: number; deductible: number
+    positions: { cost_type: string; input_tax: number; deductible: number; deductible_percent: number | null }[]
+  } | null
   assets: {
     as_of: string; reserve_opening: number; reserve_added: number; reserve_used: number; reserve_closing: number
     money: AssetLine[]; receivables: AssetLine[]; liabilities: AssetLine[]

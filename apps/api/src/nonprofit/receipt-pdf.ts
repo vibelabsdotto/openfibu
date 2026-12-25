@@ -135,7 +135,7 @@ export function renderReceiptPdf(
         .lineTo(LEFT + WIDTH, y)
         .stroke();
       y =
-        write('(Ort, Datum und Unterschrift des Zuwendungsempfängers)', 7.5, {
+        write(layout.signature, 7.5, {
           top: y + 2,
         }) + 8;
       y = write('Hinweis:', 7.5, { bold: true });

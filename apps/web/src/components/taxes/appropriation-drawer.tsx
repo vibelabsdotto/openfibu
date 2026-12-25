@@ -6,11 +6,12 @@ import { Button } from "@/components/ui/button"
 import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, ComboboxList } from "@/components/ui/combobox"
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { toast } from "@/components/ui/toast"
 import { BookkeepingDrawer } from "@/components/bookkeeping/bookkeeping-shared"
-import type { AppropriationInput, AppropriationRecord, Proposal } from "@/lib/appropriations"
+import type { AppropriationInput, AppropriationRecord, ChurchRate, Proposal } from "@/lib/appropriations"
 import { bookkeepingError, bookkeepingRequest, type BookkeepingOwner } from "@/lib/bookkeeping-api"
 import { listEvidenceDocuments, type EvidenceDocument } from "@/lib/closings"
 import { parseDocumentAmount } from "@/lib/documents"
@@ -19,6 +20,7 @@ import Link from "@/lib/navigation"
 import { Amounts, Findings, PlannedBookings } from "./appropriation-shared"
 
 type Form = Record<string, string>
+const churchRates = [{ value: "", label: "Noch nicht abgefragt" }, { value: "0", label: "Keine" }, { value: "8", label: "8 %" }, { value: "9", label: "9 %" }]
 const text = (minor: number) => minor ? (minor / 10000).toFixed(2).replace(".", ",") : ""
 
 /** Proposal, check, booking. Only what the server checked last can be booked. */
@@ -62,6 +64,7 @@ export function AppropriationDrawer({ owner, proposal, opener, onClosed, onDone 
     ...(generalPartners ? ["general_partners_share"] : []),
   ]
   const problem = fields.some(invalid)
+  const churchOwners = distribution && euro("distribution") > 0 ? proposal.distribution.church_owners : []
   const dated = distribution || reserves.some((line) => line.key === "other")
   const body: AppropriationInput = {
     year,
@@ -70,6 +73,10 @@ export function AppropriationDrawer({ owner, proposal, opener, onClosed, onDone 
     ...(ownShares ? { shares: partners.map((line) => ({ partner_id: line.partner_id!, amount: euro(`share:${line.partner_id}`) })) } : {}),
     ...(generalPartners ? { general_partners_share: euro("general_partners_share") } : {}),
     ...(distribution ? { distribution: euro("distribution"), credit_to_shares: credit } : {}),
+    ...(churchOwners.length ? { church_tax: churchOwners.filter((owner) => form[`church:${owner.partner_id}`]).map((owner) => {
+      const rate = Number(form[`church:${owner.partner_id}`]) as ChurchRate
+      return { partner_id: owner.partner_id, rate, ...(rate ? { community: form[`community:${owner.partner_id}`]?.trim() ?? "" } : {}) }
+    }) } : {}),
     ...(dated ? { resolved_on: form.resolved_on || null, payout_on: form.payout_on || null } : {}),
   }
   const input = JSON.stringify(body)
@@ -136,6 +143,21 @@ export function AppropriationDrawer({ owner, proposal, opener, onClosed, onDone 
       </FieldGroup>
       {proposal.distribution.credit_to_shares_possible && <Field orientation="horizontal"><Switch id={`${id}-credit`} checked={credit} disabled={!!busy || done} onCheckedChange={setCredit} /><FieldLabel htmlFor={`${id}-credit`}>Dem Geschäftsguthaben gutschreiben</FieldLabel></Field>}
     </FieldSet>}
+    {churchOwners.length > 0 && <FieldSet>
+      <FieldLegend>Kirchensteuer</FieldLegend>
+      <FieldDescription>Den Satz nennt das Bundeszentralamt für Steuern auf Abfrage.</FieldDescription>
+      {churchOwners.map((owner) => {
+        const key = `church:${owner.partner_id}`
+        return <FieldGroup key={owner.partner_id} className="grid gap-4 sm:grid-cols-2">
+          <Field><FieldLabel htmlFor={`${id}-${key}`}>{owner.name}</FieldLabel>
+            <Select items={churchRates} value={form[key] ?? ""} disabled={!!busy || done} onValueChange={(next) => set(key, next ?? "")}>
+              <SelectTrigger id={`${id}-${key}`} className="w-full"><SelectValue /></SelectTrigger>
+              <SelectContent>{churchRates.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectContent>
+            </Select></Field>
+          {Number(form[key]) > 0 && <Field><FieldLabel htmlFor={`${id}-community:${owner.partner_id}`}>Religionsgemeinschaft</FieldLabel><Input id={`${id}-community:${owner.partner_id}`} maxLength={100} disabled={!!busy || done} value={form[`community:${owner.partner_id}`] ?? ""} onChange={(event) => set(`community:${owner.partner_id}`, event.target.value)} /></Field>}
+        </FieldGroup>
+      })}
+    </FieldSet>}
     <Field>
       <FieldLabel htmlFor={`${id}-document`}>Beschluss als Beleg</FieldLabel>
       <Combobox items={documents ?? []} value={document} disabled={!!busy || done || !documents} onValueChange={setDocument}
@@ -154,7 +176,7 @@ export function AppropriationDrawer({ owner, proposal, opener, onClosed, onDone 
       <Findings blockers={result.blockers} warnings={result.warnings} />
       {result.can_book && (result.bookings.length > 0 ? <PlannedBookings bookings={result.bookings} /> : <p className="text-sm text-muted-foreground">Keine Buchung nötig. Das Ergebnis wird vorgetragen.</p>)}
       {result.can_book && result.distribution.recipients.length > 0 && <>
-        <Amounts rows={[["Ausschüttung", result.distribution.amount], ["Kapitalertragsteuer", -result.distribution.capital_gains_tax], ["Solidaritätszuschlag", -result.distribution.solidarity]]} total={["Auszahlung", result.distribution.net]} />
+        <Amounts rows={[["Ausschüttung", result.distribution.amount], ["Kapitalertragsteuer", -result.distribution.capital_gains_tax], ["Solidaritätszuschlag", -result.distribution.solidarity], ...(result.distribution.church_tax ? [["Kirchensteuer", -result.distribution.church_tax] as [string, number]] : [])]} total={["Auszahlung", result.distribution.net]} />
         {result.distribution.remittance && <p className="text-sm text-muted-foreground">{formatMinor(result.distribution.remittance.amount)} Steuer bis {formatDate(result.distribution.remittance.due_on)} anmelden und abführen.</p>}
       </>}
       {result.can_book && result.mode !== "owner" && result.mode !== "partners" && <Amounts rows={[["Vortrag ins nächste Jahr", result.figures.carry_after]]} />}

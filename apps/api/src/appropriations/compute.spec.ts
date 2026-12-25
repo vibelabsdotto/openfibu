@@ -57,6 +57,7 @@ const partner = (
   contribution: 0,
   contribution_paid: null,
   loss_participation: true,
+  natural_person: true,
   joined_on: null,
   left_on: null,
   ...values,
@@ -312,6 +313,40 @@ describe('appropriation of corporations', () => {
       due_on: '2027-04-20',
     });
     expect(p.figures.carry_after).toBe(eur(10999.99));
+  });
+
+  it('withholds church tax and lowers the capital gains tax with it', () => {
+    const ask = (church_tax: AppropriationRequest['church_tax']) =>
+      propose(
+        gmbh,
+        request({
+          distribution: eur(10000),
+          resolved_on: '2027-04-10',
+          church_tax,
+        }),
+      );
+    const [first, second] = ask([]).distribution.church_owners;
+    const p = ask([
+      { partner_id: first.partner_id, rate: 9, community: 'Bistum' },
+      { partner_id: second.partner_id, rate: 0, community: '' },
+    ]);
+    expect(codes(p)).toEqual([]);
+    expect(p.warnings.map((w) => w.code)).not.toContain('church_tax_open');
+    // 5,000.00 / 4.09 = 1,222.4938; x 5.5 % = 67.23; x 9 % = 110.02.
+    expect(p.distribution.recipients[0]).toMatchObject({
+      gross: eur(5000),
+      capital_gains_tax: eur(1222.49),
+      solidarity: eur(67.23),
+      church_tax: eur(110.02),
+      net: eur(3600.26),
+    });
+    expect(p.distribution.church_communities).toEqual([
+      { community: 'Bistum', amount: eur(110.02) },
+    ]);
+    expect(ask([]).warnings.map((w) => w.code)).toContain('church_tax_open');
+    expect(
+      codes(ask([{ partner_id: first.partner_id, rate: 8, community: '' }])),
+    ).toEqual(['church_tax_community']);
   });
 
   it('GmbH: never pays out more than reserves and earlier payouts leave', () => {

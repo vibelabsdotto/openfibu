@@ -10,7 +10,7 @@ Verbindlich für `apps/api`, `apps/web`, `apps/cli` und das bisherige Frontend u
 
 Der Auftraggeber hat die frühere Begrenzung auf eine interne Version am 24.12.2026 für diesen Ausbau aufgehoben. OpenFibu deckt jede deutsche Unternehmensform mit den dafür nötigen Kapital-, Steuer- und Abschlussabläufen ab, selbst gehostet und gehostet. Korrekte Beträge, Belegintegrität, nachvollziehbare Korrekturen und Zugriffsschutz bleiben verbindlich. Ohne Unternehmensprofil gilt das bisherige Verhalten unverändert.
 
-Außerhalb des Umfangs bleiben die technische Übermittlung an ELSTER, die Übermittlung an das Unternehmensregister, eine DATEV-Schnittstelle und die Lohnabrechnung. Werte und Dateien dafür darf OpenFibu vorbereiten, das Einreichen übernimmt der Nutzer. Nicht unterstützte Funktionen bleiben klar gekennzeichnet oder gesperrt. Die bestehende Abschlussvorbereitung (`artifact_type: annual-close-preparation`) ist kein gesetzlicher Jahresabschluss.
+Die E-Bilanz sendet OpenFibu seit dem 24.12.2026 selbst an die Finanzverwaltung (Auftrag Paket X). Alle anderen Übermittlungen an ELSTER bleiben außerhalb des Umfangs, ebenso die Übermittlung an das Unternehmensregister, eine DATEV-Schnittstelle und die Lohnabrechnung. Werte und Dateien dafür darf OpenFibu vorbereiten, das Einreichen übernimmt der Nutzer. Nicht unterstützte Funktionen bleiben klar gekennzeichnet oder gesperrt. Die bestehende Abschlussvorbereitung (`artifact_type: annual-close-preparation`) ist kein gesetzlicher Jahresabschluss.
 
 ### Unternehmensform, Profil und Beteiligte
 
@@ -18,7 +18,7 @@ Der Katalog `apps/api/src/legal-forms/catalogue.ts` ist die einzige Quelle für 
 
 - `GET /v1/legal-forms` → `{groups,activities,federal_states,forms}`.
 - `GET /v1/company-profile?date=YYYY-MM-DD` (Standard heute) → `{date,current,profiles,properties,fiscal_year,suggestion,onboarding_completed_at,onboarding_due}`. `current: null` heißt: keine Form festgelegt. `suggestion` ist ein Vorschlag aus dem Firmennamen und wird nie von selbst übernommen. `onboarding_due: true` nur bei leerem Mandanten ohne Profil und ohne abgeschlossene oder verschobene Einrichtung.
-- `PUT /v1/company-profile` legt den Stand zu `valid_from` an oder ändert ihn. Ein Wechsel (UG zu GmbH, Kleinunternehmer zu Regelbesteuerung) ist ein neuer Stand; frühere Stände bleiben. Weggelassene Felder übernehmen den bis dahin geltenden Wert, `null` leert. `dry_run: true` prüft und zeigt `changes`, `accounts_created` und `warnings`, ohne zu schreiben. `expected_updated_at` abweichend → `409 stale_record`. Unzulässige Angaben → `400 profile_invalid` mit `fields:[{field,code,message}]`.
+- `PUT /v1/company-profile` legt den Stand zu `valid_from` an oder ändert ihn. Ein Wechsel (UG zu GmbH, Kleinunternehmer zu Regelbesteuerung) ist ein neuer Stand; frühere Stände bleiben. Weggelassene Felder übernehmen den bis dahin geltenden Wert, `null` leert. `dry_run: true` prüft und zeigt `changes`, `accounts_created` und `warnings`, ohne zu schreiben. `expected_updated_at` abweichend → `409 stale_record`. Unzulässige Angaben → `400 profile_invalid` mit `fields:[{field,code,message}]`. Bei Formen mit `vat_default: null` im Katalog (Vereine, Stiftungen) ist `vat_status` beim ersten Stand Pflicht: die Vorschau meldet `vat_status_required` als Hinweis, das Speichern lehnt mit demselben Code ab.
 - `DELETE /v1/company-profile/:id` nimmt einen irrtümlichen Stand zurück; er bleibt im Audit.
 - `POST /v1/company-setup` `{profile, company:{name!,email,phone,street,zip,city,country,tax_number,vat_id}, partners?}` → 201 `{profile,company,partners,accounts_created,onboarding_completed_at}`: Profil, Firmenprofil (Kontakt `own`, auch bei Einzelpersonen `company`) und Beteiligte in einer Transaktion. Vorhandenes Profil → `409 already_set_up`. `POST /v1/company-setup/dismiss` merkt „Später“, die Einrichtung erscheint dann nicht mehr von selbst.
 - `GET/POST /v1/company-partners`, `PATCH/DELETE /v1/company-partners/:id`. Ohne Profil → `409 profile_required`. `account_digit` wird vergeben (Vollhafter und Kommanditisten je 0 bis 9), ab der elften Person eigene Konten in `accounts` (`fixed|variable|loan|loss|withdrawal|private_use|private_tax|contribution`, 2000 bis 2999). Löschen mit vorhandenen Vorgängen → `409 partner_in_use`; dann `left_on` setzen.
@@ -35,7 +35,7 @@ Ohne Profil antworten die Routen mit `profile: false` und alle übrigen Abläufe
 - `GET /v1/company-tax/forecast?year=&expected_profit=&corporate_loss_carryforward=&trade_loss_carryforward=&not_deductible=` nutzt dieselbe Funktion wie die Ausfüllhilfen (`annual-accounts/taxes.ts`). `forecast.set_aside` ist die noch nicht gebuchte Steuer, `null` bei fehlender Angabe; `missing` und `assumptions` nennen offene Punkte. Einkommensteuer wird nicht geschätzt, `partners` zeigt den Anteil je Person.
 - `GET /v1/ustva/preview` und `/export` nehmen ohne `method` die Methode aus dem Profil am Ende des Zeitraums, ohne Profil `soll`.
 - `GET /v1/invoices/:id` liefert für Entwürfe `letterhead_missing: [{field,message}]`: Angaben, die Geschäftsbriefe dieser Form brauchen. Sie sperren das Ausstellen nicht.
-- Kleinunternehmer: Neue Entwürfe, Angebote und Vorlagenkopien erhalten `document_settings.tax_regime: 'small_business'`, 0 % und „Steuerfrei nach § 19 UStG (Kleinunternehmer).“ Beim Ausstellen gilt das Profil am Leistungstag. Fehler: `small_business_invoice_requirements`, `small_business_profile_required`, `small_business_format_unsupported` (XRechnung), `small_business_monthly_services_unsupported`, `small_business_refund_unsupported`. Bestehende Rechnungen bleiben unverändert.
+- Kleinunternehmer: Neue Entwürfe, Angebote und Vorlagenkopien erhalten `document_settings.tax_regime: 'small_business'`, 0 % und „Steuerfrei nach § 19 UStG (Kleinunternehmer).“ Beim Ausstellen gilt das Profil am Leistungstag. Fehler: `small_business_invoice_requirements`, `small_business_profile_required`, `small_business_abroad_unsupported` (EU-Reverse-Charge), `small_business_monthly_services_unsupported`, `small_business_refund_unsupported`. Bestehende Rechnungen bleiben unverändert. Ausstellen geht als ZUGFeRD, XRechnung und PDF. Käufer außerhalb Deutschlands nur mit `document_settings.place_of_supply: 'domestic'` (einziger Wert, sonst `small_business_invoice_requirements` mit Pfad `document_settings.place_of_supply`).
 - Beim Speichern ergänzt die API fehlende SKR04-Konten der Form und der Beteiligten. Vorhandene Konten werden nie umbenannt oder gelöscht.
 - Geschäftsjahr: `fiscalYearRange(profile, year)` meint das Geschäftsjahr, das in diesem Kalenderjahr endet (§ 4a Abs. 2 Nr. 2 EStG, § 7 Abs. 4 KStG). Gründung und Wechsel des Beginns ergeben ein Rumpfjahr (`short: true`).
 
@@ -58,11 +58,12 @@ Rechnung und Gliederung liegen in `apps/api/src/annual-accounts/` (HGB-Gliederun
 - `GET /v1/reports/statements?year=&layout=statutory|full` → Bilanz und GuV mit dem Eigenkapital der Form, Größenklasse (`size_class`) und Verkürzung, soweit die Klasse sie erlaubt. Ohne Mitarbeiterzahl rechnet die Größenklasse aus Bilanzsumme und Umsatz; eine Angabe im Profil geht vor. `issues` nennt Offenes.
 - `GET /v1/reports/capital-accounts?year=&format=json|csv` → je Person Anfang, Einlagen, Entnahmen, Vergütung, Ergebnisanteil und Ende. Bei Kommanditisten stehen Kapital und Verrechnungskonto getrennt.
 - `GET /v1/appropriations?year=` → gebuchte Verwendungen und `proposal`, der aktuelle Vorschlag. `GET /v1/appropriations/:id` liest eine Verwendung mit ihren Buchungen.
-- `POST /v1/appropriations/preview` prüft `{year,reserves?:[{key,add?,release?}],advances?:[{partner_id,amount}],shares?:[…],general_partners_share?,distribution?,credit_to_shares?,resolved_on?,payout_on?}` ohne zu schreiben. Weggelassene Felder übernehmen den Vorschlag der Form. Antwort mit `bookings`, `blockers`, `warnings`, `can_book` und `fingerprint`.
+- `POST /v1/appropriations/preview` prüft `{year,reserves?:[{key,add?,release?}],advances?:[{partner_id,amount}],shares?:[…],general_partners_share?,distribution?,credit_to_shares?,resolved_on?,payout_on?,church_tax?:[{partner_id,rate:0|8|9,community}]}` ohne zu schreiben. Weggelassene Felder übernehmen den Vorschlag der Form. Antwort mit `bookings`, `blockers`, `warnings`, `can_book` und `fingerprint`.
 - `POST /v1/appropriations` bucht dieselben Angaben mit `expected_fingerprint` und `idempotency_key` (wird die ID), optional `document_id` (Beschluss) und `note`. `409 appropriation_changed`: neu prüfen. `409 appropriation_blocked` nennt die Gründe. `409 idempotency_conflict`: Schlüssel gehört zu anderen Angaben. Die Buchungen sind geschützte Entwürfe bis zur Periodensperre; ohne Beschluss als Beleg blockieren sie die Sperre.
 - `POST /v1/appropriations/:id/reverse` mit `reason` (mindestens 10 Zeichen) nimmt die ganze Verwendung zurück: Entwürfe werden gelöscht, festgeschriebene Buchungen bekommen eine Gegenbuchung. Einzelstorno einer solchen Buchung → `409 use_appropriation_reversal`; liegt eine spätere Verwendung vor → `409 later_appropriation`.
 - Jedes Jahr rechnet Vortrag und schon Verwendetes aus dem Journal. Was für ein Jahr gebucht ist, geht nicht noch einmal in den nächsten Vorschlag ein.
-- Nicht unterstützt: Kirchensteuer, Freistellungsauftrag und NV-Bescheinigung, Ausschüttungssperre nach § 268 Abs. 8 HGB, steuerliches Einlagekonto, Vorabausschüttung, genossenschaftliche Rückvergütung und Verwendung in der WEG.
+- Kirchensteuer auf Ausschüttungen: Kapitalertragsteuer = Betrag / (4 + Satz) (§ 43a Abs. 1 Satz 2 und 3, § 32d Abs. 1 Satz 4 EStG), Kirchensteuer = Satz × Kapitalertragsteuer (§ 51a Abs. 2b EStG), gebucht zusammen mit Kapitalertragsteuer und Soli auf 3760. `distribution.church_communities` nennt die Summe je Religionsgemeinschaft für die Anmeldung. Den Satz fragt der Betrieb selbst beim BZSt ab; ohne Angabe für einen Menschen warnt `church_tax_open`, gerechnet wird dann ohne Kirchensteuer.
+- Nicht unterstützt: Abfrage der Kirchensteuermerkmale, Freistellungsauftrag und NV-Bescheinigung, Ausschüttungssperre nach § 268 Abs. 8 HGB, steuerliches Einlagekonto, Vorabausschüttung, genossenschaftliche Rückvergütung und Verwendung in der WEG.
 
 ### Gemeinnützigkeit, Mitglieder, WEG und öffentliche Hand
 
@@ -71,9 +72,10 @@ Alle Endpunkte hängen an Eigenschaften des Profils und antworten sonst mit `409
 - **Bereiche** (`ideal|assets|purpose|business`): `GET /v1/spheres`, `GET /v1/spheres/bookings?year&sphere&page&limit` (Zähler, Vorschlag mit Grund), `GET /v1/spheres/bookings/:id` (`{id,sphere}`), `PUT /v1/spheres/bookings` `{items:[{booking_id,sphere|null}]}`. Die Zuordnung steht neben der Buchung und ändert festgeschriebene Buchungen nicht; ein Storno erbt den Bereich seines Ursprungs. `POST /v1/bookings`, `/v1/bookings/:id/entries` und `/v1/bookings/kontierung` nehmen `sphere` direkt.
 - **Bericht**: `GET /v1/spheres/report?year&format=json|csv|pdf`. Bruttobeträge samt Umsatzsteuer, Entwürfe zählen mit und werden gezählt; `assets.missing_count` nennt Entwürfe, die in der Vermögensübersicht fehlen. Grenzen: 50.000 € je Jahr (§ 64 Abs. 3 AO), 100.000 € (§ 55 Abs. 1 Nr. 5 AO).
 - **Rücklagen** (§ 62 AO) sind eine Nebenrechnung ohne Buchung: `GET/POST /v1/charitable-reserves`, `POST /:id/release`, `DELETE /:id`. `opening: true` übernimmt den Bestand aus der Zeit vor OpenFibu. Freie Rücklage über dem Höchstbetrag → `409 free_reserve_limit`.
-- **Zuwendungsbestätigungen**: `GET /v1/donation-receipts`, `/options`, `/candidates?year`, `/:id`, `/:id/pdf`; `POST`, `PUT /:id`, `DELETE /:id` nur im Entwurf; `POST /:id/issue` vergibt die Nummer (Kreis `donation`) und friert Inhalt und PDF samt SHA-256 ein; `POST /:id/void` macht ungültig, Nummer und Doppel bleiben. Wortlaut aus dem BMF-Schreiben vom 07.11.2013, BStBl I S. 1333, Muster 1 bis 4, 11 bis 14 und 18. Ohne gültigen Bescheid (§ 63 Abs. 5 AO) → `409 notice_missing|notice_expired`.
+- **Zuwendungsbestätigungen**: `GET /v1/donation-receipts`, `/options`, `/candidates?year`, `/:id`, `/:id/pdf`; `POST`, `PUT /:id`, `DELETE /:id` nur im Entwurf; `POST /:id/issue` vergibt die Nummer (Kreis `donation`) und friert Inhalt und PDF samt SHA-256 ein; `POST /:id/void` macht ungültig, Nummer und Doppel bleiben. Wortlaut aus dem BMF-Schreiben vom 07.11.2013, BStBl I S. 1333, Muster 1 bis 6, 9 bis 15, 17 und 18; welches gilt, sagt `donation_issuer` im Katalog (`body`, `foundation`, `public`, `public_foundation`, `party`). Unabhängige Wählervereinigungen (Muster 7, 8, 16) und die Weiterleitung an andere Körperschaften gibt es nicht. Ohne gültigen Bescheid (§ 63 Abs. 5 AO) → `409 notice_missing|notice_expired`.
 - **Mitglieder und Beiträge**: `GET /v1/members`, `GET/POST /v1/fee-runs`, `GET /preview`, `GET/DELETE /:id`, `PUT /:id/items/:itemId`, `POST /:id/post|payments|reverse`, `POST /:id/items/:itemId/undo-payment`. Fällig stellen bucht nur bei Bilanz eine Forderung (10000 an 4090); sonst ist die Position selbst der offene Betrag und erst die Zahlung bucht Bank an 4090, beim Hausgeld an 4093 und 4094. Belegnachweis ist die erzeugte Beitragsliste `BL-…`. Zahlungen entstehen als Entwurf, auf Wunsch als Teilbuchung eines Bankumsatzes. Zurücknehmen löscht Entwürfe und storniert Festgeschriebenes.
 - **WEG** (§ 28 WEG): `GET/POST /v1/community-plans`, `GET /proposal?kind&year`, `GET /:id?format&unit`, `PUT/DELETE /:id` im Entwurf, `POST /:id/resolve`, `POST /:id/void`. Verteilung nach `shares|units|usage`, Rest-Cents nach größtem Rest; die Summe je Eigentümer ergibt immer den Gesamtbetrag. Die Jahresabrechnung stellt nur die Abweichung von den beschlossenen Vorschüssen fest, offenes Hausgeld steht getrennt. Beschlossene Stände sind unveränderlich, eine Korrektur ist eine neue Fassung.
+- **WEG mit Umsatzsteuer** (Verzicht auf die Befreiung nach § 4 Nr. 13, § 9 Abs. 1 UStG; Umlagen als Entgelt je Leistungsart: UStAE 4.13.1 Abs. 2): Die Katalogeigenschaft `vat_option` erlaubt `vat_status: 'regular'`, nur mit `vat_method: 'ist'` (`cash_method_required`). Welcher Eigentümer mit Umsatzsteuer zahlt, steht in `company_partners.extras.vat_option: true`. Kosten im Plan tragen `input_tax` (enthaltene Umsatzsteuer der Lieferanten) und `tax_rate` (7 oder 19, Standard 19). Diese Eigentümer zahlen ihren Anteil ohne `input_tax` zuzüglich Umsatzsteuer (`allocations[].vat`, `adjustment_vat`), alle anderen brutto wie bisher. `vat.positions[].deductible_percent` nennt den abziehbaren Anteil je Kostenart (§ 15 Abs. 4 UStG); gebucht wird er mit `input_tax_deduction: 'to-apportion'`. Zahlungen gehen je Steuersatz auf 4400 oder 4300. `GET /v1/fee-runs/:id/items/:itemId/invoice` liefert die Rechnung als PDF (`409 invoice_data_missing`, `no_vat`). Beiträge zur Erhaltungsrücklage laufen ohne Umsatzsteuer, der Lauf warnt. Nicht unterstützt: Umsatzsteuer auf aus der Rücklage bezahlte Kosten, Eigentümerwechsel im Jahr, Berichtigung nach § 15a UStG, E-Rechnung an Eigentümer.
 - **Öffentliche Hand**: `GET /v1/public-business?year`. Ein Mandant ist ein Betrieb gewerblicher Art; Ergebnis aus EÜR oder GuV, Freibetrag § 24 KStG.
 
 ### Eingangsaufwand ohne Umsatzsteuer / DATEV 490
@@ -228,15 +230,23 @@ Die tatsächliche Steuerübermittlung ist laut ausdrücklicher Nutzerentscheidun
 
 ### Geführter Jahresabschluss
 
-Für Kapitalgesellschaften mit Bilanz und Geschäftsjahr ab Januar führt `/v1/closings/years/:year` durch den Abschluss: Arbeitsliste, Fragen, Buchungsvorschläge, Unterlagen und eine Mappe je Empfänger. Ablauf, Felder und Fehler stehen in [closings/contract.md](../apps/api/src/closings/contract.md). Verbindlich gilt:
+Für jede Unternehmensform mit Bilanz und die Formen unter „Ohne Bilanz“ führt `/v1/closings/years/:year` durch den Abschluss: Arbeitsliste, Fragen, Buchungsvorschläge, Unterlagen und eine Mappe je Empfänger. Ablauf, Felder und Fehler stehen in [closings/contract.md](../apps/api/src/closings/contract.md). Verbindlich gilt:
 
 - Zahlen kommen aus festgeschriebenen Buchungen. Eine fehlende Angabe steht als fehlend da und sperrt Mappe und Unterschrift. Nichts wird still auf null gesetzt.
+- Was ein Abschluss verlangt, folgt aus Eigenschaften des Formenkatalogs (`annual-accounts/traits.ts`), nie aus einem Vergleich einzelner Formen: Kapital, Rücklage, wer die Steuer zahlt, Gewerbesteuer, Größenklassen, Offenlegung, Organe, gemeinnützig, in Auflösung.
+- Körperschaften zahlen Körperschaftsteuer. Bei Einzelunternehmen und Personengesellschaften gibt es dafür Kapitalkonten je Beteiligtem, die Feststellungserklärung oder die Anlage zur Einkommensteuer und Gewerbesteuer mit Freibetrag. Mit Option nach § 1a KStG gilt die Körperschaftsteuer.
+- Gemeinnützige Körperschaften mit Bilanz: Ergebnis nach Bereichen, Mittelverwendung, Steuer nur auf den wirtschaftlichen Geschäftsbetrieb über der Grenze des § 64 Abs. 3 AO.
+- Ein Abschluss gehört zu genau einem Geschäftsjahr. Enden in einem Kalenderjahr mehrere, nennt `choices` ihre letzten Tage; `ends_on=YYYY-MM-DD` wählt eines, ohne Angabe gilt das letzte. Alle Pfade unter `years/:year` nehmen `ends_on` als Abfrage, `POST /v1/closings` im Körper.
+- Geschäftsjahre, die im selben Kalenderjahr enden, werden zusammen besteuert (§ 7 Abs. 4 KStG, § 4a EStG, § 10 Abs. 2 GewStG). Die Steuererklärungen stehen am letzten davon, `links.assessment` nennt den Zeitraum. Die Umsatzsteuererklärung gehört zum Kalenderjahr, dessen 31.12. im Geschäftsjahr liegt.
+- Auflösung: Mit dem Tag der Auflösung beginnt bei Kapitalgesellschaften und Genossenschaften ein eigenes Geschäftsjahr mit Eröffnungsbilanz (§ 71 GmbHG, § 270 AktG, § 89 GenG). Personengesellschaften behalten ihre Geschäftsjahre. Die Auflösung einer Körperschaft ist ein Besteuerungszeitraum von höchstens drei Jahren (§ 11 KStG), ihr Gewerbeertrag verteilt sich nach Kalendermonaten (§ 16 GewStDV). `extras.liquidation_ended_on` im Unternehmensprofil beendet sie, `extras.liquidation_keeps_fiscal_year` behält das alte Geschäftsjahr.
+- Unterlagen je Form: Den Beschluss gibt es nur, wo ein Organ oder die Gesellschafter feststellen, `kapitalkonten.pdf` nur bei Inhabern und Personengesellschaften.
+- Nicht unterstützt, mit Grund in der Antwort oder Arbeitsliste: Versicherungsverein (`insurance_unsupported`, eigene Rechnungslegung nach § 341a HGB und RechVersV), E-Bilanz für KGaA, Option nach § 1a KStG, Zweigniederlassung und einzelne Betriebe einer Körperschaft, Sonder- und Ergänzungsbilanzen. Diese werden abgefragt und bleiben ein offener Punkt. Der Anhang wird nicht geschrieben, die Arbeitsliste nennt ihn.
 - Vorschläge legen nur Entwürfe an. Festgeschrieben wird über die Periodensperre.
 - `submission_ready` ist nur wahr, wenn alle Punkte erledigt, alle nötigen Mappen vollständig und der unveränderte Stand unterschrieben ist.
 - Fristen der Mappen und Termine unter `/v1/deadlines` kommen aus derselben Berechnung (`apps/api/src/deadlines/rules.ts`).
 - Die gesetzliche Rücklage steht einmal im Journal. Ein Entwurf aus `/v1/appropriations` erscheint im Abschluss als vorhandener Entwurf mit `booking_id`, ein zweiter → `409 closing_proposal_draft`. Umgekehrt zählt die Ergebnisverwendung den Entwurf des Abschlusses mit. Den Beschluss bucht nur `/v1/appropriations`; ist er gebucht, übernimmt der Abschluss dessen Beträge statt der Eingabe.
 - Eine Einreichung friert die eingereichten Dateien samt Beleg ein. Eine Korrektur ist eine neue Version, die alte Einreichung bleibt lesbar.
-- OpenFibu sendet nichts an Behörden.
+- Gesendet wird nur die E-Bilanz und nur nach dem Abschnitt „E-Bilanz“. Alles andere reicht der Nutzer selbst ein.
 - Für Jahre ohne hinterlegte Taxonomie oder ohne Umsatzsteuerformular ist die Mappe offen und nennt den Grund. Sie kann mit Begründung außerhalb erledigt werden.
 
 Quellen der Mappen und Formularzeilen:
@@ -244,14 +254,63 @@ Quellen der Mappen und Formularzeilen:
 | Mappe | Quelle |
 | --- | --- |
 | Bilanz und GuV | §§ 264 bis 278 HGB, § 5a und § 42 GmbHG |
-| E-Bilanz | § 5b EStG, [Taxonomie 6.9](https://www.esteuer.de/download/taxonomie_20250618/german-gaap-taxonomy-v6.9-2025-04-01-xbrl.zip), Handbuch zu myebilanz |
+| E-Bilanz | § 5b EStG, amtliche Taxonomien 6.9 ([Archiv](https://www.esteuer.de/download/taxonomie_20250618/german-gaap-taxonomy-v6.9-2025-04-01-xbrl.zip)) und 6.10, technische Leitfäden dazu, BMF-Schreiben vom 10.06.2025 und 08.06.2026; für die Importdatei das Handbuch zu myebilanz |
 | Körperschaftsteuer | KStG, [ELSTER-Hilfe KSt 2025](https://www.elster.de/eportal/helpGlobal?themaGlobal=help_kst_2025) |
 | Gewerbesteuer | GewStG, [ELSTER-Hilfe GewSt 2025](https://www.elster.de/eportal/helpGlobal?themaGlobal=help_gewst_ufa_20_2025) |
 | Umsatzsteuer | [Muster USt 2 A 2026](https://www.bundesfinanzministerium.de/Content/DE/Downloads/BMF_Schreiben/Steuerarten/Umsatzsteuer/2025-12-29-muster-USt-erklaerung-2026.pdf?__blob=publicationFile), [ELSTER-Hilfe USt 2026](https://www.elster.de/eportal/helpGlobal?themaGlobal=help_ust_ufa_50_2026) |
 | Hinterlegung | §§ 325 bis 326 HGB, [publikations-plattform.de](https://publikations-plattform.de) |
+| Feststellung | §§ 121, 264a, 264c HGB, § 48 GmbHG, §§ 150, 172, 174, 286 AktG, §§ 7, 48 GenG |
+| Zusammengefasste Jahre, Auflösung | § 7 Abs. 4, § 11 KStG, § 10 Abs. 2 GewStG, § 16 GewStDV, R 7.1 Abs. 8 GewStR ([BR-Drs. 52/10](https://dserver.bundestag.de/brd/2010/0052-10.pdf)), § 16 Abs. 3 und § 18 Abs. 3 UStG |
 | Fristen | §§ 108, 149 AO, §§ 264, 325 HGB, § 42a GmbHG |
 
-Die Formulare für Körperschaftsteuer und Gewerbesteuer 2026 waren am 24.12.2026 noch nicht veröffentlicht. Die Zeilen stammen aus 2025 und sind im Ausfüllblatt so gekennzeichnet. Jede Zeile trägt `evidence`: `official`, `secondary` oder `unresolved`. Nicht belegt ist, ob der Gewerbesteuermessbetrag vor dem Hebesatz gerundet wird; gerechnet wird ungerundet.
+Der Gewerbesteuer-Messbetrag wird ab 2026 auf volle Euro abgerundet (R 14.1 Satz 3 GewStR 2009, GewStH 2024; `taxes.rules_version` `corporate-tax-2026-v2`). Frühere Jahre und Abschlüsse, die mit `corporate-tax-2026-v1` festgehalten wurden, behalten ihre Zahlen. Den Freibetrag nach § 24 KStG bekommt auch der VVaG (R 24 Abs. 1 Satz 2 KStR).
+
+Die Formulare für Körperschaftsteuer und Gewerbesteuer 2026 waren am 24.12.2026 noch nicht veröffentlicht. Die Zeilen stammen aus 2025 und sind im Ausfüllblatt so gekennzeichnet. Jede Zeile trägt `evidence`: `official`, `secondary` oder `unresolved`.
+
+### E-Bilanz
+
+Der Abschluss ist die einzige Quelle. Die E-Bilanz rechnet nichts neu, sie ordnet die Konten des Abschlusses den amtlichen Positionen zu (`apps/api/src/annual-accounts/xbrl`).
+
+- **Eingabe:** `EBilanzReport` (`report.ts`) beschreibt jede Berichtsart: Körperschaft, Einzelunternehmen, Personengesellschaft, Eröffnungs-, Liquidations- und berichtigte Bilanz. Welche Angaben eine Rechtsform braucht, steht in `legal-forms/ebilanz-status.ts`.
+- **Taxonomie nach Geschäftsjahr:** 6.9 für Beginn 2025 und 2026, 6.10 ab Beginn 2027 bis Ende vor dem 31.12.2028. Die Tabellen entstehen mit `apps/api/scripts/build-taxonomy.mjs` aus dem amtlichen Archiv und werden nicht von Hand geändert. Spätere Jahre sind gesperrt, bis ihre Taxonomie hinterlegt ist.
+- **Leere Pflichtfelder** gehen als `xsi:nil` hinaus. Fehlt eine Angabe, die nötig ist, nennt die Prüfung sie und die Mappe bleibt offen.
+- **Abweichungen zur Steuerbilanz** (`adjustments`) brauchen je Zeile `position` (Position der Bilanz, nicht Eigenkapital) und optional `earlier` (Wirkung der Vorjahre). Ohne Position bleibt der Abschluss möglich, die E-Bilanz nicht.
+- `GET /v1/closings/years/:year/ebilanz/:report` (`annual` oder `opening`): Vorschau mit Positionen, Konten, Kapital, Anlagen, Abweichungen, `issues`, `valid`, `file`, `adjustment_positions`, `sending:{ready,missing}` und `transmissions`. Die Datei liefern die üblichen Dateipfade als `openfibu-ebilanz-YYYY.xbrl` und `openfibu-eroeffnungsbilanz-YYYY.xbrl`. INI und CSV für myebilanz bleiben für 2025 und 2026 abrufbar; das Web zeigt sie nur, solange Senden nicht eingerichtet ist.
+- `POST …/ebilanz/:report/check` prüft mit ERiC und sendet nichts. Rolle Inhaber, 10 je Minute.
+- `POST /v1/closings/:id/ebilanz/:report/send`, multipart mit `certificate` (höchstens 64 KB), `pin`, `mode: test|real` und bei `real` `confirm: send`. Nur in der Web-Session des Inhabers, ein Token bekommt `403 session_required`. 5 je Minute. `test` setzt den Testmerker. `real` verlangt den unterschriebenen, aktuellen Stand und geht je Stand einmal.
+- **ERiC** ist die Bibliothek der Finanzverwaltung. Sie liegt nicht bei. `ERIC_HOME` zeigt auf den entpackten Ordner, `ELSTER_MANUFACTURER_ID` ist die eigene Hersteller-ID. Nötig sind Linux x86-64 mit glibc und Node ab 26 (`node:ffi`). Fehlt etwas, antwortet die API mit `409 ebilanz_sending_not_set_up`, alles andere geht weiter. Jeder Aufruf läuft in einem eigenen Prozess mit Zeitlimit, nie zwei zugleich (`409 ebilanz_busy`).
+- **Zertifikat und PIN** gelten für einen Aufruf. Sie stehen weder in Datenbank, Protokoll, Audit noch Fehlertext. Die Zertifikatsdatei liegt kurz im Arbeitsspeicher-Dateisystem und wird überschrieben und gelöscht.
+- **Zustände:** `sending`, `accepted`, `failed` (nicht gesendet), `refused` (abgelehnt), `unclear`, `not_arrived`. Jede Sendung ist vor dem Aufruf als Eingabe `ebilanz_transmission` des Abschlusses gespeichert. Bricht sie ab oder fehlt die Antwort, ist sie `unclear` und jede weitere echte Sendung gesperrt (`409 ebilanz_unclear`), bis der Inhaber die Einreichung von Hand festhält oder `POST …/ebilanz/transmissions/:id/not-arrived` mit Grund aufruft. Es gibt keine automatische Wiederholung.
+- **Angekommen** heißt: Protokoll als Beleg, Einreichung mit Ticket, gesendeter Datei und Antwort des Servers über den bestehenden Weg `closing_submissions`.
+- Ob die Finanzverwaltung eine Datei annimmt, zeigt nur ERiC. Mit dem echten ERiC ist noch nichts geprüft. Schema, Summenregeln und Dimensionen prüft in der Entwicklung zusätzlich Arelle, siehe `apps/api/scripts/ebilanz-samples.ts`.
+- Ein weiterer Datenbestand bekommt einen eigenen Umschlag (`envelope.ts`) und nutzt `ebilanz/eric.ts` unverändert. Er braucht einen eigenen Auftrag.
+
+Nicht abgedeckt und als Fehler gemeldet: Überleitung zur Steuerbilanz bei Personengesellschaften, Sonder- und Ergänzungsbilanzen, Gesellschafterliste der Kapitalgesellschaften (bleibt leer).
+
+#### Ohne Bilanz
+
+Derselbe Endpunkt, dieselben Stände und Einreichungen für Selbstständige, Kleingewerbe, GbR, PartG, Land- und Forstwirte im Kalenderjahr, gemeinnützige Vereine und Stiftungen, WEG und Betriebe gewerblicher Art. Die Antwort trägt `kind: 'cash'`. Welche Unterlagen nötig sind, folgt aus Katalog und Profil (`cashSupport`, `composeCashClosing`).
+
+| Unternehmen | Mappen | Unterschrift (`signature`) |
+| --- | --- | --- |
+| Einzelperson | Anlage EÜR, Anlage G, S oder L, Gewerbesteuer, Umsatzsteuer | keine |
+| Personengesellschaft | Anlage EÜR, Feststellungserklärung mit Gewinnverteilung, Gewerbesteuer, Umsatzsteuer | keine |
+| Gemeinnützig | Rechenschaftsbericht für die Versammlung, KSt 1 mit Anlage Gem, über 50.000 € im wirtschaftlichen Betrieb auch EÜR und Gewerbesteuer, Umsatzsteuer | Kassenbericht |
+| WEG | Jahresabrechnung mit Vermögensbericht, Umsatzsteuer nur bei Verzicht auf die Befreiung | keine |
+
+- Zahlen kommen aus `/v1/euer`, den Bereichen, Rücklagen und WEG-Plänen. Ein Konto ohne Formularzeile und eine Buchung, die der Bericht nicht zählen kann, sperren den Abschluss.
+- `PUT …/inputs` kennt hier zusätzlich `euer_lines` (Beträge ohne Zahlung, etwa Fahrten, Homeoffice, Zahlungen um den Jahreswechsel, Investitionsabzugsbetrag), `partner_amounts` (`{partner_id,prior,special,share}`: Vorab-Anteil, Sonderbetriebsergebnis, abweichender Anteil) und `account_positions` als Anlagegruppe je Konto. Eine leere Liste heißt: es gibt nichts.
+- `signature: null` heißt: Nach dem Festhalten kann eingereicht werden. Sonst wird zuerst das genannte Dokument unterschrieben abgelegt.
+- Vorschläge und E-Bilanz gibt es nur mit Bilanz (`409 closing_without_balance_sheet`).
+- Nicht unterstützt, mit Grund in der Antwort: `asset_management_unsupported` (Anlage V, KAP), `partial_taxation_unsupported` (Vereine, Stiftungen und Parteien ohne Gemeinnützigkeit), `fiscal_year_unsupported` (Geschäftsjahr nicht ab Januar, auch Juli bis Juni in der Landwirtschaft), `liquidation_unsupported`, `corporate_tax_option_unsupported`, `profit_method_unsupported`. Formulare für die Anlage EÜR sind nur für 2026 hinterlegt.
+- Nicht berechnet, wird abgefragt oder genannt: Zerlegung der Gewerbesteuer, geschätzter Gewinn nach § 64 Abs. 5 und 6 AO, Kapitalertragsteuer nach § 20 Abs. 1 Nr. 10 Buchst. b EStG, Aufgabe oder Verkauf des Betriebs. Die Anlage AVEÜR des wirtschaftlichen Betriebs füllt der Verein selbst aus.
+
+| Vordruck | Quelle | `evidence` |
+| --- | --- | --- |
+| Anlage EÜR und AVEÜR 2026 | BMF vom 01.09.2026, IV C 6 - S 2142/00024/010/001 | `official` |
+| ESt 1 B 2026 mit Anlage FB, FE-L, FE-G, FE-S | [ELSTER-Hilfe 2026](https://www.elster.de/eportal/helpGlobal?themaGlobal=help_fein_2026) | `official` |
+| KSt 1, Anlage Gem und GK 2025 | Oberfinanzdirektion Nordrhein-Westfalen, „Mein ELSTER für Vereine“ | `official` |
+| Anlage G, S und L 2025 | Verlagsanleitung | `secondary` |
 
 ### Noch erforderliche fachliche Abläufe
 
@@ -478,7 +537,7 @@ Der begrenzte ZUGFeRD-Vertrag einschließlich Originalschutz, Stornoformat und F
 
 | Methode | Pfad | Zweck |
 | --- | --- | --- |
-| GET | `/v1/closings/years`, `/v1/closings/years/:year` | Arbeitsliste, Fragen, Vorschläge, Zahlen, Mappen, letzter Stand, Einreichungen und `next` |
+| GET | `/v1/closings/years`, `/v1/closings/years/:year[?ends_on=YYYY-MM-DD]` | Arbeitsliste, Fragen, Vorschläge, Zahlen, Mappen, letzter Stand, Einreichungen und `next` |
 | PUT | `/v1/closings/years/:year/inputs` | `{kind,data}`: Antworten, Abgrenzung, Abweichungen, Kontenzuordnung, Beschluss |
 | PUT | `/v1/closings/years/:year/items` | `{key,status,reason?,fingerprint?}`: Punkt bestätigen oder mit Grund ausnehmen |
 | POST | `/v1/closings/years/:year/proposals/:key` | Vorschlag als Buchungsentwurf mit Eigenbeleg anlegen |

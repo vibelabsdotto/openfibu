@@ -23,6 +23,7 @@ import {
   ClosingYearDto,
   ClosingYearFileDto,
   CreateClosingDto,
+  EndsOnDto,
   ListClosingsDto,
 } from './dto';
 import { ClosingsAccessGuard } from './closings-access.guard';
@@ -53,33 +54,44 @@ export class ClosingsController {
   @Get('years') currentYear() {
     return this.service.year(null);
   }
-  @Get('years/:year') year(@Param() params: ClosingYearDto) {
-    return this.service.year(params.year);
+  @Get('years/:year') year(
+    @Param() params: ClosingYearDto,
+    @Query() query: EndsOnDto,
+  ) {
+    return this.service.year({ ...query, year: params.year });
   }
   @Put('years/:year/inputs') input(
     @Param() params: ClosingYearDto,
+    @Query() query: EndsOnDto,
     @Body() dto: ClosingInputDto,
   ) {
-    return this.service.saveInput(params.year, dto);
+    return this.service.saveInput({ ...query, year: params.year }, dto);
   }
   @Put('years/:year/items') item(
     @Param() params: ClosingYearDto,
+    @Query() query: EndsOnDto,
     @Body() dto: ClosingItemDto,
   ) {
-    return this.service.saveItem(params.year, dto);
+    return this.service.saveItem({ ...query, year: params.year }, dto);
   }
   /** Creates the draft of a proposed entry. It is posted like any other. */
   @Post('years/:year/proposals/:key') async book(
     @Param() params: ClosingProposalDto,
+    @Query() query: EndsOnDto,
   ) {
-    await this.bookings.draft(params.year, params.key);
-    return this.service.year(params.year);
+    const key = { ...query, year: params.year };
+    await this.bookings.draft(key, params.key);
+    return this.service.year(key);
   }
   @Get('years/:year/files/:name') async yearFile(
     @Param() params: ClosingYearFileDto,
+    @Query() query: EndsOnDto,
     @Res() response: Response,
   ) {
-    send(response, await this.service.yearFile(params.year, params.name));
+    send(
+      response,
+      await this.service.yearFile({ ...query, year: params.year }, params.name),
+    );
   }
   @Get('submissions/:id/files/:name') async submissionFile(
     @Param() params: ClosingFileDto,

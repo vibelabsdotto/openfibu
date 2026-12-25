@@ -19,6 +19,8 @@ export interface LedgerFact extends Omit<SphereFact, 'direction'> {
   category_id: string | null;
   text: string;
   document_number: string;
+  /** VAT contained in the gross amount. */
+  tax: number;
   draft: boolean;
   assigned_at: string | null;
 }
@@ -48,7 +50,7 @@ interface Row {
 
 /** VAT paid to or refunded by the tax office; a flow of its own in a cash
  * report that shows receipts and payments including VAT. */
-const VAT_ACCOUNT =
+export const VAT_ACCOUNT =
   /^(?:1400|1401|1406|1407|1421|3801|3806|3820|3830|3837|3840|3841|3860)$/;
 /** `amount` already contains the VAT (see common/account-class). */
 const GROSS_KINDS = new Set([
@@ -140,6 +142,7 @@ export async function ledgerFacts(
       category_id: row.category_id,
       text: row.notes,
       document_number: row.document_number,
+      tax: (gross === amount ? 0 : Number(row.tax_amount)) * side.sign,
       draft: row.status === 'draft',
       assigned_at: row.assigned_at
         ? new Date(row.assigned_at).toISOString()

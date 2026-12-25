@@ -17,7 +17,7 @@ import {
   MinLength,
   ValidateNested,
 } from 'class-validator';
-import type { ReserveKey } from './compute';
+import { CHURCH_RATES, type ChurchRate, type ReserveKey } from './compute';
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_EUR = 100_000_000_000;
@@ -40,6 +40,12 @@ export class YearQueryDto {
   @Min(1900)
   @Max(9998)
   year!: number;
+
+  /** Only needed when two fiscal years end in this year. */
+  @IsOptional()
+  @Matches(DAY)
+  @IsISO8601({ strict: true })
+  ends_on?: string;
 
   @IsOptional()
   @IsIn(['true', 'false'])
@@ -87,11 +93,34 @@ export class PartnerAmountDto {
   amount!: number;
 }
 
+export class ChurchTaxDto {
+  @IsUUID()
+  partner_id!: string;
+
+  /** Per cent; 0: nothing to withhold. */
+  @IsIn(CHURCH_RATES)
+  rate!: ChurchRate;
+
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() : value,
+  )
+  @IsString()
+  @MaxLength(100)
+  community?: string;
+}
+
 export class AppropriationPreviewDto {
   @IsInt()
   @Min(1900)
   @Max(9998)
   year!: number;
+
+  /** Only needed when two fiscal years end in this year. */
+  @IsOptional()
+  @Matches(DAY)
+  @IsISO8601({ strict: true })
+  ends_on?: string;
 
   @IsOptional()
   @IsArray()
@@ -141,6 +170,14 @@ export class AppropriationPreviewDto {
   @Matches(DAY)
   @IsISO8601({ strict: true })
   payout_on?: string | null;
+
+  /** One answer per natural person who gets a distribution. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(1000)
+  @ValidateNested({ each: true })
+  @Type(() => ChurchTaxDto)
+  church_tax?: ChurchTaxDto[];
 }
 
 export class CreateAppropriationDto extends AppropriationPreviewDto {

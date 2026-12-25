@@ -12,7 +12,11 @@ import { type DbExecutor, writeAudit } from '../common/audit';
 import { addBookingEvidence } from '../common/booking-evidence';
 import { masterdataWrite } from '../common/masterdata-history';
 import { readOwnCompany } from '../common/own-company';
-import { deDate, reportPdf } from '../common/report-output';
+import {
+  deDate,
+  type ReportDocument,
+  reportPdf,
+} from '../common/report-output';
 import { currentTenant, tenantId } from '../common/tenant';
 import { deleteWorkflowRecord } from '../common/workflow-removal';
 import { DatabaseService } from '../database/database.service';
@@ -35,7 +39,15 @@ import type {
   FeePaymentDto,
   FeeRunInputDto,
 } from './dto';
-import { feeFor, monthsPart, type StatementAllocation } from './plan';
+import {
+  type Allocation,
+  feeFor,
+  monthsPart,
+  type StatementAllocation,
+  vatMonths,
+  type VatRate,
+  type VatShare,
+} from './plan';
 
 type RunStatus = 'draft' | 'posted' | 'reversed';
 interface RunRow {
@@ -84,6 +96,11 @@ const HOUSING_ACCOUNT = { number: '4093', name: 'Hausgeld' };
 const RESERVE_ACCOUNT = {
   number: '4094',
   name: 'Beiträge zur Erhaltungsrücklage',
+};
+/** Costs charged with VAT are ordinary sales (§ 9 Abs. 1 UStG). */
+const VAT_ACCOUNTS: Record<VatRate, { number: string; name: string }> = {
+  19: { number: '4400', name: 'Erlöse 19 % USt' },
+  7: { number: '4300', name: 'Erlöse 7 % USt' },
 };
 const DEBTOR = {
   number: DEBTOR_ACCOUNT_NUMBER,
@@ -141,7 +158,7 @@ export class FeesService {
 
   /** Members with open fees; for cooperatives also shares and credit. */
   async overview() {
-    const { form, role, kind } = await this.state();
+    const { form, role, kind, profile } = await this.state();
     const members = await this.members(this.db, role.role);
     const res = await this.db.execute(sql`${itemQuery(sql`true`)}`);
     const open = new Map<string, number>();
@@ -172,6 +189,8 @@ export class FeesService {
       role,
       kind,
       capital: form.capital,
+      /** Owners can be charged with VAT (§ 9 Abs. 1 UStG). */
+      vat_option: !!form.vat_option && profile.vat_status === 'regular',
       data: data.sort((a, b) =>
         (kind === 'housing' ? a.unit_label : a.member_number).localeCompare(
           kind === 'housing' ? b.unit_label : b.member_number,
@@ -243,9 +262,14 @@ export class FeesService {
   async get(id: string, exec: DbExecutor = this.db) {
     const run = await this.run(id, exec);
     const items = await this.items(id, exec);
+    const plan = run.plan_id
+      ? await this.community.row(run.plan_id, exec)
+      : null;
     return {
       ...summary(run, items),
       items: items.map((i) => ({
+        /** Charged with VAT: the owner gets an invoice. */
+        vat: !!(plan && shareOf(plan, i)?.vat),
         id: i.id,
         partner_id: i.partner_id,
         name: i.name,
@@ -359,6 +383,25 @@ export class FeesService {
           : planPart(a, dto).total;
         return amount > 0 ? [{ partner, amount }] : [];
       });
+      const taxed = plan.allocations.filter((a) => a.vat);
+      // A payment covers all rates; a rate that went down needs a correction.
+      const mixed = (a: Allocation | StatementAllocation) =>
+        statement &&
+        !!(a as StatementAllocation).adjustment_vat?.some((v) => v.net < 0) &&
+        (a as StatementAllocation).adjustment > 0;
+      const byHand = plan.allocations.filter(mixed);
+      if (byHand.length) {
+        items = items.filter(
+          (i) => !byHand.some((a) => a.key === unitKey(i.partner)),
+        );
+        warnings.push(
+          `${byHand.map((a) => a.unit_label || a.name).join(', ')}: Bei einem Steuersatz ergibt sich ein Guthaben. Buche Nachschuss und Guthaben von Hand.`,
+        );
+      }
+      if (taxed.length && !statement && taxed.some((a) => a.reserve > 0))
+        warnings.push(
+          'Auf Beiträge zur Erhaltungsrücklage wird keine Umsatzsteuer berechnet. Kläre das mit dem Finanzamt.',
+        );
       if (statement) {
         const credits = plan.allocations.filter(
           (a) => (a as StatementAllocation).adjustment < 0,
@@ -581,6 +624,8 @@ export class FeesService {
       documentId: string;
       parentId?: string;
       payment?: boolean;
+      /** Splits the amount into net and VAT. */
+      vat?: VatShare;
     },
   ): Promise<string> {
     const actor = currentTenant().email;
@@ -594,13 +639,24 @@ export class FeesService {
         booking_date: input.date,
         coa_id: input.debit,
         counter_coa_id: input.credit,
-        amount_eur: formatPlain(input.amount, 4),
+        amount_eur: formatPlain(input.vat?.net ?? input.amount, 4),
         contact_id: input.item.contact_id,
         document_number: itemNumber(input.item),
         document_id: input.documentId,
         notes: `${input.label}: ${input.item.name}`,
         sphere,
-        ...(input.payment ? { posting_kind: 'payment' as const } : TAX),
+        ...(input.payment
+          ? { posting_kind: 'payment' as const }
+          : input.vat
+            ? {
+                tax_category: 'domestic-sale' as const,
+                tax_rate_status: 'known' as const,
+                tax_rate: input.vat.rate,
+                tax_amount_eur: formatPlain(input.vat.tax, 4),
+                input_tax_deduction: 'not-applicable' as const,
+                posting_kind: 'manual' as const,
+              }
+            : TAX),
       },
       actor,
     );
@@ -691,20 +747,35 @@ export class FeesService {
             payment: true,
           });
         else {
-          const share = plan?.allocations.find(
-            (a) =>
-              a.key === (item.unit_label || item.partner_id) ||
-              a.partner_id === item.partner_id,
-          );
+          const share = plan && shareOf(plan, item);
           const reserve =
             plan?.kind === 'budget' && share ? planPart(share, run).reserve : 0;
-          const parts = [
-            {
-              account: run.kind === 'housing' ? HOUSING_ACCOUNT : FEE_ACCOUNT,
-              amount: amount - reserve,
-            },
+          const vat = plan && share ? vatParts(plan.kind, share, run) : [];
+          const parts: {
+            account: { number: string; name: string };
+            amount: number;
+            vat?: VatShare;
+          }[] = [
+            ...(vat.length
+              ? vat.map((v) => ({
+                  account: VAT_ACCOUNTS[v.rate],
+                  amount: v.net + v.tax,
+                  vat: v,
+                }))
+              : [
+                  {
+                    account:
+                      run.kind === 'housing' ? HOUSING_ACCOUNT : FEE_ACCOUNT,
+                    amount: amount - reserve,
+                  },
+                ]),
             { account: RESERVE_ACCOUNT, amount: reserve },
           ].filter((p) => p.amount > 0);
+          if (parts.reduce((sum, p) => sum + p.amount, 0) !== amount)
+            throw new ConflictException({
+              error: 'amount_from_plan',
+              message: 'Der Betrag kommt aus dem beschlossenen Plan.',
+            });
           const ids: string[] = [];
           for (const part of parts)
             ids.push(
@@ -712,6 +783,7 @@ export class FeesService {
                 ...common,
                 credit: await this.account(tx, part.account),
                 amount: part.amount,
+                vat: part.vat,
               }),
             );
           paymentId = ids[0];
@@ -724,6 +796,99 @@ export class FeesService {
       await this.audit(tx, 'payment', id, before, after);
       return after;
     });
+  }
+
+  /** Invoice with VAT for one owner (§ 14 Abs. 4 UStG); without VAT the
+   * community owes none (§ 14 Abs. 2 Satz 2 UStG). */
+  async invoice(id: string, itemId: string): Promise<ReportDocument> {
+    const run = await this.run(id, this.db);
+    if (run.status !== 'posted') throw runNotPosted();
+    const item = (await this.items(id, this.db)).find((i) => i.id === itemId);
+    if (!item) throw new NotFoundException({ error: 'not_found' });
+    const plan = run.plan_id
+      ? await this.community.row(run.plan_id, this.db)
+      : null;
+    const share = plan && shareOf(plan, item);
+    const vat = plan && share ? vatParts(plan.kind, share, run) : [];
+    if (!plan || !share || !vat.length)
+      throw new ConflictException({
+        error: 'no_vat',
+        message: 'Dieser Eigentümer zahlt ohne Umsatzsteuer.',
+      });
+    const own = await readOwnCompany(this.db);
+    const address = await this.db.execute(sql`
+      select street, zip, city from contact_addresses
+      where tenant_id = ${tenantId()} and contact_id = ${item.contact_id}::uuid
+      order by (street <> '') desc, id limit 1`);
+    const to = address.rows[0] as
+      { street: string; zip: string; city: string } | undefined;
+    const missing = [
+      own.street && own.zip && own.city ? '' : 'Anschrift der Gemeinschaft',
+      own.tax_number ? '' : 'Steuernummer der Gemeinschaft',
+      to?.street && to.zip && to.city
+        ? ''
+        : `Kontakt mit Anschrift für ${item.name}`,
+    ].filter(Boolean);
+    if (missing.length)
+      throw new ConflictException({
+        error: 'invoice_data_missing',
+        message: `Für die Rechnung fehlt: ${missing.join(', ')}.`,
+        missing,
+      });
+    const reserve = plan.kind === 'budget' ? planPart(share, run).reserve : 0;
+    const issued = await this.postedOn(id);
+    return {
+      title: `Rechnung ${itemNumber(item)}`,
+      issuer: own.name,
+      subtitle: `${deDate(issued)}, fällig am ${deDate(run.due_on)}`,
+      sections: [
+        {
+          heading: 'Angaben',
+          columns: [''],
+          rows: [
+            `Von: ${own.name}, ${own.street}, ${own.zip} ${own.city}`,
+            `Steuernummer: ${own.tax_number}`,
+            `An: ${item.name}, ${to!.street}, ${to!.zip} ${to!.city}`,
+            ...(item.unit_label ? [`Einheit: ${item.unit_label}`] : []),
+          ].map((text) => ({ cells: [text] })),
+        },
+        {
+          heading: 'Leistung',
+          note: `${plan.kind === 'budget' ? 'Vorschuss auf die Verwaltung und Instandhaltung des gemeinschaftlichen Eigentums' : `Abrechnung ${plan.year} über die Verwaltung und Instandhaltung des gemeinschaftlichen Eigentums`}, ${plan.kind === 'budget' ? `${deDate(run.period_from)} bis ${deDate(run.period_to)}` : `01.01. bis 31.12.${plan.year}`}`,
+          columns: ['Steuersatz', 'Netto', 'Umsatzsteuer', 'Brutto'],
+          rows: [
+            ...vat.map((v) => ({
+              cells: [`${v.rate} %`, v.net, v.tax, v.net + v.tax],
+            })),
+            ...(reserve
+              ? [
+                  {
+                    cells: [
+                      'Erhaltungsrücklage, ohne Umsatzsteuer',
+                      reserve,
+                      '',
+                      reserve,
+                    ],
+                  },
+                ]
+              : []),
+            {
+              cells: ['Zu zahlen', '', '', Number(item.amount)],
+              strong: true,
+            },
+          ],
+        },
+      ],
+    };
+  }
+
+  /** Day the amounts were made due; the date of the invoices. */
+  private async postedOn(id: string): Promise<string> {
+    const res = await this.db.execute(sql`
+      select to_char(min(occurred_at) at time zone 'Europe/Berlin', 'YYYY-MM-DD') as day
+      from audit_events where tenant_id = ${tenantId()} and entity_id = ${id}
+        and action = 'fee_run.post'`);
+    return (res.rows[0] as { day: string | null }).day ?? today();
   }
 
   /** Bookings of an item that were not reversed, by their voucher number. */
@@ -913,14 +1078,42 @@ function summary(run: RunRow, items: ItemRow[]) {
   };
 }
 
+const shareOf = <T extends { key: string; partner_id: string }>(
+  plan: { allocations: T[] },
+  item: ItemRow,
+): T | undefined =>
+  plan.allocations.find(
+    (a) =>
+      a.key === (item.unit_label || item.partner_id) ||
+      a.partner_id === item.partner_id,
+  );
+
+/** The taxed part of an amount called for; empty without VAT. */
+function vatParts(
+  kind: 'budget' | 'statement',
+  a: Allocation | StatementAllocation,
+  period: { period_from: string; period_to: string },
+): VatShare[] {
+  if (!a.vat) return [];
+  return kind === 'statement'
+    ? ((a as StatementAllocation).adjustment_vat ?? [])
+    : vatMonths(
+        a.vat,
+        Number(period.period_from.slice(5, 7)),
+        Number(period.period_to.slice(5, 7)),
+      );
+}
+
 /** Costs and reserve of one owner for whole months; both add up over a year. */
 function planPart(
-  a: { cost_total: number; reserve: number },
+  a: { cost_total: number; reserve: number; vat?: VatShare[] },
   period: { period_from: string; period_to: string },
 ) {
   const from = Number(period.period_from.slice(5, 7));
   const to = Number(period.period_to.slice(5, 7));
-  const costs = monthsPart(a.cost_total, from, to);
+  const costs = a.vat
+    ? vatMonths(a.vat, from, to).reduce((sum, v) => sum + v.net + v.tax, 0)
+    : monthsPart(a.cost_total, from, to);
   const reserve = monthsPart(a.reserve, from, to);
   return { costs, reserve, total: costs + reserve };
 }

@@ -1,10 +1,19 @@
+import {
+  isCashClosing,
+  type CashClosing,
+} from '../annual-accounts/cash-closing';
 import type { AnnualClosing } from '../annual-accounts/closing';
 import { encodeWindows1252 } from '../annual-accounts/ebilanz';
+import { closingEBilanz, ebilanzXml } from '../annual-accounts/xbrl';
 import type { FormSet } from '../annual-accounts/forms';
+import { reportPdf } from '../common/report-output';
+import { isAdopted } from '../annual-accounts/traits';
+import { capitalNames } from './resolution-text';
 import {
   accountsPdf,
   annualAccountsPdf,
   assetSchedulePdf,
+  capitalAccountsPdf,
   formHint,
   formPdf,
   formValue,
@@ -12,6 +21,7 @@ import {
   reconciliationPdf,
   registerBalancePdf,
   resolutionPdf,
+  traitsOf,
   voucherPdf,
   type PdfOptions,
 } from './annual-pdf';
@@ -55,9 +65,26 @@ export function formCsv(form: FormSet): Buffer {
 }
 
 /** Documents that stay with the company or are signed. */
-export const closingDocuments = (c: AnnualClosing): ClosingFile[] => [
+export const closingDocuments = (
+  c: AnnualClosing | CashClosing,
+): ClosingFile[] =>
+  isCashClosing(c)
+    ? c.reports.map(({ name, label }) => ({ name, label }))
+    : balanceDocuments(c);
+
+const balanceDocuments = (c: AnnualClosing): ClosingFile[] => [
   { name: 'jahresabschluss.pdf', label: 'Jahresabschluss zum Unterschreiben' },
-  { name: 'beschluss.pdf', label: 'Beschluss über Feststellung und Ergebnis' },
+  ...(isAdopted(traitsOf(c), c.company.assembly)
+    ? [
+        {
+          name: 'beschluss.pdf',
+          label: 'Beschluss über Feststellung und Ergebnis',
+        },
+      ]
+    : []),
+  ...(capitalNames(c).length
+    ? [{ name: 'kapitalkonten.pdf', label: 'Kapitalkonten' }]
+    : []),
   ...(c.opening_statements
     ? [{ name: 'eroeffnungsbilanz.pdf', label: 'Eröffnungsbilanz' }]
     : []),
@@ -70,7 +97,7 @@ const PDF = 'application/pdf';
 
 /** null: this closing has no file with that name. */
 export async function closingFile(
-  c: AnnualClosing,
+  c: AnnualClosing | CashClosing,
   name: string,
   options: PdfOptions,
 ): Promise<FileContent | null> {
@@ -84,11 +111,38 @@ export async function closingFile(
     type,
     content,
   });
+  const sheet = /^ausfuellblatt-([a-z_]+)\.(pdf|csv)$/.exec(name);
+  if (sheet) {
+    const form = c.forms.find((f) => f.key === sheet[1]);
+    if (!form) return null;
+    return sheet[2] === 'pdf'
+      ? pdf(formPdf(c, form, options))
+      : text('text/csv; charset=utf-8', formCsv(form));
+  }
+  if (isCashClosing(c)) {
+    const found = c.reports.find((r) => r.name === name);
+    if (!found) return null;
+    const { report } = found;
+    return pdf(
+      reportPdf(
+        options.draft
+          ? { ...report, subtitle: `${report.subtitle}, Entwurf` }
+          : report,
+        options.created,
+      ),
+    );
+  }
   switch (name) {
     case 'jahresabschluss.pdf':
       return pdf(annualAccountsPdf(c, options));
     case 'beschluss.pdf':
-      return pdf(resolutionPdf(c, options));
+      return isAdopted(traitsOf(c), c.company.assembly)
+        ? pdf(resolutionPdf(c, options))
+        : null;
+    case 'kapitalkonten.pdf':
+      return capitalNames(c).length
+        ? pdf(capitalAccountsPdf(c, options))
+        : null;
     case 'eroeffnungsbilanz.pdf':
       return c.opening_statements ? pdf(openingBalancePdf(c, options)) : null;
     case 'kontennachweis.pdf':
@@ -100,24 +154,33 @@ export async function closingFile(
     case 'bilanz-hinterlegung.pdf':
       return pdf(registerBalancePdf(c, options));
   }
-  const sheet = /^ausfuellblatt-([a-z_]+)\.(pdf|csv)$/.exec(name);
-  if (sheet) {
-    const form = c.forms.find((f) => f.key === sheet[1]);
-    if (!form) return null;
-    return sheet[2] === 'pdf'
-      ? pdf(formPdf(c, form, options))
-      : text('text/csv; charset=utf-8', formCsv(form));
-  }
   const voucher = /^eigenbeleg-([a-z0-9-]+)\.pdf$/.exec(name);
   if (voucher) {
     const proposal = c.proposals.find((p) => p.key === voucher[1]);
     return proposal ? pdf(voucherPdf(c, proposal, options)) : null;
   }
+  for (const [which, prefix] of [
+    ['annual', 'openfibu-ebilanz'],
+    ['opening', 'openfibu-eroeffnungsbilanz'],
+  ] as const) {
+    if (name !== `${prefix}-${c.period.year}.xbrl`) continue;
+    const report = closingEBilanz(
+      c,
+      which,
+      options.created.toLocaleDateString('sv-SE', {
+        timeZone: 'Europe/Berlin',
+      }),
+    );
+    return (
+      report &&
+      text('application/xml; charset=utf-8', Buffer.from(ebilanzXml(report)))
+    );
+  }
   for (const [files, ini] of [
     [c.ebilanz, `openfibu-ebilanz-${c.period.year}.ini`],
     [c.opening_ebilanz, `openfibu-eroeffnungsbilanz-${c.period.year}.ini`],
   ] as const) {
-    if (!files) continue;
+    if (!files?.ini) continue;
     if (name === ini)
       return text('application/octet-stream', encodeWindows1252(files.ini));
     if (name === files.csv_name)

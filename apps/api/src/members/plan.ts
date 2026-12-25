@@ -73,6 +73,8 @@ export interface PlanUnit {
   unit_label: string;
   shares: number;
   units: number;
+  /** Costs are charged with VAT (§ 9 Abs. 1 UStG); absent otherwise. */
+  vat_option?: true;
 }
 export interface PlanPosition {
   cost_type: string;
@@ -82,16 +84,30 @@ export interface PlanPosition {
   values?: Record<string, number>;
   /** Paid from the maintenance reserve, so not charged to the owners. */
   from_reserve?: boolean;
+  /** VAT the suppliers charged, contained in the amount. */
+  input_tax?: number;
+  /** Rate of the community's supply to owners with VAT; default 19. */
+  tax_rate?: VatRate;
+}
+export type VatRate = 7 | 19;
+/** What an owner with VAT is charged per rate. */
+export interface VatShare {
+  rate: VatRate;
+  net: number;
+  tax: number;
 }
 export interface Allocation {
   key: string;
   partner_id: string;
   name: string;
   unit_label: string;
-  costs: { cost_type: string; amount: number }[];
+  /** With VAT: net amounts and the owner's part of the input tax. */
+  costs: { cost_type: string; amount: number; input_tax?: number }[];
   cost_total: number;
   reserve: number;
   total: number;
+  /** Only owners with VAT; contained in cost_total. */
+  vat?: VatShare[];
 }
 
 export function weightsFor(
@@ -126,6 +142,14 @@ export function allocate(
     throw new PlanError('owners_missing', 'Lege zuerst die Eigentümer an.');
   const charged = positions.filter((p) => !p.from_reserve);
   const parts = charged.map((p) => distribute(p.amount, weightsFor(p, units)));
+  // An owner with VAT pays the costs without the input tax the community gets
+  // back for them (§ 15 Abs. 4 UStG), plus VAT (UStAE 4.13.1 Abs. 2).
+  const option = units.some((u) => u.vat_option);
+  const inputTax = charged.map((p) =>
+    option && p.input_tax
+      ? distribute(p.input_tax, weightsFor(p, units))
+      : units.map(() => 0),
+  );
   const reserves =
     reserve === 0
       ? units.map(() => 0)
@@ -139,9 +163,21 @@ export function allocate(
   return units.map((u, i) => {
     const costs = charged.map((p, n) => ({
       cost_type: p.cost_type,
-      amount: parts[n][i],
+      amount: u.vat_option ? parts[n][i] - inputTax[n][i] : parts[n][i],
+      ...(u.vat_option ? { input_tax: inputTax[n][i] } : {}),
     }));
-    const costTotal = costs.reduce((sum, c) => sum + c.amount, 0);
+    const net = costs.reduce((sum, c) => sum + c.amount, 0);
+    const vat = u.vat_option
+      ? ([19, 7] as const).flatMap((rate): VatShare[] => {
+          const base = costs.reduce(
+            (sum, c, n) =>
+              (charged[n].tax_rate ?? 19) === rate ? sum + c.amount : sum,
+            0,
+          );
+          return base ? [{ rate, net: base, tax: vatOn(base, rate) }] : [];
+        })
+      : null;
+    const costTotal = net + (vat ?? []).reduce((sum, v) => sum + v.tax, 0);
     return {
       key: u.key,
       partner_id: u.partner_id,
@@ -151,9 +187,26 @@ export function allocate(
       cost_total: costTotal,
       reserve: reserves[i],
       total: costTotal + reserves[i],
+      ...(vat ? { vat } : {}),
     };
   });
 }
+
+/** VAT on a net amount, rounded to the cent. */
+const vatOn = (net: number, rate: VatRate) =>
+  Math.round((net * rate) / 100 / CENT) * CENT;
+/** Net amount and VAT of a payment that contains VAT. */
+export function vatWithin(gross: number, rate: VatRate): VatShare {
+  const tax = Math.round((gross * rate) / (100 + rate) / CENT) * CENT;
+  return { rate, net: gross - tax, tax };
+}
+/** Advances of owners with VAT for some months, per rate. */
+export const vatMonths = (
+  vat: readonly VatShare[],
+  from: number,
+  to: number,
+): VatShare[] =>
+  vat.map((v) => vatWithin(monthsPart(v.net + v.tax, from, to), v.rate));
 
 /** Part of a yearly amount due for months `from` to `to` (1 to 12). All twelve
  * months together always give the yearly amount. */
@@ -168,6 +221,8 @@ export interface StatementAllocation extends Allocation {
   advance_due: number;
   /** Positive: Nachschuss. Negative: Anpassung zugunsten des Eigentümers. */
   adjustment: number;
+  /** The adjustment per rate; only owners with VAT. */
+  adjustment_vat?: VatShare[];
   reserve_due: number;
   /** Paid in the year, costs and reserve together. */
   paid: number;
@@ -181,15 +236,29 @@ export function settle(
   allocations: readonly Allocation[],
   advances: ReadonlyMap<
     string,
-    { costs: number; reserve: number; paid: number }
+    { costs: number; reserve: number; paid: number; vat?: readonly VatShare[] }
   >,
 ): StatementAllocation[] {
   return allocations.map((a) => {
     const due = advances.get(a.key) ?? { costs: 0, reserve: 0, paid: 0 };
+    const gross = (list: readonly VatShare[] | undefined, rate: VatRate) =>
+      (list ?? []).reduce(
+        (n, v) => (v.rate === rate ? n + v.net + v.tax : n),
+        0,
+      );
     return {
       ...a,
       advance_due: due.costs,
       adjustment: a.cost_total - due.costs,
+      ...(a.vat
+        ? {
+            adjustment_vat: ([19, 7] as const)
+              .map((rate) =>
+                vatWithin(gross(a.vat, rate) - gross(due.vat, rate), rate),
+              )
+              .filter((v) => v.net !== 0),
+          }
+        : {}),
       reserve_due: due.reserve,
       paid: due.paid,
       arrears: due.costs + due.reserve - due.paid,

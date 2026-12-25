@@ -74,6 +74,19 @@ export interface Forecast {
   reason: string | null;
 }
 
+/** The same weights as for the use of the result (appropriations). */
+export const partnerWeights = (
+  list: ReadonlyArray<
+    Pick<ForecastInput['partners'][number], 'share_parts' | 'contribution'>
+  >,
+): number[] =>
+  list.every((p) => p.share_parts !== null) &&
+  list.some((p) => p.share_parts! > 0)
+    ? list.map((p) => p.share_parts!)
+    : list.some((p) => p.contribution > 0)
+      ? list.map((p) => toMinor(p.contribution))
+      : list.map(() => 1);
+
 /** § 709 Abs. 3 BGB: agreed shares, then contributions, then equal parts. */
 export function partnerShares(
   profit: number,
@@ -84,14 +97,7 @@ export function partnerShares(
   );
   if (profit < 0) list = list.filter((p) => p.loss_participation);
   if (list.length === 0) return [];
-  // The same weights and cents as the use of the result (appropriations).
-  const weights =
-    list.every((p) => p.share_parts !== null) &&
-    list.some((p) => p.share_parts! > 0)
-      ? list.map((p) => p.share_parts!)
-      : list.some((p) => p.contribution > 0)
-        ? list.map((p) => toMinor(p.contribution))
-        : list.map(() => 1);
+  const weights = partnerWeights(list);
   const total = Math.round(profit / CENT) * CENT || 0;
   const parts = splitByWeights(total, weights);
   return list.map((p, i) => ({

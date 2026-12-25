@@ -7,6 +7,7 @@ const root = join(__dirname, '..', '..', '..');
 const IMAGE_DEFAULTS: Record<string, string> = {
   FINTS_API_REPLICAS: 'defaults to 1; production runs exactly one replica',
   JAVA_BIN: 'defaults to java from the runtime image PATH',
+  PATH: 'set by every process environment',
 };
 
 function sourceFiles(dir: string): string[] {

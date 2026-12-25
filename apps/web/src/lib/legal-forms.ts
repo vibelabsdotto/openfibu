@@ -31,14 +31,17 @@ export type LegalForm = {
   liquidation: { addition: string; organ: string; organ_plural: string } | null
   letterhead: { fields: string[]; basis: string }
   minimum_capital: number | null; capital_below: number | null; minimum_capital_basis: string | null
-  charitable_possible: boolean; corporate_tax_option_possible: boolean; in_formation_possible: boolean
+  charitable_possible: boolean; donation_issuer: DonationIssuer | null; corporate_tax_option_possible: boolean; in_formation_possible: boolean
   liquidation_possible: boolean; silent_partners_possible: boolean
   partner_roles: { role: PartnerRole; label: string; label_plural: string; min: number; max: number | null }[]
   fiscal_year: "registered" | "agriculture" | "calendar"; fiscal_year_basis: string
-  vat: boolean; foreign: false | "eu" | "non_eu"
+  /** Basis of a waiver of the VAT exemption for single owners; null: none. */
+  vat_option: string | null
+  vat: boolean; vat_default: "regular" | "exempt" | null; foreign: false | "eu" | "non_eu"
   /** Tax properties per possible activity. */
   tax: Partial<Record<Activity, TaxProperties>>
 }
+export type DonationIssuer = "body" | "foundation" | "public" | "public_foundation" | "party"
 export type TaxProperties = {
   income_tax: LegalForm["income_tax"]; trade_tax: "yes" | "economic_only" | "no"
   trade_tax_allowance: number; corporate_tax_allowance: number

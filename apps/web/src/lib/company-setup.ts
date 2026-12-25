@@ -5,6 +5,7 @@ import {
   readCompanyPartners, readCompanyProfile, readLegalForms, type Activity, type CompanyPartner, type CompanyProfile, type LegalForm,
   type PartnerRole, type ProfitMethod, type TaxProperties,
 } from "./legal-forms"
+import { berlinToday } from "./periods"
 
 /**
  * Form state of the company profile, shared by the first setup and by
@@ -31,6 +32,7 @@ export type ProfileForm = {
   corporate_tax_option?: boolean
   in_formation?: boolean
   in_liquidation?: boolean
+  extras?: Record<string, unknown>
   register_court: string
   register_number: string
   registered_office: string
@@ -106,7 +108,7 @@ export function changeLegalForm(form: ProfileForm, legalForm: string): ProfileFo
   return {
     ...form, legal_form: legalForm, activity: undefined, profit_method: undefined, fiscal_year_start_month: undefined,
     vat_status: undefined, vat_method: undefined, vat_period: undefined, vat_extension: undefined,
-    charitable: undefined, corporate_tax_option: undefined, in_formation: undefined, in_liquidation: undefined,
+    charitable: undefined, corporate_tax_option: undefined, in_formation: undefined, in_liquidation: undefined, extras: undefined,
     register_number: "", share_capital: "", reserve_rate: "", reserve_minimum: "", reserve_cap_rate: "",
   }
 }
@@ -134,6 +136,8 @@ export function profilePayload(form: ProfileForm, validFrom: string) {
     corporate_tax_option: form.corporate_tax_option,
     in_formation: form.in_formation,
     in_liquidation: form.in_liquidation,
+    // Both entries belong to a winding up only.
+    extras: form.extras && (form.in_liquidation ? form.extras : { ...form.extras, liquidation_ended_on: undefined, liquidation_keeps_fiscal_year: undefined }),
     register_court: form.register_court,
     register_number: form.register_number,
     registered_office: form.registered_office,
@@ -284,10 +288,15 @@ export async function companyRequest<T>(path: string, method: "GET" | "POST" | "
 export const useLegalForms = () =>
   useQuery({ queryKey: ["legal-forms"], queryFn: ({ signal }) => readLegalForms(signal), staleTime: Infinity, enabled: !import.meta.env.SSR })
 
+/** A date field reports every key press, so a year starts as 0002. */
+export const completeDate = (value: string) => /^[1-9]\d{3}-\d{2}-\d{2}$/.test(value)
+
 /** Recommendations for a legal form, computed by the API without writing. */
-export function useProfileDefaults(form: ProfileForm, today: string) {
-  const { legal_form, activity, profit_method, founded_on, vat_status } = form
-  const valid_from = founded_on > today ? founded_on : today
+export function useProfileDefaults(form: ProfileForm, day: string) {
+  const { legal_form, activity, profit_method, vat_status } = form
+  const founded_on = completeDate(form.founded_on) ? form.founded_on : ""
+  const start = completeDate(day) ? day : berlinToday()
+  const valid_from = founded_on > start ? founded_on : start
   return useQuery({
     queryKey: ["company", "profile-defaults", legal_form, activity, profit_method, founded_on, vat_status, valid_from],
     queryFn: ({ signal }) => previewProfile({ valid_from, legal_form, activity, profit_method, founded_on: founded_on || null, vat_status }, signal),

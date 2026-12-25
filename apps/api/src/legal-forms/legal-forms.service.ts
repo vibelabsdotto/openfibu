@@ -19,7 +19,7 @@ import {
   partnerAccounts,
   requiredAccounts,
 } from './accounts';
-import { findLegalForm, LEGAL_FORMS } from './catalogue';
+import { findLegalForm, profileForm, LEGAL_FORMS } from './catalogue';
 import { type Letterhead, letterhead } from './letterhead';
 import {
   type CreatePartnerDto,
@@ -248,7 +248,7 @@ export class LegalFormsService {
     exec: DbExecutor = this.db,
   ): Promise<{ profile: CompanyProfile; form: LegalForm } | null> {
     const profile = profileAt(await this.profiles(exec), date);
-    const form = findLegalForm(profile?.legal_form);
+    const form = profileForm(profile);
     return profile && form ? { profile, form } : null;
   }
 
@@ -259,7 +259,7 @@ export class LegalFormsService {
     exec: DbExecutor = this.db,
   ): Promise<(CaseProfile & { label: string }) | null> {
     const profile = explainingProfile(await this.profiles(exec), date);
-    const form = findLegalForm(profile?.legal_form);
+    const form = profileForm(profile);
     if (!profile || !form) return null;
     return {
       label: form.label,
@@ -392,6 +392,12 @@ export class LegalFormsService {
     expectedUpdatedAt?: string,
   ) {
     const plan = await this.plan(tx, dto);
+    if (plan.open.length > 0)
+      throw new BadRequestException({
+        error: 'profile_invalid',
+        message: plan.open[0].message,
+        fields: plan.open.map((issue) => ({ field: 'vat_status', ...issue })),
+      });
     if (
       expectedUpdatedAt !== undefined &&
       plan.stored?.updated_at !== new Date(expectedUpdatedAt).toISOString()
@@ -530,13 +536,27 @@ export class LegalFormsService {
         message: issues[0].message,
         fields: issues,
       });
+    // The preview shows an open answer as a warning, saving needs it.
+    const open =
+      form.vat_default === null &&
+      dto.vat_status === undefined &&
+      before?.legal_form !== form.key
+        ? [
+            {
+              code: 'vat_status_required',
+              message:
+                'Bitte angeben, ob Umsatzsteuer berechnet wird: ja, nein als Kleinunternehmer oder nein, weil alles steuerfrei ist.',
+            },
+          ]
+        : [];
     const partners = await this.partners(exec);
     const active = partners.filter((p) => partnerActive(p, values.valid_from));
     return {
       stored,
       values,
       changes: diff(before, values),
-      warnings: partnerWarnings(form, active),
+      warnings: [...open, ...partnerWarnings(form, active)],
+      open,
       accounts: requiredAccounts(form, active, {
         charitable: values.charitable,
       }),
@@ -564,7 +584,11 @@ export class LegalFormsService {
     const sameForm = before?.legal_form === form.key;
     const vatStatus =
       dto.vat_status ??
-      (form.vat ? (before?.vat_status ?? 'regular') : 'exempt');
+      (form.vat
+        ? (before?.vat_status ?? form.vat_default ?? 'exempt')
+        : form.vat_option && sameForm
+          ? before.vat_status
+          : 'exempt');
     const foundedOn = keep(dto.founded_on, before?.founded_on ?? null);
     const vatPeriod =
       dto.vat_period ??

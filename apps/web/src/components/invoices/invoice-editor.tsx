@@ -22,7 +22,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useCompanyVat } from "@/lib/use-company-vat";
 import { PillTabsContent } from "@/components/ui/pill-tabs";
 import { InvoiceItemsFields } from "./invoice-fields";
-import { InvoiceRecipientFields } from "./invoice-recipient-fields";
+import { contactRecipient, InvoiceRecipientFields } from "./invoice-recipient-fields";
 import { InvoiceAttachments } from "./invoice-attachments";
 import {
   InvoiceDocumentOptions,
@@ -603,6 +603,7 @@ function InvoiceForm({
                 disabled={disabled}
                 sellers={sellers}
                 loading={!contacts}
+                buyerCountry={(form.recipient ?? contactRecipient(buyers.find((buyer) => buyer.id === form.contact_id))).country}
               />
               <Separator />
               <InvoiceAttachments
