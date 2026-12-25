@@ -11,7 +11,11 @@ import {
   readMonthlyTaxReport,
   type MonthlyReport,
 } from '../invoices/monthly-services/reporting';
-import { partnerShares, type PartnerShare } from '../company-tax/forecast';
+import {
+  partnerShares,
+  partnersOn,
+  type PartnerShare,
+} from '../company-tax/forecast';
 import { partnerAccounts } from '../legal-forms/accounts';
 import { LegalFormsService } from '../legal-forms/legal-forms.service';
 import { profileAt } from '../legal-forms/profile';
@@ -370,7 +374,7 @@ export class EuerService {
         !isCash(debit) &&
         !isCash(credit) &&
         (privateUse.has(e.id) ||
-          privateUse.has(String(e.tax_source_booking_id ?? '')))
+          privateUse.has(e.tax_source_booking_id as string))
       )
         continue;
       const cls = classifyAccount(purpose.number);
@@ -461,7 +465,10 @@ export class EuerService {
       form,
       partners:
         profile?.shared && form
-          ? partnerShares(form.result, await this.legalForms.partners())
+          ? partnerShares(
+              form.result,
+              partnersOn(await this.legalForms.partners(), `${year}-12-31`),
+            )
           : [],
       ten_day_rule: profile
         ? tenDayNotes(year, await this.vatOfficeMovements(year))

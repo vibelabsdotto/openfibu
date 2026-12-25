@@ -38,7 +38,12 @@ import { USTVA_FORM_YEARS } from '../ustva/form-years';
 import { UstvaService } from '../ustva/ustva.service';
 import type { ForecastQueryDto } from './dto';
 import { movements, results } from './figures';
-import { type Forecast, type ForecastInput, taxForecast } from './forecast';
+import {
+  type Forecast,
+  type ForecastInput,
+  taxForecast,
+  partnersOn,
+} from './forecast';
 import { companyLimits, smallBusinessState, type YearFigures } from './limits';
 import { readCashTurnover } from './turnover';
 import { vatPeriodCheck, type VatPeriodCheck } from './vat-period';
@@ -412,9 +417,7 @@ export class CompanyTaxService {
       trade_loss_carryforward:
         eur(query.trade_loss_carryforward) ?? known('trade_loss_carryforward'),
       not_deductible: eur(query.not_deductible) ?? 0,
-      partners: (await this.legalForms.partners()).filter(
-        (p) => !p.left_on || p.left_on >= range.to,
-      ),
+      partners: partnersOn(await this.legalForms.partners(), range.to),
     });
     return {
       year,

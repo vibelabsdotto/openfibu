@@ -102,6 +102,18 @@ export const partnerWeights = (
       ? list.map((p) => toMinor(p.contribution))
       : list.map(() => 1);
 
+/** Partners on the last day of the year. */
+export const partnersOn = <
+  T extends { joined_on: string | null; left_on: string | null },
+>(
+  partners: readonly T[],
+  day: string,
+): T[] =>
+  partners.filter(
+    (p) =>
+      (!p.left_on || p.left_on >= day) && (!p.joined_on || p.joined_on <= day),
+  );
+
 /** § 709 Abs. 3 BGB: agreed shares, then contributions, then equal parts. */
 export function partnerShares(
   profit: number,

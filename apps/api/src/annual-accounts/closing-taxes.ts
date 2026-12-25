@@ -51,6 +51,8 @@ export interface ShareOwner {
   share_parts: number | null;
   contribution: number;
   loss_participation: boolean;
+  /** Left during the year: a part of its result, none at its end. */
+  left?: true;
 }
 
 export interface PartnerIncome {
@@ -362,6 +364,8 @@ export function partnerIncome(
   owners: readonly ShareOwner[],
   answers: Answers,
   earlier: EarlierYears | null = null,
+  /** Booked shares of the result; given if the partners changed in the year. */
+  agreed: ReadonlyMap<string, number> | null = null,
 ): PartnerIncome[] {
   if (!owners.length) return [];
   const part = (kind: 'special_result' | 'remuneration', id: string) =>
@@ -380,11 +384,14 @@ export function partnerIncome(
   const bearing = owners.map((o, i) =>
     pool < 0 && !o.loss_participation ? 0 : weights[i],
   );
-  const shares = splitByWeights(
-    pool,
-    bearing.some((w) => w > 0) ? bearing : weights,
-  );
-  // § 35 Abs. 2 Satz 2 EStG: by the general key, without advance shares.
+  const booked = owners.map((o) => agreed?.get(o.id) ?? 0);
+  const shares = booked.reduce((a, b) => a + b, 0)
+    ? inProportion(pool, booked)
+    : splitByWeights(pool, bearing.some((w) => w > 0) ? bearing : weights).map(
+        (s) => s.amount,
+      );
+  // § 35 Abs. 2 Satz 2 EStG: by the general key, without advance shares, and
+  // only for partners at the end of the period (BFH 14.1.2016, IV R 5/14).
   const base = splitByWeights(fullCents(taxes.trade.base_amount), weights);
   return owners.map((o, i) => {
     const before = earlier?.partner_income.find((p) => p.id === o.id);
@@ -392,21 +399,41 @@ export function partnerIncome(
       id: o.id,
       name: o.name,
       role: o.role,
-      share: shares[i].amount + (before?.share ?? 0),
+      share: shares[i] + (before?.share ?? 0),
       special: own[i].special + (before?.special ?? 0),
       remuneration: own[i].remuneration + (before?.remuneration ?? 0),
       total:
-        shares[i].amount +
-        own[i].special +
-        own[i].remuneration +
-        (before?.total ?? 0),
+        shares[i] + own[i].special + own[i].remuneration + (before?.total ?? 0),
       trade_base: base[i].amount,
     };
   });
 }
 
+/** Splits full cents like the given amounts, which can have both signs. The
+ * rounding goes to the largest one. */
+function inProportion(total: number, amounts: readonly number[]): number[] {
+  const sum = BigInt(amounts.reduce((a, b) => a + b, 0));
+  const parts = amounts.map(
+    (a) => Number((BigInt(total / 100) * BigInt(a)) / sum) * 100 || 0,
+  );
+  const largest = amounts.reduce(
+    (at, a, i) => (Math.abs(a) > Math.abs(amounts[at]) ? i : at),
+    0,
+  );
+  parts[largest] += total - parts.reduce((a, b) => a + b, 0);
+  return parts;
+}
+
+/** Weights at the end of the year; who left before has none. */
+export function shareWeights(all: readonly ShareOwner[]): number[] {
+  const owners = all.filter((o) => !o.left);
+  if (!owners.length) return all.map(() => 1);
+  const weights = agreedWeights(owners);
+  return all.map((o) => (o.left ? 0 : weights[owners.indexOf(o)]));
+}
+
 /** § 709 Abs. 3 BGB: agreed shares, then contributions, then equal parts. */
-export function shareWeights(owners: readonly ShareOwner[]): number[] {
+function agreedWeights(owners: readonly ShareOwner[]): number[] {
   if (
     owners.every((o) => o.share_parts !== null) &&
     owners.some((o) => o.share_parts! > 0)

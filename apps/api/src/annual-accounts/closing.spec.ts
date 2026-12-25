@@ -8,6 +8,7 @@ import {
   type AnnualClosing,
   type ClosingFacts,
 } from './closing';
+import { partnerIncome, type ShareOwner } from './closing-taxes';
 import type { Answers } from './questions';
 import type { AccountBalance } from './statements';
 import { firstTraits } from './traits';
@@ -115,6 +116,7 @@ const founding = (books: Books): ClosingFacts => ({
   allowances: { corporate: 0, trade: 0 },
   traits: firstTraits(true),
   owners: [],
+  owners_changed: false,
   capital_movements: [],
   unassigned_capital: [],
   reserve_rule: { rate: null, minimum: null, cap_rate: null },
@@ -805,6 +807,38 @@ describe('winding up of a GmbH', () => {
       'liquidation_creditors',
       'liquidation_end',
       'liquidation_vat',
+    ]);
+  });
+});
+
+describe('shares of the result', () => {
+  it('gives a partner who left in the year the booked share', () => {
+    const owner = (id: string, left?: true): ShareOwner => ({
+      id,
+      name: id,
+      role: 'limited_partner',
+      share_parts: null,
+      contribution: eur(1000),
+      loss_participation: true,
+      ...(left ? { left } : {}),
+    });
+    const taxes = {
+      corporate: { income: eur(1000.01) },
+      trade: { base_amount: eur(35) },
+    } as Parameters<typeof partnerIncome>[0];
+    const income = partnerIncome(
+      taxes,
+      [owner('stays'), owner('gone', true)],
+      {},
+      null,
+      new Map([
+        ['stays', eur(600)],
+        ['gone', eur(200)],
+      ]),
+    );
+    expect(income.map((p) => [p.id, p.share, p.trade_base])).toEqual([
+      ['stays', eur(750.01), eur(35)],
+      ['gone', eur(250), 0],
     ]);
   });
 });

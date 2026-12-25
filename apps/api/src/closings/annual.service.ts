@@ -306,7 +306,8 @@ export class AnnualService {
             .map(({ number, name, balance }) => ({ number, name, balance }))
         : null;
 
-    const owners = closingOwners(traits, partners, everyone);
+    // Who left during the year still gets a part of its result.
+    const owners = closingOwners(traits, everyone, range);
     const previousInputs = previousRange
       ? await this.inputs(tx, previousRange)
       : {};
@@ -381,6 +382,14 @@ export class AnnualService {
       ...base,
       traits,
       owners,
+      owners_changed:
+        !foundingYear &&
+        everyone.some(
+          (p) =>
+            owners.some((o) => o.id === p.id) &&
+            ((p.joined_on && p.joined_on > from) ||
+              (p.left_on && p.left_on < to)),
+        ),
       capital_movements: isDirect(traits)
         ? accountMovements({
             from,
@@ -392,7 +401,11 @@ export class AnnualService {
               .filter((p) => p.account.startsWith('2')),
           })
         : [],
-      unassigned_capital: unassignedCapital(traits, owners, balances),
+      unassigned_capital: unassignedCapital(
+        traits,
+        owners.filter((o) => !o.left),
+        balances,
+      ),
       reserve_rule: {
         rate: profile.reserve_rate,
         minimum:
@@ -421,9 +434,11 @@ export class AnnualService {
       partners: await this.formPartners(
         tx,
         // Members of a cooperative or an association are not listed.
-        partners.filter((p) =>
-          hasShares(traits) ? p.role === 'shareholder' : isDirect(traits),
-        ),
+        hasShares(traits)
+          ? partners.filter((p) => p.role === 'shareholder')
+          : isDirect(traits)
+            ? everyone.filter((p) => owners.some((o) => o.id === p.id))
+            : [],
         profile,
       ),
       share_capital:
@@ -522,7 +537,8 @@ export class AnnualService {
     const partners = everyone.filter(
       (p) =>
         p.role !== 'silent' &&
-        (!p.left_on || p.left_on > to) &&
+        // The last day still counts, as everywhere else.
+        (!p.left_on || p.left_on >= to) &&
         (!p.joined_on || p.joined_on <= to),
     );
     const traits = closingTraits(profile, form);
@@ -1216,8 +1232,8 @@ function signatories(
 /** Owners and partners with capital accounts of their own. */
 function closingOwners(
   traits: ClosingTraits,
-  partners: readonly CompanyPartner[],
   everyone: readonly CompanyPartner[],
+  { from, to }: Pick<FiscalYear, 'from' | 'to'>,
 ): ClosingFacts['owners'] {
   // By entry, so a partner who leaves does not change the others.
   const numbers = [...everyone]
@@ -1227,9 +1243,12 @@ function closingOwners(
         : a.created_at.localeCompare(b.created_at),
     )
     .map((p) => p.id);
-  const owners = partners
-    .filter((p) =>
-      ['owner', 'general_partner', 'limited_partner'].includes(p.role),
+  const owners = everyone
+    .filter(
+      (p) =>
+        ['owner', 'general_partner', 'limited_partner'].includes(p.role) &&
+        (!p.left_on || p.left_on >= from) &&
+        (!p.joined_on || p.joined_on <= to),
     )
     .map((p) => ({
       id: p.id,
@@ -1242,6 +1261,7 @@ function closingOwners(
       loss_participation: p.loss_participation,
       number: numbers.indexOf(p.id) + 1,
       natural_person: p.natural_person,
+      ...(p.left_on && p.left_on < to ? { left: true as const } : {}),
     }));
   // A business with one owner works without an entry in the partner list.
   return traits.capital === 'owner' && !owners.length
