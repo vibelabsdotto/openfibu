@@ -1,5 +1,5 @@
 import { betterAuth } from 'better-auth';
-import { APIError, isAPIError } from 'better-auth/api';
+import { APIError } from 'better-auth/api';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { ConfigService } from '@nestjs/config';
@@ -112,17 +112,9 @@ export function createAuth(
       expiresIn: 365 * 24 * 60 * 60,
       updateAge: 3_600,
     },
-    onAPIError: {
-      onError(error) {
-        if (!isAPIError(error)) {
-          logger.error('auth_request_failed');
-          // Throw an APIError so better-call never falls back to console.error(raw).
-          throw new APIError('INTERNAL_SERVER_ERROR', {
-            message: 'internal_error',
-          });
-        }
-      },
-    },
+    // Unexpected errors leave the handler instead of Better Auth's own
+    // console.error(raw). http-security.ts logs and answers them.
+    onAPIError: { throw: true },
     logger: {
       log(level) {
         // Better Auth metadata/messages may carry arbitrary adapter request data.

@@ -2,7 +2,6 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { Logger } from '@nestjs/common';
 import { APIError, createAuthMiddleware, isAPIError } from 'better-auth/api';
 import { BASE_ERROR_CODES } from '@better-auth/core/error';
-import { createLocalAccountIssuer } from '@better-auth/core/db';
 import { isUUID } from 'class-validator';
 import { sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
@@ -91,8 +90,8 @@ export function atomicPasswordReset(
             where user_id = ${user.id} and provider_id = 'credential' returning id`,
         );
         if (!updated.rows.length)
-          await tx.execute(sql`insert into account (id, issuer, account_id, provider_id, user_id, password, created_at, updated_at)
-            values (${randomUUID()}, ${createLocalAccountIssuer('credential')}, ${user.id}, 'credential', ${user.id}, ${passwordHash}, now(), now())`);
+          await tx.execute(sql`insert into account (id, account_id, provider_id, user_id, password, created_at, updated_at)
+            values (${randomUUID()}, ${user.id}, 'credential', ${user.id}, ${passwordHash}, now(), now())`);
         await tx.execute(sql`delete from session where user_id = ${user.id}`);
         const revoked = await tx.execute(
           sql`update api_tokens set revoked_at = now() where owner_user_id = ${user.id} and revoked_at is null returning id`,

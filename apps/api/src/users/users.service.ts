@@ -7,7 +7,6 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { hashPassword } from '@better-auth/utils/password';
-import { createLocalAccountIssuer } from '@better-auth/core/db';
 import { sql } from 'drizzle-orm';
 import { isUUID } from 'class-validator';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -442,8 +441,8 @@ export class UsersService {
           : invite.email.split('@')[0];
       await tx.execute(sql`insert into "user" (id, name, email, email_verified, tenant_id, role, disabled, created_at, updated_at)
         values (${id}, ${name}, ${invite.email}, false, ${invite.tenantId}, ${invite.role}, false, now(), now())`);
-      await tx.execute(sql`insert into account (id, issuer, account_id, provider_id, user_id, password, created_at, updated_at)
-        values (${randomUUID()}, ${createLocalAccountIssuer('credential')}, ${id}, 'credential', ${id}, ${passwordHash}, now(), now())`);
+      await tx.execute(sql`insert into account (id, account_id, provider_id, user_id, password, created_at, updated_at)
+        values (${randomUUID()}, ${id}, 'credential', ${id}, ${passwordHash}, now(), now())`);
       await runWithTenant(
         { tenantId: invite.tenantId, email: invite.email, role: invite.role },
         () =>
@@ -648,8 +647,8 @@ export class UsersService {
     const id = randomUUID();
     await tx.execute(sql`insert into "user" (id, name, email, email_verified, tenant_id, role, disabled, created_at, updated_at)
       values (${id}, ${name}, ${email}, ${input.emailVerified ?? false}, ${tenantId}, ${role}, false, now(), now())`);
-    await tx.execute(sql`insert into account (id, issuer, account_id, provider_id, user_id, password, created_at, updated_at)
-      values (${randomUUID()}, ${createLocalAccountIssuer('credential')}, ${id}, 'credential', ${id}, ${passwordHash}, now(), now())`);
+    await tx.execute(sql`insert into account (id, account_id, provider_id, user_id, password, created_at, updated_at)
+      values (${randomUUID()}, ${id}, 'credential', ${id}, ${passwordHash}, now(), now())`);
     await runWithTenant({ tenantId, email, role }, () =>
       writeAudit(tx, {
         actor: email,

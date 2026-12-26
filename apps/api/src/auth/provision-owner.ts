@@ -4,7 +4,6 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
-import { createLocalAccountIssuer } from '@better-auth/core/db';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { sql } from 'drizzle-orm';
 import { isUUID } from 'class-validator';
@@ -169,7 +168,6 @@ export async function provisionFirstOwner(
       await context.internalAdapter.linkAccount({
         userId: owner.id,
         providerId: 'credential',
-        issuer: createLocalAccountIssuer('credential'),
         accountId: owner.id,
         password,
       });

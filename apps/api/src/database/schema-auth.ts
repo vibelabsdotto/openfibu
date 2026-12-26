@@ -16,9 +16,9 @@ import { sql } from 'drizzle-orm';
 //
 // Managed by Better Auth via the drizzle adapter (provider 'pg'); do not
 // modify manually. `user.id` is the owner identity used by `api_tokens`.
-// `account` carries an explicit `issuer` column (credential accounts use
-// issuer='credential', OAuth uses e.g. 'google') with a UNIQUE
-// (issuer, account_id) index.
+// `account` rows are identified by (provider_id, account_id). Better Auth
+// 1.7.0 to 1.7.2 also wrote `issuer`; 1.7.3 dropped it, so the column only
+// keeps what those versions stored.
 // ---------------------------------------------------------------------------
 
 export const user = pgTable(
@@ -68,8 +68,8 @@ export const account = pgTable(
   'account',
   {
     id: text('id').primaryKey(),
-    /** 1.7 credential accounts use issuer='credential'; OAuth uses e.g. 'google'. */
-    issuer: text('issuer').notNull(),
+    /** Written by Better Auth 1.7.0 to 1.7.2 only. */
+    issuer: text('issuer'),
     accountId: text('account_id').notNull(),
     providerId: text('provider_id').notNull(),
     userId: text('user_id')
@@ -86,8 +86,8 @@ export const account = pgTable(
     updatedAt: timestamp('updated_at').notNull(),
   },
   (table) => [
-    uniqueIndex('account_issuer_account_id_unique').on(
-      table.issuer,
+    uniqueIndex('account_provider_account_id_unique').on(
+      table.providerId,
       table.accountId,
     ),
     index('account_user_id_idx').on(table.userId),
