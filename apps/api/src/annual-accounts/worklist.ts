@@ -350,13 +350,13 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
         ...accounts(3300, 3349),
         ...accounts(10000, 98999),
         ...facts.partner_gaps.map((g) => ({
-          label: `Davon Guthaben ohne Geschäftspartner auf ${g.number} ${g.name}`,
+          label: `Davon Guthaben ohne Geschäftspartner auf ${`${g.number} ${g.name}`.trim()}`,
           amount: g.amount,
         })),
       ],
       confirm: `Prüfe jeden offenen Posten: bezahlt, doppelt oder nicht mehr einzutreiben? Neue Rechnungen des Folgejahres für Leistungen aus diesem Jahr gehören dazu.${
         facts.partner_gaps.length
-          ? ' Bei einem Guthaben fehlt der Geschäftspartner. Es ist deshalb mit anderen offenen Posten verrechnet, und das ist nur beim selben Partner erlaubt (§ 246 Abs. 2 HGB). Gehört es jemand anderem, storniere die Buchung und buche sie mit Kontakt neu.'
+          ? ' Bei einem Guthaben fehlt der Geschäftspartner. Es ist deshalb mit anderen offenen Posten verrechnet, und das ist nur beim selben Partner erlaubt (§ 246 Abs. 2 HGB). Verknüpfe die Zahlung mit ihrer Rechnung. Gibt es keine, storniere die Buchung und buche sie mit Kontakt neu.'
           : ''
       }`,
       link: '/invoices',

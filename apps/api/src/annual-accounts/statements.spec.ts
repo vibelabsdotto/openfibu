@@ -275,10 +275,26 @@ describe('receivables and debts per business partner', () => {
   it('names a credit without a partner and leaves it netted', () => {
     const { balances, unassigned } = split(
       [account('1800', 900), account('3300', -100), account('2900', -800)],
-      [entry('3300', -400, 'a', 'er-1'), entry('3300', 300, null, 'er-2')],
+      [
+        entry('3300', -400, 'a', 'er-1'),
+        entry('3300', 300, null, 'er-2'),
+        // Paid in full, only the payment does not name its document.
+        entry('3300', -50, null, 'er-3'),
+        entry('3300', 50, null, 'zahlung'),
+      ],
     );
     expect(unassigned.get('3300')).toBe(eur(300));
     expect(balances).toHaveLength(3);
+  });
+
+  it('looks into the account that every invoice books to', () => {
+    const { balances } = split(
+      [account('10000', 100), account('2900', -100)],
+      [entry('10000', 150, 'a', 're-1'), entry('10000', -50, 'b', 're-2')],
+    );
+    const s = annualStatements(balances);
+    expect(amounts(s.assets)).toMatchObject({ 'a.B.II.1': 150 });
+    expect(amounts(s.liabilities)).toMatchObject({ 'l.C.8': 50 });
   });
 });
 

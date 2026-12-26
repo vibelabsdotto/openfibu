@@ -1,3 +1,4 @@
+import { DEBTOR_ACCOUNT_NUMBER } from '../invoices/invoice-math';
 import { lineTarget, SKR04_LINES_VERSION } from './skr04';
 import type { AccountBalance, AnnualStatements } from './statements';
 
@@ -24,15 +25,18 @@ export interface PartnerShares {
   /** Account to balance, always on the unusual side of the account. */
   opposite: ReadonlyMap<string, number>;
   /** The same for entries without a contact, one sum per document. They stay
-   * netted, because the partner behind them is not known. */
+   * netted, because the partner behind them is not known. A payment and a
+   * document over the same amount settle each other and are left out. */
   unassigned: ReadonlyMap<string, number>;
 }
 
 const TRADE_LINES = /^(a\.B\.II\.[123]|l\.C\.[467])$/;
 
-/** Trade receivables and payables; allowances reduce what they belong to. */
+/** Trade receivables and payables; allowances reduce what they belong to.
+ * Every invoice books to the one account for all customers, while any other
+ * personal account belongs to a single partner. */
 export function isPartnerAccount(number: string): boolean {
-  if (number.length !== 4) return false;
+  if (number.length !== 4 && number !== DEBTOR_ACCOUNT_NUMBER) return false;
   const target = lineTarget(number);
   return (
     target?.kind === 'balance' &&
@@ -76,17 +80,34 @@ export function partnerShares(
     sums.set(key, (sums.get(key) ?? 0) + e.amount);
     target.set(e.account, sums);
   }
-  const unusual = (groups: ReadonlyMap<string, Map<string, number>>) =>
+  const unusual = (
+    groups: ReadonlyMap<string, Map<string, number>>,
+    amounts: (sums: Map<string, number>) => number[],
+  ) =>
     new Map(
       [...groups].flatMap(([account, sums]): Array<[string, number]> => {
         const receivable = isReceivable(account);
-        const sum = [...sums.values()]
+        const sum = amounts(sums)
           .filter((v) => (receivable ? v < 0 : v > 0))
           .reduce((a, b) => a + b, 0);
         return sum === 0 ? [] : [[account, sum]];
       }),
     );
-  return { opposite: unusual(known), unassigned: unusual(unknown) };
+  return {
+    opposite: unusual(known, (sums) => [...sums.values()]),
+    unassigned: unusual(unknown, (sums) => unsettled([...sums.values()])),
+  };
+}
+
+/** Amounts without the pairs that cancel each other out. */
+function unsettled(amounts: readonly number[]): number[] {
+  const open: number[] = [];
+  for (const amount of amounts) {
+    const pair = open.indexOf(-amount);
+    if (pair < 0) open.push(amount);
+    else open.splice(pair, 1);
+  }
+  return open;
 }
 
 /** The same balances with the share of the other side in a row of its own. */
