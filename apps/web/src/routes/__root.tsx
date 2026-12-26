@@ -15,7 +15,10 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient; veri
       { name: "viewport", content: "width=device-width, initial-scale=1" },
       { title: "OpenFibu" },
     ],
-    links: [{ rel: "icon", href: "/icon.svg" }],
+    links: [
+      { rel: "icon", href: "/icon.svg" },
+      { rel: "apple-touch-icon", href: "/apple-touch-icon.png" },
+    ],
   }),
   errorComponent: ErrorPage,
   notFoundComponent: () => (
