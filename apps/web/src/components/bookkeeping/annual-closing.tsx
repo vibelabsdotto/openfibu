@@ -211,6 +211,8 @@ function BookAll({ data, busy, run, problem }: Pick<RowProps, "data" | "busy" | 
   const proposals = data.proposals ?? []
   const ready = proposals.filter(bookable)
   const locked = [...new Set(ready.flatMap((proposal) => proposal.locked_period ?? []))]
+  const wrong = proposals.find((proposal) => proposal.differs)
+  const before = data.items.filter((item) => item.before_taxes && item.status === "open").map((item) => item.title)
   const book = (why?: string) => run("book-all", () => bookAllProposals(keyOf(data), why), "Abschlussbuchungen gebucht")
   return <section aria-label="Abschlussbuchungen" className="flex min-w-0 flex-col gap-3 rounded-xl border bg-background p-4">
     <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -218,6 +220,8 @@ function BookAll({ data, busy, run, problem }: Pick<RowProps, "data" | "busy" | 
         <p className="font-medium">Abschlussbuchungen</p>
         <p className="text-sm text-muted-foreground">{ready.length
           ? `Bucht ${ready.map((proposal) => proposal.title).join(", ")} und alles, was sich daraus ergibt. ${locked.length ? "Der gesperrte Monat wird dafür geöffnet und gleich wieder gesperrt." : "Der Monat ist danach gesperrt."}`
+          : wrong ? `${wrong.title}: ${wrong.note}`
+          : before.length ? `Vorher noch erledigen: ${before.join(", ")}.`
           : "Erst die offenen Punkte erledigen, dann lassen sich die Abschlussbuchungen buchen."}</p>
       </div>
       {reason === null && ready.length > 0 && <Button className="shrink-0" disabled={busy !== null} onClick={() => locked.length ? setReason(`Abschlussbuchungen ${data.year}`) : book()}>{busy === "book-all" && <Spinner data-icon="inline-start" aria-hidden />}Alles buchen</Button>}
@@ -308,7 +312,7 @@ function Proposal({ proposal, busy, problem, onBook }: { proposal: AnnualProposa
     {proposal.note && <p className="text-sm">{proposal.note}</p>}
     {problem(proposal.key)}
     <div className="flex flex-wrap gap-2">
-      {proposal.status === "open" && <Button size="sm" disabled={busy !== null} onClick={onBook}>{busy === proposal.key && <Spinner data-icon="inline-start" aria-hidden />}Entwurf anlegen</Button>}
+      {proposal.status === "open" && !proposal.replaces && <Button size="sm" disabled={busy !== null} onClick={onBook}>{busy === proposal.key && <Spinner data-icon="inline-start" aria-hidden />}Entwurf anlegen</Button>}
       {proposal.booking_id && <Button size="sm" variant="outline" nativeButton={false} render={<Link href={`/bookkeeping?booking=${proposal.booking_id}`} />}>Buchung ansehen</Button>}
       {(proposal.status === "draft" || proposal.locked_period) && <Button size="sm" variant="outline" nativeButton={false} render={<Link href={`/bookkeeping?tab=months&month=${proposal.date.slice(0, 7)}`} />}>Zum Monat<ArrowRightIcon data-icon="inline-end" /></Button>}
     </div>

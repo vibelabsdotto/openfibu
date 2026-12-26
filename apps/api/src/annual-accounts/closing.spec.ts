@@ -188,28 +188,46 @@ function work(facts: ClosingFacts): { facts: ClosingFacts; booked: string[] } {
     if (open) {
       booked.push(`${open.debit}/${open.credit} ${fromMinor(open.amount)}`);
       const list = current.balances.map((a) => ({ ...a }));
-      for (const [number, sign] of [
-        [open.debit, 1],
-        [open.credit, -1],
-      ] as const) {
+      const old = current.booked.find((b) => b.id === open.replaces);
+      const moves: Array<[string, number]> = [
+        ...(old
+          ? ([
+              [old.debit!, -old.amount],
+              [old.credit!, old.amount],
+            ] as Array<[string, number]>)
+          : []),
+        ...(open.cancels
+          ? []
+          : ([
+              [open.debit, open.amount],
+              [open.credit, -open.amount],
+            ] as Array<[string, number]>)),
+      ];
+      for (const [number, amount] of moves) {
         let account = list.find((a) => a.number === number);
         if (!account) {
           account = { number, name: number, opening: 0, closing: 0 };
           list.push(account);
         }
-        account.closing += sign * open.amount;
+        account.closing += amount;
       }
       current = {
         ...current,
         balances: list,
         booked: [
-          ...current.booked,
-          {
-            id: open.key,
-            status: 'posted',
-            amount: open.amount,
-            document_number: open.document_number,
-          },
+          ...current.booked.filter((b) => b !== old),
+          ...(open.cancels
+            ? []
+            : [
+                {
+                  id: open.key,
+                  status: 'posted',
+                  amount: open.amount,
+                  debit: open.debit,
+                  credit: open.credit,
+                  document_number: open.document_number,
+                },
+              ]),
         ],
       };
     }
@@ -362,6 +380,38 @@ describe('closing of a founding year', () => {
     ];
     expect(closingFacts(answered)).not.toEqual(closingFacts(frozen));
     expect(closingFacts(skipped)).not.toEqual(closingFacts(frozen));
+  });
+
+  it('replaces booked entries when an answer changes', () => {
+    const first = work(founding(PROFIT));
+    const before = composeClosing(first.facts);
+    const change = (facts: ClosingFacts, closing_costs: number) =>
+      work({ ...facts, answers: { ...facts.answers, closing_costs } });
+    // 50 before taxes: no trade tax, 7 corporate tax (7.50 cut to whole
+    // euros), 0.38 solidarity surcharge, a quarter of the remaining 42.62.
+    const less = change(first.facts, 350);
+    expect(less.booked).toEqual([
+      '6827/3095 350',
+      '3035/7610 41',
+      '7600/3040 7',
+      '7608/3040 0.38',
+      '7765/2930 10.66',
+    ]);
+    const changed = composeClosing(less.facts);
+    expect(openItems(changed)).toEqual([]);
+    expect(changed.proposals).toEqual([]);
+    expect(changed.statements.equity.net_income).toBe(eur(42.62));
+    expect(
+      less.facts.balances.filter((a) => ['1435', '1450'].includes(a.number)),
+    ).toEqual([]);
+    // No costs at all: the provision goes and nothing takes its place.
+    const none = change(less.facts, 0);
+    expect(none.booked[0]).toBe('3095/6827 350');
+    expect(openItems(composeClosing(none.facts))).toEqual([]);
+    // And back: the same accounts as if nothing had happened.
+    const back = composeClosing(change(none.facts, 100).facts);
+    expect(back.statements.equity).toEqual(before.statements.equity);
+    expect(back.statements.totals).toEqual(before.statements.totals);
   });
 
   it('does not offer the reserve again while the use of the result has a draft', () => {

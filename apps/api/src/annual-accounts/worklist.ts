@@ -1,7 +1,7 @@
 import type { ClosingFacts, EvaluatedQuestion } from './closing';
 import type { EBilanzFiles } from './ebilanz';
 import type { VatYear } from './forms';
-import type { BookingProposal, LegalReserve } from './proposals';
+import { euroText, type BookingProposal, type LegalReserve } from './proposals';
 import type { AnnualStatements, SizeClass, StatementIssue } from './statements';
 import type { PartnerIncome } from './closing-taxes';
 import type { TaxResult } from './taxes';
@@ -356,7 +356,7 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
       ],
       confirm: `Prüfe jeden offenen Posten: bezahlt, doppelt oder nicht mehr einzutreiben? Neue Rechnungen des Folgejahres für Leistungen aus diesem Jahr gehören dazu.${
         facts.partner_gaps.length
-          ? ' Bei einem Guthaben fehlt der Geschäftspartner. Es ist deshalb mit anderen offenen Posten verrechnet, und das ist nur beim selben Partner erlaubt (§ 246 Abs. 2 HGB). Verknüpfe die Zahlung mit ihrer Rechnung. Gibt es keine, storniere die Buchung und buche sie mit Kontakt neu.'
+          ? ' Bei einem Guthaben fehlt der Geschäftspartner. Es ist deshalb mit anderen offenen Posten verrechnet, und das ist nur beim selben Partner erlaubt (§ 246 Abs. 2 HGB). Verknüpfe die Zahlung mit ihrer Rechnung. Gibt es keine, trage den Kontakt am Bankumsatz ein: openfibu booking update --id <umsatz> --contact <kontakt>.'
           : ''
       }`,
       link: '/invoices',
@@ -734,7 +734,8 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
             missing: [
               ...proposed('reserve'),
               ...(input.reserve.required > 0 &&
-              input.reserve.booked > input.reserve.required
+              input.reserve.booked > input.reserve.required &&
+              !input.proposals.some((p) => p.item === 'reserve')
                 ? [
                     'Es ist mehr gebucht als vorgeschrieben. Bitte die Buchung berichtigen.',
                   ]
@@ -1050,11 +1051,9 @@ function windingItems(
   return result;
 }
 
-const euroText = (minor: number) =>
-  `${(minor / EUR).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
-
 /** Low-value assets written off at once must be in the register, § 6 Abs. 2
- * Satz 4 EStG. Up to 250 euros they can go to 6845 instead. */
+ * Satz 4 EStG. Up to 250 euros no register is needed: they can go to 6845,
+ * whose delivered name does not say so. */
 function lowValueGap(facts: ClosingFacts): string[] {
   const booked = facts.balances
     .filter((a) => a.number === '6260')
@@ -1065,7 +1064,7 @@ function lowValueGap(facts: ClosingFacts): string[] {
   return booked === listed
     ? []
     : [
-        `Auf 6260 stehen ${euroText(booked)} für geringwertige Güter, das Anlagenverzeichnis kennt davon ${euroText(listed)}. Storniere die direkte Buchung, buche den Kauf auf 670 und lege die Anlage an. Bis 250 € netto geht auch 6845 (§ 6 Abs. 2 EStG).`,
+        `Auf 6260 stehen ${euroText(booked)} für geringwertige Güter, das Anlagenverzeichnis kennt davon ${euroText(listed)}. Storniere die direkte Buchung, buche den Kauf auf 670 und lege die Anlage an. Bis 250 € netto braucht es kein Verzeichnis (§ 6 Abs. 2 EStG): Buche solche Käufe auf 6845 und wähle im Jahresabschluss „Werkzeuge und Kleingeräte“.`,
       ];
 }
 

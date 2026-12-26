@@ -56,7 +56,7 @@ export class AnnualBookingsService {
   /** One draft. Posting stays a separate step. */
   async draft(year: ClosingKey, key: string): Promise<void> {
     await this.write(async (tx, files) => {
-      const annual = await this.annual.withProposals(tx, year);
+      const { annual } = await this.annual.withProposals(tx, year);
       const proposal = annual.proposals!.find((p) => p.key === key);
       if (!proposal) throw new NotFoundException({ error: 'not_found' });
       if (proposal.status !== 'open')
@@ -66,6 +66,12 @@ export class AnnualBookingsService {
             proposal.note ??
             'Der Entwurf ist schon angelegt. Bitte prüfen und festschreiben.',
           booking_id: proposal.booking_id,
+        });
+      if (proposal.replaces)
+        throw new ConflictException({
+          error: 'closing_proposal_replaces',
+          message: `${proposal.title}: ${proposal.note} Das geht nur mit „Alles buchen“, damit Storno und neue Buchung zusammen entstehen.`,
+          booking_id: proposal.replaces,
         });
       await this.create(tx, annual, proposal, files);
     });
@@ -82,7 +88,7 @@ export class AnnualBookingsService {
       const booked: BookedProposal[] = [];
       const months = new Set<string>();
       const reopened = new Set<string>();
-      let annual = await this.annual.withProposals(tx, year);
+      let { annual } = await this.annual.withProposals(tx, year);
       const first = annual;
       await this.assertNoOtherDrafts(tx, annual);
       for (let round = 0; round < MAX_ROUNDS; round += 1) {
@@ -101,7 +107,14 @@ export class AnnualBookingsService {
         for (const month of await this.unlock(tx, touched, reason))
           reopened.add(month);
         for (const proposal of ready) {
-          if (proposal.status !== 'draft')
+          if (proposal.replaces)
+            await this.bookings.reverseInTransaction(
+              tx,
+              proposal.replaces,
+              actor,
+              `Ersetzt durch neue Abschlussbuchung${reason ? `: ${reason}` : ''}`,
+            );
+          if (proposal.status !== 'draft' && !proposal.cancels)
             await this.create(tx, annual, proposal, files);
           const { title, date, debit, credit, amount } = proposal;
           booked.push({ title, date, debit, credit, amount });
@@ -115,10 +128,11 @@ export class AnnualBookingsService {
             reason || `Abschlussbuchungen ${period.year}`,
           );
         }
-        const before = annual;
-        annual = await this.annual.withProposals(tx, year);
-        if (await this.annual.carryConfirmations(tx, before, annual))
-          annual = await this.annual.withProposals(tx, year);
+        annual = await this.annual.carryConfirmations(
+          tx,
+          annual,
+          await this.annual.withProposals(tx, year),
+        );
       }
       if (!booked.length)
         throw new ConflictException({

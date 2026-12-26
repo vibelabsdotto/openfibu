@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { AnnualClosing } from '../annual-accounts/closing';
 import { AssetsService } from '../assets/assets.service';
 import { BilanzService } from '../bilanz/bilanz.service';
 import { BookingsService } from '../bookings/bookings.service';
@@ -359,6 +360,33 @@ describe('annual closing on PostgreSQL', () => {
       expect(await failure(entries.bookAll(year, 'Noch einmal'))).toMatchObject(
         { error: 'closing_nothing_to_book' },
       );
+
+      // A later correction replaces what is booked, in the same single step.
+      const equity = async () =>
+        ((await state()) as Pick<AnnualClosing, 'statements'>).statements
+          .equity;
+      const figures = await equity();
+      const answer = async (closing_costs: number) => {
+        await closings.saveInput(year, {
+          kind: 'answers',
+          data: { ...answers, closing_costs },
+        });
+        await confirm((i) => i.before_taxes);
+        return (await entries.bookAll(year, 'Korrektur')).booked.map(
+          (b) => `${b.debit}/${b.credit}`,
+        );
+      };
+      expect(await answer(700)).toEqual([
+        '6827/3095',
+        '7610/3035',
+        '7600/3040',
+        '7608/3040',
+        '7765/2930',
+      ]);
+      expect((await state()).proposals).toEqual([]);
+      expect(await equity()).not.toEqual(figures);
+      await answer(500);
+      expect(await equity()).toEqual(figures);
     });
   }, 60000);
 

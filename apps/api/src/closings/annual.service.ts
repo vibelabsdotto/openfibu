@@ -114,8 +114,42 @@ export interface ClosingKey {
 }
 const partOf = (range: Pick<FiscalYear, 'part'>): number => range.part ?? 0;
 
-export type AnnualLoad =
-  { supported: true; annual: AnnualClosing | CashClosing } | AnnualUnsupported;
+export interface LoadedClosing {
+  supported: true;
+  annual: AnnualClosing | CashClosing;
+  /** The same closing with these fingerprints confirmed, without reading
+   * anything again. */
+  confirmed(
+    fingerprints: ReadonlyMap<string, string>,
+  ): AnnualClosing | CashClosing;
+}
+export type AnnualLoad = LoadedClosing | AnnualUnsupported;
+
+/** `compose` is pure, so a confirmation needs no second reading. */
+function loadedClosing<F extends { items: StoredItem[] }>(
+  facts: F,
+  compose: (facts: F) => AnnualClosing | CashClosing,
+): LoadedClosing {
+  return {
+    supported: true,
+    annual: compose(facts),
+    confirmed: (fingerprints) =>
+      compose({
+        ...facts,
+        items: facts.items.map((i) => ({
+          ...i,
+          confirmed: fingerprints.get(i.key) ?? i.confirmed,
+        })),
+      }),
+  };
+}
+
+const withoutBalance = () =>
+  new ConflictException({
+    error: 'closing_without_balance_sheet',
+    message:
+      'Das gibt es nur mit Bilanz. Was in keiner Zahlung steht, trägst du unter „euer_lines“ ein.',
+  });
 
 /** Which companies the guided closing covers. Asked by property, never by a
  * single legal form. */
@@ -233,20 +267,18 @@ export class AnnualService {
         beforeVersion,
         () => Promise.resolve(null),
       );
-      return {
-        supported: true,
-        annual: composeCashClosing(
-          await cashFacts({
-            tx,
-            database: this.adapter(tx),
-            range,
-            profile,
-            form,
-            base,
-            inputs,
-          }),
-        ),
-      };
+      return loadedClosing(
+        await cashFacts({
+          tx,
+          database: this.adapter(tx),
+          range,
+          profile,
+          form,
+          base,
+          inputs,
+        }),
+        composeCashClosing,
+      );
     }
     // Fiscal years of one assessment build on each other.
     const { years } = assessmentOf(profiles, range);
@@ -270,7 +302,7 @@ export class AnnualService {
       form,
       beforeVersion,
     );
-    return { supported: true, annual: composeClosing(facts) };
+    return loadedClosing(facts, composeClosing);
   }
 
   private async facts(
@@ -1197,15 +1229,17 @@ export class AnnualService {
   async carryConfirmations(
     tx: DbExecutor,
     before: AnnualClosing | CashClosing,
-    after: AnnualClosing | CashClosing,
-  ): Promise<boolean> {
+    loaded: LoadedClosing,
+  ): Promise<AnnualClosing | CashClosing> {
+    const after = loaded.annual;
     const known = new Set(
       before.items.filter((i) => i.confirmed).map((i) => i.key),
     );
     const moved = after.items.filter(
       (i) => i.before_taxes && known.has(i.key) && !i.confirmed,
     );
-    if (!moved.length) return false;
+    if (!moved.length) return after;
+    const fingerprints = new Map(moved.map((i) => [i.key, i.fingerprint]));
     const { confirmations } = await this.inputs(tx, after.period);
     await this.store(
       tx,
@@ -1213,14 +1247,14 @@ export class AnnualService {
       'confirmations',
       {
         ...confirmations,
-        ...Object.fromEntries(moved.map((i) => [i.key, i.fingerprint])),
+        ...Object.fromEntries(fingerprints),
       },
       confirmations,
     );
-    return true;
+    return loaded.confirmed(fingerprints);
   }
 
-  async supported(tx: DbExecutor, key: ClosingKey) {
+  async supported(tx: DbExecutor, key: ClosingKey): Promise<LoadedClosing> {
     const loaded = await this.load(tx, key, 1);
     if (!loaded.supported)
       throw new ConflictException({
@@ -1232,25 +1266,17 @@ export class AnnualService {
 
   /** Closings with entries to book: with a balance sheet, and associations
    * and foundations for the tax the bank kept back. */
-  async withProposals(
-    tx: DbExecutor,
-    key: ClosingKey,
-  ): Promise<AnnualClosing | CashClosing> {
-    const { annual } = await this.supported(tx, key);
-    return isCashClosing(annual) && annual.proposals
-      ? annual
-      : this.withBalance(tx, key);
+  async withProposals(tx: DbExecutor, key: ClosingKey): Promise<LoadedClosing> {
+    const loaded = await this.supported(tx, key);
+    if (isCashClosing(loaded.annual) && !loaded.annual.proposals)
+      throw withoutBalance();
+    return loaded;
   }
 
   /** For steps that exist only with a balance sheet. */
   async withBalance(tx: DbExecutor, key: ClosingKey): Promise<AnnualClosing> {
     const { annual } = await this.supported(tx, key);
-    if (isCashClosing(annual))
-      throw new ConflictException({
-        error: 'closing_without_balance_sheet',
-        message:
-          'Das gibt es nur mit Bilanz. Was in keiner Zahlung steht, trägst du unter „euer_lines“ ein.',
-      });
+    if (isCashClosing(annual)) throw withoutBalance();
     return annual;
   }
 

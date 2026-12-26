@@ -752,7 +752,6 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
       : []),
   ];
 
-  const deferrals = facts.deferrals ?? [];
   const proposalInput = {
     year: period.year,
     part: period.part,
@@ -762,7 +761,7 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
     booked: new Map(facts.booked.map((b) => [b.document_number, b])),
     closing_costs: amountOf(answers, 'closing_costs'),
     closing_costs_released: amountOf(answers, 'closing_costs_released'),
-    deferrals,
+    deferrals: facts.deferrals,
     previous_deferrals: facts.previous_deferrals,
     taxes,
     reserve,
@@ -814,7 +813,7 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
           ...p,
           status: 'waiting' as const,
           locked_period: p.date.slice(0, 7),
-          note: `${monthName(p.date)} ist gesperrt. „Alles buchen“ öffnet den Monat, bucht und sperrt ihn wieder.`,
+          note: `${monthName(p.date)} ist gesperrt. „Alles buchen“ öffnet den Monat, bucht und sperrt ihn wieder.${p.note ? ` ${p.note}` : ''}`,
         }
       : p,
   );

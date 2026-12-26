@@ -8,6 +8,7 @@ export type AnnualItem = {
   group: string
   title: string
   check: "books" | "person"
+  before_taxes: boolean
   status: ItemStatus
   missing: string[]
   reason: string
@@ -44,6 +45,8 @@ export type AnnualProposal = {
   differs?: boolean
   /** Only the lock of this month holds it up. */
   locked_period?: string
+  /** Posted entry that "Alles buchen" reverses in the same step. */
+  replaces?: string
   booking_id?: string
 }
 export type AnnualFile = { name: string; label: string }

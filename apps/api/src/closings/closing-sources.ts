@@ -72,7 +72,10 @@ export async function closingCaptureSources<T>(
 /** Entries created from the proposals of a closing, found by their number. */
 export async function closingEntries(tx: DbExecutor, prefix: string) {
   const { rows } = await tx.execute(
-    sql`select b.id, b.status, b.amount, b.document_number from bookings b
+    sql`select b.id, b.status, b.amount, b.document_number,
+        d.number as debit, c.number as credit from bookings b
+      left join chart_of_accounts d on d.tenant_id=b.tenant_id and d.id=b.coa_id
+      left join chart_of_accounts c on c.tenant_id=b.tenant_id and c.id=b.counter_coa_id
       where b.tenant_id=${tenantId()} and b.type='entry' and b.reversal_of is null
         and b.status in ('draft','posted') and b.document_number like ${`${prefix}%`}
         and (b.status='posted' or ${workflowRecordFilter('booking', sql`b.id`)})
@@ -82,6 +85,8 @@ export async function closingEntries(tx: DbExecutor, prefix: string) {
     id: String(b.id),
     status: String(b.status),
     amount: Number(b.amount),
+    debit: String(b.debit),
+    credit: String(b.credit),
     document_number: String(b.document_number),
   }));
 }
