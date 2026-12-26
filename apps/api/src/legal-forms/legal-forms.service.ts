@@ -31,6 +31,7 @@ import {
 } from './dto';
 import {
   defaultVatPeriod,
+  vatPeriodIn,
   calendarYearOnly,
   explainingProfile,
   fiscalYearAt,
@@ -597,8 +598,9 @@ export class LegalFormsService {
     const foundedOn = keep(dto.founded_on, before?.founded_on ?? null);
     const vatPeriod =
       dto.vat_period ??
-      before?.vat_period ??
-      defaultVatPeriod(foundedOn, dto.valid_from);
+      (before
+        ? vatPeriodIn({ ...before, founded_on: foundedOn }, dto.valid_from)
+        : defaultVatPeriod(foundedOn, dto.valid_from));
     return {
       valid_from: dto.valid_from,
       legal_form: form.key,

@@ -301,6 +301,23 @@ export function defaultVatPeriod(
     : 'quarterly';
 }
 
+/** The period of a state in another year. Quarterly from a year in which the
+ * monthly duty of founders was suspended does not carry over into a year in
+ * which it applies. */
+export function vatPeriodIn(
+  state: {
+    valid_from: string;
+    vat_period: 'monthly' | 'quarterly' | 'yearly';
+    founded_on: string | null;
+  },
+  date: string,
+): 'monthly' | 'quarterly' | 'yearly' {
+  return state.vat_period === 'quarterly' &&
+    state.valid_from.slice(0, 4) < date.slice(0, 4)
+    ? defaultVatPeriod(state.founded_on, date)
+    : state.vat_period;
+}
+
 export interface FieldIssue {
   field: string;
   code: string;

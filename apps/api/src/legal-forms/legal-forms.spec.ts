@@ -10,6 +10,7 @@ import {
   profitMethodRule,
   suggestLegalForm,
   taxProperties,
+  vatPeriodIn,
 } from './profile';
 
 /** Official list of legal forms (GewAn, Bavarian tax administration, 2026). */
@@ -151,6 +152,20 @@ describe('defaultVatPeriod', () => {
     expect(defaultVatPeriod('2026-03-01', '2027-01-01')).toBe('monthly');
     expect(defaultVatPeriod('2026-03-01', '2028-01-01')).toBe('quarterly');
     expect(defaultVatPeriod(null, '2027-01-01')).toBe('quarterly');
+    // A state of 2026 does not carry its quarterly period into 2027.
+    const state = {
+      valid_from: '2026-08-24',
+      vat_period: 'quarterly' as const,
+      founded_on: '2026-08-24',
+    };
+    expect(vatPeriodIn(state, '2026-12-31')).toBe('quarterly');
+    expect(vatPeriodIn(state, '2027-01-01')).toBe('monthly');
+    expect(
+      vatPeriodIn({ ...state, valid_from: '2027-01-01' }, '2027-06-01'),
+    ).toBe('quarterly');
+    expect(vatPeriodIn({ ...state, vat_period: 'yearly' }, '2027-06-01')).toBe(
+      'yearly',
+    );
   });
 });
 

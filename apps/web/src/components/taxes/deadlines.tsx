@@ -128,6 +128,7 @@ export function DeadlinesSection() {
     <Card className="min-w-0">
       <CardHeader>
         <CardTitle><h2>Termine</h2></CardTitle>
+        <CardDescription>Ohne Lohnsteuer und Sozialabgaben. Die Termine dafür kennt dein Lohnprogramm.</CardDescription>
         {resource.data?.federal_state_missing && <CardDescription>
           Ohne Bundesland zählen nur bundesweite Feiertage. <Link href="/settings/company" className="underline underline-offset-4">Bundesland eintragen</Link>
         </CardDescription>}

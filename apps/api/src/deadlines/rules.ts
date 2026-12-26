@@ -7,6 +7,7 @@ import {
   liquidationPeriod,
   profileAt,
   taxProperties,
+  vatPeriodIn,
   type TaxProperties,
 } from '../legal-forms/profile';
 import type { LegalForm } from '../legal-forms/types';
@@ -265,7 +266,9 @@ export function computeDeadlines(
       const over = (months: number) =>
         ended !== null && ended <= endOfMonthAfter(end, -months);
       if (!at || !at.form.vat || at.profile.vat_status !== 'regular') continue;
-      const { vat_period, vat_extension } = at.profile;
+      const { vat_extension } = at.profile;
+      const vat_period = vatPeriodIn(at.profile, end);
+      const founders = vat_period !== at.profile.vat_period;
       const quarter = month / 3;
       const quarterly = vat_period === 'quarterly' && month % 3 === 0;
       if (
@@ -287,7 +290,14 @@ export function computeDeadlines(
           basis: vat_extension
             ? '§ 18 Abs. 1 UStG, § 46 UStDV'
             : '§ 18 Abs. 1 UStG',
-          note: vat_extension ? 'Mit Dauerfristverlängerung.' : null,
+          note:
+            [
+              vat_extension && 'Mit Dauerfristverlängerung.',
+              founders &&
+                'Ab 2027 im Jahr der Gründung und im Jahr danach monatlich. Stelle es in den Unternehmensdaten um.',
+            ]
+              .filter(Boolean)
+              .join(' ') || null,
         });
       if (
         month % 3 === 0 &&
@@ -312,7 +322,7 @@ export function computeDeadlines(
       (!ended || ended >= `${year}-01-01`) &&
       january?.form.vat &&
       january.profile.vat_status === 'regular' &&
-      january.profile.vat_period === 'monthly' &&
+      vatPeriodIn(january.profile, `${year}-01-31`) === 'monthly' &&
       january.profile.vat_extension
     )
       add({

@@ -243,6 +243,28 @@ describe('deadlines', () => {
     ]);
   });
 
+  it('lists monthly returns from 2027 for a company founded the year before', () => {
+    const first = (valid_from: string, founded_on = '2026-08-24') =>
+      dates(
+        compute({ valid_from, founded_on }, '2026-10-01', '2027-04-30'),
+        'vat_return',
+      ).map((d) => d[0]);
+    expect(first('2026-08-24')).toEqual([
+      '2026-Q3',
+      '2026-Q4',
+      '2027-01',
+      '2027-02',
+      '2027-03',
+    ]);
+    // A state of 2027 says it itself, and older companies stay quarterly.
+    expect(first('2026-08-24', '2024-05-01')).toEqual([
+      '2026-Q3',
+      '2026-Q4',
+      '2027-Q1',
+    ]);
+    expect(first('2027-01-01')).toContain('2027-Q1');
+  });
+
   it('taxes the winding up once and stops when the company is gone', () => {
     // Dissolved on 15 May 2026, closed on 31 January 2028.
     const list = compute({}, '2026-01-01', '2029-12-31', {

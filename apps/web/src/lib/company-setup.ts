@@ -249,12 +249,13 @@ export function companyFromContact(contact: Contact | undefined): { company: Com
   }
 }
 
-/** First day of the running fiscal year, never before the founding. */
+/** First day of the running fiscal year, never before the founding. A company
+ * founded in the year before starts with its founding: that year still needs its closing. */
 export function defaultValidFrom(today: string, startMonth: number, foundedOn: string) {
   const month = String(startMonth).padStart(2, "0")
   const year = Number(today.slice(0, 4)) - (today.slice(5, 7) < month ? 1 : 0)
   const start = `${year}-${month}-01`
-  return foundedOn > start ? foundedOn : start
+  return foundedOn >= `${year - 1}-${month}-01` ? foundedOn : start
 }
 
 // -- requests -------------------------------------------------------------
