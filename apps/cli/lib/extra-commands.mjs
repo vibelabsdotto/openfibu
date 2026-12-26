@@ -179,7 +179,7 @@ export async function runExtra(command, args, ctx) {
   }
   if (command === 'report trial-balance' && data?.excluded_drafts?.count) {
     const left = data.excluded_drafts;
-    process.stderr.write(`Hinweis: ${left.count} ${left.count === 1 ? 'Entwurf zählt' : 'Entwürfe zählen'} nicht mit, zusammen ${left.amount_eur}. Alle stehen in excluded_drafts.\n${left.reasons.map((reason) => `  ${reason.count}x ${reason.message}`).join('\n')}\n`);
+    process.stderr.write(`Hinweis: ${left.count} ${left.count === 1 ? 'Entwurf zählt' : 'Entwürfe zählen'} nicht mit, zusammen ${left.amount_eur} EUR. Alle stehen in excluded_drafts.\n${left.reasons.map((reason) => `  ${reason.count}x ${reason.message}`).join('\n')}\n`);
   }
   // JSON keeps every producer field; readable nested JSON is the human fallback.
   if (command === 'booking entry add' && !ctx.json) process.stdout.write(`Split angelegt und zurückgelesen\n${bookingTaxLines(data?.booking ?? data)}\n`);

@@ -37,7 +37,7 @@ function bulkText(data) {
   return [
     `${data.count} Umsätze vom ${data.first_date} bis ${data.last_date}, Summe ${data.total_eur} ${data.currency} (netto ${data.net_eur}, Steuer ${data.tax_eur})`,
     `Konto: ${data.account ? `${data.account.number} ${data.account.name}` : 'fehlt'}${data.document_id ? `, gemeinsamer Beleg ${data.document_id}` : ', ohne gemeinsamen Beleg'}`,
-    ...data.items.map((item) => `  ${item.can_save ? '✓' : '✗'} ${item.booking_date} ${item.gross_eur} ${item.currency} ${item.counterparty || item.notes} ${item.bank_id}`),
+    ...data.items.map((item) => `  ${item.can_save ? '✓' : '✗'} ${item.booking_date} ${item.bank_amount < 0 ? '-' : ''}${item.gross_eur} ${item.currency} ${item.counterparty || item.notes} ${item.bank_id}`),
     ...data.blocking_issues.map((issue) => `Hindernis: ${issue.message} (${issue.bank_ids.length} von ${data.count})`),
     ...data.warning_issues.map((issue) => `Hinweis: ${issue.message} (${issue.bank_ids.length} von ${data.count})`),
     data.can_save ? `Bereit. fingerprint: ${data.fingerprint}` : 'So wird nichts gebucht.',
@@ -56,7 +56,9 @@ export async function runBooking(command, args, ctx) {
   }
   const status = (id) => request(url, { path: `/v1/bookings/kontierung/bulk/${encodeURIComponent(id)}`, token: key });
   if (command === 'booking bulk status') return out(await status(uuid(args['idempotency-key'], 'idempotency-key')));
-  const body = { bank_ids: args['bank-ids'].split(',').map((id) => uuid(id.trim(), 'bank-ids')), account_id: uuid(args.coa, 'coa') };
+  const bankIds = args['bank-ids'].split(',').map((id) => id.trim());
+  if (!bankIds.every((id) => sameBookingId(id, id))) throw new UsageError('--bank-ids erwartet die Kennungen der Bankumsätze, mit Komma getrennt');
+  const body = { bank_ids: bankIds, account_id: uuid(args.coa, 'coa') };
   if (args['document-id'] !== undefined) body.document_id = uuid(args['document-id'], 'document-id');
   for (const [flag, field] of [['notes', 'notes'], ['rationale', 'rationale'], ['tax-date', 'tax_date'], ['sphere', 'sphere']]) if (args[flag] !== undefined) body[field] = args[flag];
   copyBookingTax(args, body);
