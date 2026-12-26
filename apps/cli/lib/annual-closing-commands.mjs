@@ -101,7 +101,7 @@ function questionsText(d) {
   for (const q of d.questions) {
     const value = d.answers[q.key];
     const detail = d.answers[`${q.key}_detail`];
-    lines.push(`[${q.answered ? 'beantwortet' : 'offen'}] ${q.key} (${q.type}): ${q.label}`);
+    lines.push(`[${!q.answered ? 'offen' : value === undefined ? 'freiwillig' : 'beantwortet'}] ${q.key} (${q.type}): ${q.label}`);
     if (q.hint) lines.push(`    ${q.hint}`);
     if (q.options) lines.push(`    Werte: ${q.options.map((o) => `${o.value} (${o.label})`).join(', ')}`);
     if (q.detail) lines.push(`    Bei true zusätzlich ${q.key}_detail: ${q.detail}`);

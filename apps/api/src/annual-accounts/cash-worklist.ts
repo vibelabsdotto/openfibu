@@ -10,7 +10,12 @@ import type { VatYear } from './forms';
 import { beneficiaryTax, type SeparateIncome } from './separate-income';
 import { amountOf, textOf } from './questions';
 import type { TaxMissing, TaxResult } from './taxes';
-import { pendingDepreciation, workItems, type WorkDraft } from './work-items';
+import {
+  companyCommand,
+  pendingDepreciation,
+  workItems,
+  type WorkDraft,
+} from './work-items';
 import type { ItemFigure, ItemGroup, WorkItem } from './worklist';
 
 /** Work list of a year without a balance sheet. */
@@ -69,6 +74,7 @@ export function cashWorkList(input: {
     title: 'Firmendaten vollständig',
     missing: facts.company_issues.map((i) => i.message),
     link: '/settings/company',
+    command: companyCommand(facts.company_issues),
   });
   add({
     key: 'bookings',
@@ -190,6 +196,7 @@ export function cashWorkList(input: {
       group: 'assets',
       title: 'Größere Käufe stehen im Anlagevermögen',
       figures: facts.low_value,
+      missing: facts.asset_gaps,
       confirm:
         'Über 800 € netto wird abgeschrieben (§ 6 Abs. 2 EStG). Prüfe auch die übrigen Kosten.',
       link: '/bookkeeping?tab=assets',

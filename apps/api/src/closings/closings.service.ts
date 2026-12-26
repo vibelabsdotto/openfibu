@@ -463,6 +463,9 @@ export class ClosingsService {
       if (!loaded.supported) return { year, ...loaded };
       const { annual } = loaded;
       const submissions = await this.submissions(tx, place);
+      const sending = ericSetup().missing.length === 0;
+      const reachable = (packages: AnnualClosing['packages']) =>
+        sending ? packages : sentElsewhere(packages);
       const closing = latest && {
         id: latest.id,
         version: latest.version,
@@ -474,7 +477,7 @@ export class ClosingsService {
         submission_ready:
           latest.snapshot.submission_ready === true && released(latest),
         blocking_issues: latest.snapshot.blocking_issues,
-        packages: latest.snapshot.annual!.packages,
+        packages: reachable(latest.snapshot.annual!.packages),
         documents: closingDocuments(latest.snapshot.annual!),
         /** The books still say what this version says, and it can be signed:
          * one frozen with open points stays as it is and needs a successor. */
@@ -526,7 +529,6 @@ export class ClosingsService {
       const version = taxonomyFor(annual.period.from, annual.period.to);
       const positions = version && taxonomy(version).positions;
       const { ebilanz, opening_ebilanz, ...rest } = annual;
-      const sending = ericSetup().missing.length === 0;
       const summary = (e: AnnualClosing['ebilanz']) => ({
         taxonomy: e.taxonomy,
         positions: e.positions,
@@ -535,7 +537,7 @@ export class ClosingsService {
       return {
         ...rest,
         ...common,
-        packages: sending ? rest.packages : sentElsewhere(rest.packages),
+        packages: reachable(rest.packages),
         ebilanz: summary(ebilanz),
         opening_ebilanz: opening_ebilanz && summary(opening_ebilanz),
         /** The E-Bilanz can be sent from here. */
@@ -1422,7 +1424,7 @@ export function nextStep(
       text: pack.ready ? pack.steps[0] : pack.missing[0],
       link: page,
       command:
-        pack.ready && (pack.key === 'ebilanz' || pack.key === 'opening_ebilanz')
+        pack.ready && pack.place === 'OpenFibu'
           ? `openfibu closing ebilanz --year ${y}${at}${pack.key === 'ebilanz' ? '' : ' --report opening'}`
           : `openfibu closing submit ${closing.id} --package ${pack.key} --submitted-on <datum> --document-id <protokoll>`,
     };

@@ -17,7 +17,12 @@ import {
   paysTradeTax,
   type ClosingTraits,
 } from './traits';
-import { pendingDepreciation, workItems, type WorkDraft } from './work-items';
+import {
+  companyCommand,
+  pendingDepreciation,
+  workItems,
+  type WorkDraft,
+} from './work-items';
 
 /** Work list of a closing. A point is settled by the books or, where only a
  * person can judge, by a confirmation of the figures shown. */
@@ -234,7 +239,7 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
       title: 'Firmendaten vollständig',
       missing: facts.company_issues.map((i) => i.message),
       link: '/settings/company',
-      command: `${base} year ${at}`,
+      command: companyCommand(facts.company_issues),
     },
     {
       key: 'bookings',
@@ -481,6 +486,7 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
       figures: [...movements(6260, 6269), ...movements(6845)],
       missing: [
         ...drafted('Käufe und geringwertige Güter', 6260, 6269),
+        ...facts.asset_gaps,
         ...lowValueGap(facts),
       ],
       confirm:

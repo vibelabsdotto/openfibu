@@ -134,6 +134,7 @@ const founding = (books: Books): ClosingFacts => ({
   chart: Object.keys(books),
   assets: [],
   asset_issues: [],
+  asset_gaps: [],
   assets_pending: [],
   drafts: 0,
   source_issues: [],

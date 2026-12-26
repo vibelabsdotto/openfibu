@@ -48,6 +48,7 @@ type Shared =
   | 'dates'
   | 'assets'
   | 'asset_issues'
+  | 'asset_gaps'
   | 'assets_pending'
   | 'drafts'
   | 'source_issues'

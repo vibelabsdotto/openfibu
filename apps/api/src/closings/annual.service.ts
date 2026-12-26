@@ -677,7 +677,8 @@ export class AnnualService {
             depreciation_total: a.depreciation_cumulative,
           };
         }),
-      asset_issues: [...new Set(assetIssues(register).map((i) => i.action))],
+      asset_issues: assetTexts(register, false),
+      asset_gaps: assetTexts(register, true),
       assets_pending: register.assets
         .filter((a) => a.pending_depreciation_years.length)
         .map((a) => {
@@ -1428,6 +1429,18 @@ export function assetIssues(register: {
       !i.ids?.every((id) => disposed.has(id)),
   );
 }
+
+/** `gaps`: asset accounts that differ from the register, else the rest. */
+const assetTexts = (
+  register: Parameters<typeof assetIssues>[0],
+  gaps: boolean,
+) => [
+  ...new Set(
+    assetIssues(register)
+      .filter((i) => (i.code === 'asset_gl_difference') === gaps)
+      .map((i) => i.action),
+  ),
+];
 
 interface FrozenYear {
   statements: AnnualClosing['statements'] | null;

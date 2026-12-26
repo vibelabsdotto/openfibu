@@ -188,6 +188,8 @@ export interface ClosingFacts {
   chart: string[];
   assets: AssetFacts[];
   asset_issues: string[];
+  /** Asset accounts that differ from the register. */
+  asset_gaps: string[];
   assets_pending: PendingDepreciation[];
   drafts: number;
   /** Accounts of the drafts of this fiscal year. */

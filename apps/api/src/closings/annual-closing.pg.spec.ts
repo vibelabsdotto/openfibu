@@ -266,6 +266,12 @@ describe('annual closing on PostgreSQL', () => {
       const shipping = await book('2026-11-06', '670', '1800', 15.5, NO_VAT);
       await lock('2026-01');
       await lock('2026-11');
+      const empty = (await state()).items.find(
+        (i) => i.key === 'asset_additions',
+      );
+      expect(empty?.missing[0]).toMatch(
+        /^Auf 670 stehen 315,50\s€, im Anlagenverzeichnis 0,00\s€\./,
+      );
       await new PeriodsService(db).unlock(
         '2026-11',
         context.email,

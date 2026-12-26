@@ -93,6 +93,7 @@ const facts = (change: Partial<CashFacts> = {}): CashFacts => ({
   assets: [],
   asset_names: {},
   asset_issues: [],
+  asset_gaps: [],
   assets_pending: [],
   low_value: [],
   drafts: 0,

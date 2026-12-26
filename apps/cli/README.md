@@ -197,7 +197,9 @@ openfibu legal-forms --json
 openfibu company profile --json
 # Vorschau, schreibt nichts:
 openfibu company profile set --valid-from 2026-01-01 --legal-form ug --share-capital 1000 --dry-run
-# Danach denselben Befehl ohne --dry-run. Beteiligte einzeln:
+# Danach denselben Befehl ohne --dry-run. Eine einzelne Angabe im heutigen Stand ändern:
+openfibu company profile set --manager "Beispiel Person, Geschäftsführerin"
+# Beteiligte einzeln:
 openfibu company partner add --role shareholder --name "Beispiel Person" --contribution 1000
 # Leeres Unternehmen in einem Schritt:
 openfibu company setup --file einrichtung.json
@@ -224,7 +226,7 @@ Neue Rechnungsentwürfe mit diesem Verkäufer übernehmen das Logo für ihre PDF
 
 Adress-Flags ersetzen die vollständige Adressliste durch genau eine Adresse. Für mehrere Adressen oder bewusstes Leeren dienen `--addresses '<JSON-Array>'`, `--types '<JSON-Array>'`, `--roles '<JSON-Array>'`. `[]` leert die jeweilige Liste. JSON-Listen dürfen nicht mit deren einzelnen Flags kombiniert werden.
 
-Anlagekonten und rechtliche Eignung sind explizite Eingaben für `asset add`: `--movable-asset true|false`, `--fixed-asset-coa-id`, `--depreciation-coa-id`, optional `--independently-usable`, `--declining-rate`. `asset depreciate --id <id> --year <jahr>` ruft die periodische AfA-Buchung auf.
+Anlagekonten und rechtliche Eignung sind explizite Eingaben für `asset add`: `--movable-asset true|false`, `--fixed-asset-coa-id`, `--depreciation-coa-id`, optional `--independently-usable`, `--declining-rate`. Die Beträge der Buchungen müssen `--cost` ergeben. Stehen Preis und Versand in zwei Buchungen, nennt `--booking-id` den Kauf und `--extra-booking-ids` die übrigen, mit Komma getrennt. `asset depreciate --id <id> --year <jahr>` ruft die periodische AfA-Buchung auf.
 
 ## Buchungen, Originale und Berichte
 
@@ -432,6 +434,9 @@ Mit Bilanz und ohne (EÜR, Vereine, Eigentümergemeinschaft). Enden im selben Ja
 
 ```sh
 openfibu closing year --year 2026 --json
+# Konten ohne Platz in der E-Bilanz: wenige passende Vorschläge, hier die ganze Liste
+openfibu closing year --year 2026 --all-positions
+# Nur Fragen, Antworten und was noch offen ist
 openfibu closing questions --year 2026
 openfibu closing answer --year 2026 --answers '{"employees":0,"gifts":false}'
 openfibu closing input --year 2026 --kind deferrals --data '{"items":[]}'
@@ -471,7 +476,7 @@ openfibu closing original <paket-uuid> --document-id <original-uuid> --out origi
 
 `closecalc`, auch `closing calculate`, liest die tatsächlichen API-Berichte für Eröffnungs-SuSa zum Vorjahresende, End-SuSa, Bilanz, GuV, Rücklage und Anlagenverzeichnis. Es gibt keinen separaten Preview-Endpunkt im Abschlussvertrag. Die CLI sammelt deshalb sechs GET-Antworten unverändert unter `reports`. Das Ergebnis ist ausdrücklich `atomic_snapshot: false`, `completed_hgb: false`, `submission_ready: false`. Es erzeugt kein Paket, keine Buchung und keine Freigabe. Wenn eine Abfrage scheitert, bleibt stdout leer. Für den unveränderlichen, transaktional erfassten Paketstand dient `closing add`.
 
-`closing package` ist ein Alias für `closing add`; `closing list` für `closings`; `closing get` für `closing show`. Die Liste unterstützt nur `--year`, `--page` und `--limit`. Abruf und Erstellung geben das vollständige API-Objekt einschließlich Entscheidungen, Ereignissen, Hashes, Originalmanifest und Blockern aus.
+`closing package` ist ein Alias für `closing add`; `closing list` für `closings`; `closing get` für `closing show`. Die Liste unterstützt nur `--year`, `--page` und `--limit`. Abruf und Erstellung geben eine kurze Zusammenfassung aus, mit `--json` das vollständige API-Objekt einschließlich Entscheidungen, Ereignissen, Hashes, Originalmanifest und Blockern.
 
 Pakete brauchen `--year` als Kalenderjahr 1900 bis 9998 und `--reason`. Eine Folgeversion benötigt `--replaces-id <unmittelbare-vorgänger-uuid>`. `--decisions '<JSON-Array>'` enthält ausschließlich Objekte mit `kind`, `document_id`, `note` und optional `amount`. Unterstützt sind `fiscal_basis`, `opening`, `carryforward`, `result`, `reserve`, `notes`, `tax_reconciliation`, `reconciliations`. Doppelte Arten, unbekannte Felder oder unsichere Beträge werden vor HTTP abgelehnt. `amount` ist eine sichere ganzzahlige SCALE=4-Minor-Unit-Zahl, kein EUR-String. Ohne Entscheidungen wird explizit `[]` gesendet, fehlende Nachweise bleiben API-Blocker.
 

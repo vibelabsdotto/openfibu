@@ -99,3 +99,15 @@ export function workItems(
     };
   });
 }
+
+const OWN_CONTACT = new Set(['own_company', 'street', 'zip', 'city']);
+
+/** Where the first missing fact about the company is entered. */
+export function companyCommand(issues: { code: string }[]): string {
+  const code = issues[0]?.code;
+  if (!code) return 'openfibu company profile';
+  if (OWN_CONTACT.has(code)) return 'openfibu contacts --type own';
+  return code.startsWith('partner')
+    ? 'openfibu company partners'
+    : 'openfibu company profile set --help';
+}

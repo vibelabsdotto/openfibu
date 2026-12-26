@@ -62,7 +62,7 @@ Conflicts: `period_lock_changed` for stale previews or failed journal readback, 
 
 ## Exact readback and uncertain responses
 
-`GET /v1/periods/:period/lock-commands/:key` returns the command response with `replayed:true`, or JSON `null`. It checks the same tenant and period and verifies that all recorded draft IDs still exist as posted/reversed journal entries. `null` is not proof that an in-flight commit failed. Persist the complete payload and key before POST. After an ambiguous response, read this exact command; do not generate a new key or automatically resend. A deliberately retried identical command is idempotent.
+`GET /v1/periods/:period/lock-commands/:key` returns the command response with `replayed:true`, or JSON `null`. It checks the same tenant and period and verifies that all recorded draft IDs still exist as posted/reversed journal entries. `null` is not proof that an in-flight commit failed. This answer already proves the lock, so a client does not read the entries one by one. Persist the complete payload and key before POST. After an ambiguous response, read this exact command; do not generate a new key or automatically resend. A deliberately retried identical command is idempotent.
 
 A later unlock leaves `committed:true` but returns the current `locked:false`. Replaying the old command does not relock the period or post later additions. A new lock requires a new preview and command key. The readback does not claim that a later lock cycle is this command's original cycle.
 
@@ -82,4 +82,4 @@ Period lock is not an annual closing, filing approval, bank reconciliation or co
 
 ## Monatsübersicht
 
-`GET /v1/periods/overview` ist schreibfrei und liefert je Monat mit Buchungen oder Sperrhistorie: `period`, Zustand `open|locked`, Anzahl Entwürfe und festgeschriebener Buchungen, Buchungsvolumen, Sperrnotiz sowie den Sperr-/Entsperrverlauf mit Begründung und Zeitpunkt. Die Web-Monatsübersicht nutzt diesen Endpunkt; festgeschrieben wird weiterhin ausschließlich über `lock-preview` und `lock-commit`.
+`GET /v1/periods/overview` ist schreibfrei und liefert je Monat mit Buchungen oder Sperrhistorie: `period`, Zustand `open|locked`, Anzahl Entwürfe und festgeschriebener Buchungen, Buchungsvolumen, Sperrnotiz sowie den Sperr-/Entsperrverlauf mit Begründung und Zeitpunkt. Dazu `vat_return` `{period, submitted_on, open_step, hint}`: was zwischen Umsatzsteuer-Voranmeldung und Monatssperre noch fehlt (`lock_months` oder `record_submission`). Die Web-Monatsübersicht nutzt diesen Endpunkt; festgeschrieben wird weiterhin ausschließlich über `lock-preview` und `lock-commit`.

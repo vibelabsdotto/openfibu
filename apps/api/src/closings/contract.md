@@ -8,15 +8,21 @@ Two stages share the same tables, versions, events and hashes. The guided closin
 
 - `period`, `company`, `partners`, `statements` (§§ 266, 275 HGB), `previous_statements`, `asset_schedule`, `size`, `notes`, `taxes`, `reserve`, `resolution`, `carried_forward`
 - `items`: work list. `status` is `open`, `done` or `not_applicable`. `check:'books'` is settled only by the books, `check:'person'` by a confirmation with the current `fingerprint`. A confirmation lapses when its figures change (`changed:true`).
+  What the documents need about the company and its owners is asked in `company`, not first in a package. `payroll`, `depreciation` and `asset_additions` count drafts of the year and stay open until they are posted. `asset_additions` also stays open while a fixed-asset account differs from the register, or while account 6260 shows more than the register wrote off (§ 6 Abs. 2 EStG).
 - `choices`: last days of the fiscal years ending in the year, empty for a single one
 - `labels.resolution`: what the form for signature and resolution asks for this legal form
 - `traits`, `partner_income` (owners and partners), `charity` (areas of a charitable body)
 - `links`, `earlier`: only where a fiscal year does not stand alone. `links.assessment` is the period taxed together with `final` on its last fiscal year, `links.vat` the calendar year of the VAT return or null, `links.liquidation` the winding up. `earlier` holds what the fiscal years before contribute to the same assessment.
-- `questions`, `answers`, `suggestions` (previous year, never applied by itself), `deferrals`, `adjustments`, `account_positions`, `position_options`
+- `questions`, `answers`, `suggestions` (previous year, never applied by itself), `deferrals`, `adjustments`, `account_positions`, `position_options`. Each option has `suggestions`, up to five positions that fit the number and the name of the account, best first, and `options`, the whole list. Only a changed position is checked against the taxonomy.
 - `proposals`: `status` `open`, `waiting` (see `note`) or `draft`
 - `packages`: per recipient `needed`, `ready`, `missing`, `place`, `due_on`, `access`, `steps`, `files`
 - `closing`: latest frozen version with `current`. False as well for a version frozen with open points: it cannot be signed and needs a successor. It compares figures, answers and decisions, not wording or layout, so a new release does not void a signed version.
+  On a server without ERiC its E-Bilanz packages name another program as `place`, like the ones of the draft.
 - `submissions`, `documents`, `next`, `over`, `submission_ready`
+
+Receivables and debts are never netted, § 246 Abs. 2 HGB: `statements` and everything built on them (E-Bilanz, size class, list of accounts) split trade receivables and payables by business partner. A partner with the opposite balance moves to the other side; nothing is posted. Entries without a partner are named in `statements.issues`.
+
+Papers that are not signed say so. `Festgestellt am` and `Unterschrieben am` appear in the balance sheet for the register only once the frozen version has its signed original; until then it carries a draft note.
 
 Amounts are minor units in the response and EUR in `inputs`.
 

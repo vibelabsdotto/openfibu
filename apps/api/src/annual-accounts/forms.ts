@@ -2,6 +2,7 @@ import type { YearLinks } from '../legal-forms/assessment';
 import { amountOf, detailKey, textOf, yesNo, type Answers } from './questions';
 import { balanceLayout } from './statements';
 import type { AccountShare, AnnualStatements } from './statements';
+import { taxRole } from './tax-accounts';
 import type { CharityFacts, PartnerIncome } from './closing-taxes';
 import {
   capitalName,
@@ -572,7 +573,10 @@ export function corporateTaxForm(input: FormInput): FormSet {
   const reserveAdded = answers.contributions_paid !== undefined;
   const contributions = amountOf(answers, 'contributions_paid') ?? 0;
   const wages = statements.income.find((l) => l.key === '6a')?.amount ?? 0;
-  const donations = step('donations')?.amount ?? 0;
+  // Accounts for donations nobody confirms (6390, 6394) stay off Anlage Z.
+  const donations = (step('donations')?.accounts ?? [])
+    .filter((x) => taxRole(x.number) === 'donation')
+    .reduce((sum, x) => sum + x.amount, 0);
   const donationCarry = period.founding_year
     ? 0
     : amountOf(answers, 'corporate_donation_carryforward');

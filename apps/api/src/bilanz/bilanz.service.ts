@@ -1372,7 +1372,7 @@ export class BilanzService {
           blocking.push({
             code: 'asset_review_required',
             action:
-              'Anschaffung, historischen Plan und tatsächlich gebuchte AfA prüfen; fehlende AfA über den Anlagenablauf buchen.',
+              'Kauf oder Abschreibungen einer Anlage passen noch nicht zu ihrem Plan. Buche fehlende Abschreibungen und sperre den Monat.',
             ids: [String(a.id)],
           });
         const bookValue = num(num(actualCost - cumulative) - disposalResidual);
@@ -1477,8 +1477,7 @@ export class BilanzService {
     if (accounts.some((a) => a.difference !== 0) || glTotal !== registerTotal)
       blocking.push({
         code: 'asset_gl_difference',
-        action:
-          'Anlagenverzeichnis und Sachkonten anhand der Originale abstimmen; keine künstliche Ausgleichsbuchung.',
+        action: accountGaps(accounts),
       });
     return {
       year,
@@ -1492,6 +1491,29 @@ export class BilanzService {
       },
     };
   }
+}
+
+/** § 247 Abs. 2 HGB: what stands on a fixed-asset account needs an asset. */
+function accountGaps(
+  accounts: Array<{
+    number: string;
+    gl_book_value: number;
+    register_book_value: number;
+    difference: number;
+  }>,
+): string {
+  const euro = (minor: number) =>
+    `${Number(toEur(minor)).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
+  const lines = accounts
+    .filter((a) => a.difference !== 0)
+    .map(
+      (a) =>
+        `Auf ${a.number} stehen ${euro(a.gl_book_value)}, im Anlagenverzeichnis ${euro(a.register_book_value)}.`,
+    );
+  return [
+    ...lines,
+    'Lege fehlende Anlagen an. Ist etwas falsch gebucht, storniere die Buchung und buche sie richtig.',
+  ].join(' ');
 }
 
 const keyOf = (d: Record<string, unknown>) =>

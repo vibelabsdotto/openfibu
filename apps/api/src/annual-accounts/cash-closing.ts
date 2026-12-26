@@ -184,6 +184,8 @@ export interface CashFacts {
   /** Entries created from proposals; only with `body`. */
   closing_entries?: Array<BookedEntry & { document_number: string }>;
   asset_issues: string[];
+  /** Asset accounts that differ from the register. */
+  asset_gaps: string[];
   assets_pending: PendingDepreciation[];
   low_value: Array<{ label: string; amount: number }>;
   drafts: number;

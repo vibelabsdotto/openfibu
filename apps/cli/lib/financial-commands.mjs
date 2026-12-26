@@ -446,6 +446,16 @@ const taxSupplementFields = ['kind', 'value', 'reason', 'number-assignment-confi
 const taxSupplementRead = { tokenScopes: ['read'] };
 const taxSupplementWrite = { role: 'owner', tokenScopes: ['write', 'admin'] };
 const taxSupplementDraftParams = { draftId: 'draft-id' };
+/** A frozen closing in a few lines; --json keeps the whole snapshot. */
+export function closingText(d) {
+  const open = d.snapshot?.blocking_issues ?? [];
+  return [
+    `Jahresabschluss ${d.year}, Version ${d.version} [${d.status}] ${d.id}`,
+    `Festgehalten am ${String(d.created_at).slice(0, 10)}: ${d.reason}`,
+    ...(open.length ? ['Noch offen in diesem Stand:', ...open.map((i) => `  - ${i.action ?? i.message ?? i.code}`)] : ['Keine offenen Punkte.']),
+    `Nächster Schritt: openfibu closing year --year ${d.year}. Alle Angaben: openfibu closing show ${d.id} --json`,
+  ].join('\n');
+}
 export const FINANCIAL_ROUTES = {
   'invoice tax-supplement draft list': { path: '/v1/invoices/:id/tax-supplements/drafts', contract: 'tax-supplement-draft-read', permissions: taxSupplementRead },
   'invoice tax-supplement draft add': { method: 'POST', path: '/v1/invoices/:id/tax-supplements/drafts', fields: taxSupplementFields, required: taxSupplementFields, booleans: ['number-assignment-confirmed'], contract: 'tax-supplement-draft-create', permissions: taxSupplementWrite },

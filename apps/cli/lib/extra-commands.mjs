@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { PERIOD_ROUTES, runPeriod } from './period-commands.mjs';
 import { ApiError, assertInstance, connect, download, request, UsageError } from './client.mjs';
 import { booleanFlag, decimalFlag, integerFlag, jsonFlag } from './fields.mjs';
-import { FINANCIAL_ROUTES, bookingControlsText, runCloseCalculators, validateFinancial } from './financial-commands.mjs';
+import { FINANCIAL_ROUTES, bookingControlsText, closingText, runCloseCalculators, validateFinancial } from './financial-commands.mjs';
 import { BOOKING_TAX_FLAGS, bookingTaxLines, copyBookingTax, taxCasesText, validateBookingFilters, writeBooking } from './booking-tax.mjs';
 import { INVOICE_TEMPLATE_ROUTES, runInvoiceTemplate } from './invoice-template-commands.mjs';
 import { MONTHLY_SERVICE_ROUTES, runMonthlyService } from './invoice-monthly-commands.mjs';
@@ -172,6 +172,10 @@ export async function runExtra(command, args, ctx) {
   }
   if (command === 'booking controls' && !ctx.json) {
     process.stdout.write(`${bookingControlsText(data)}\n`);
+    return;
+  }
+  if (['closing add', 'closing package', 'closing event add', 'closing show', 'closing get'].includes(command) && !ctx.json) {
+    process.stdout.write(`${closingText(data)}\n`);
     return;
   }
   // JSON keeps every producer field; readable nested JSON is the human fallback.

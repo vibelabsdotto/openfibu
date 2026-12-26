@@ -112,10 +112,10 @@ export function assetError(error: unknown) {
 }
 export function assetIssue(code: string) {
   const registerIssues: Record<string, string> = {
-    asset_review_required: "Anschaffung, gespeicherten Plan und gebuchte AfA prüfen. Fehlende Jahres-AfA im Anlagendetail ausdrücklich buchen.",
+    asset_review_required: "Kauf oder Abschreibungen einer Anlage passen noch nicht zu ihrem Plan. Öffne die Anlage und buche fehlende Abschreibungen.",
     asset_negative_book_value: "Ein negativer Buchwert erfordert eine fachliche Korrektur der Anlagenwerte und Ursprungsbuchungen.",
     asset_disposal_review_required: "Belegten Abgang und Restbuchwertausbuchung anhand der Originale abstimmen.",
-    asset_gl_difference: "Anlagenverzeichnis und Sachkonten unterscheiden sich. Originale und Journalzuordnung prüfen; keine künstliche Ausgleichsbuchung erzeugen.",
+    asset_gl_difference: "Auf den Anlagekonten steht ein anderer Betrag als im Anlagenverzeichnis. Lege fehlende Anlagen an. Ist etwas falsch gebucht, storniere die Buchung und buche sie richtig.",
   }
   return assetErrors[code] ?? registerIssues[code] ?? "Der Server meldet eine ungeklärte Anlagenabstimmung. Bitte Bestand und zugehörige Journalbuchungen prüfen."
 }
