@@ -17,6 +17,8 @@ import {
   sendPasswordResetMail,
 } from '../users/password-reset-mail';
 import { atomicPasswordReset } from './password-reset';
+import { mcpAuthPlugins, oauthResource } from '../mcp/oauth';
+import { oauthTables } from '../db/oauth';
 
 /** Mounted on the original /api/auth/* path before Nest's body parser. */
 export function createAuth(
@@ -37,6 +39,7 @@ export function createAuth(
   // Password reset only exists with a configured mail sender and a web origin
   // for the link. GET /v1/users/status uses the same function.
   const reset = passwordResetConfig(baseURL);
+  const resource = oauthResource(baseURL);
   return betterAuth({
     secret,
     ...(baseURL ? { baseURL } : {}),
@@ -149,6 +152,7 @@ export function createAuth(
         session: databaseSchema.session,
         account: databaseSchema.account,
         verification: databaseSchema.verification,
+        ...oauthTables,
       },
     }),
     emailAndPassword: {
@@ -214,19 +218,25 @@ export function createAuth(
       : {}),
     // Prevent OAuth from silently linking by mutable email identity.
     account: { accountLinking: { enabled: false } },
-    plugins: devLoginEnabled({
-      nodeEnv,
-      host: config.get<string>('HOST'),
-      baseURL,
-      databaseUrl: config.get<string>('DATABASE_URL'),
-    })
-      ? [
-          devLogin(db, {
-            ports: devLoginPorts(baseURL, config.get<string>('PORT')),
-            trustedOrigins,
-          }),
-        ]
-      : [],
+    // The jwt plugin's own endpoint would hand a session's identity out as a
+    // token; only OAuth issues tokens here.
+    disabledPaths: ['/token'],
+    plugins: [
+      ...(resource ? mcpAuthPlugins(resource) : []),
+      ...(devLoginEnabled({
+        nodeEnv,
+        host: config.get<string>('HOST'),
+        baseURL,
+        databaseUrl: config.get<string>('DATABASE_URL'),
+      })
+        ? [
+            devLogin(db, {
+              ports: devLoginPorts(baseURL, config.get<string>('PORT')),
+              trustedOrigins,
+            }),
+          ]
+        : []),
+    ],
     trustedOrigins,
   });
 }

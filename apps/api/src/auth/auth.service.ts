@@ -7,7 +7,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { eq, sql } from 'drizzle-orm';
+import { eq, sql, type SQL } from 'drizzle-orm';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { Request } from 'express';
 import { runWithTenant } from '../common/tenant';
@@ -15,6 +15,7 @@ import { writeAudit, type DbExecutor } from '../common/audit';
 import { DatabaseService } from '../database/database.service';
 import { apiTokens, user } from '../database/schema';
 import { AuthProviderToken } from './auth.constants';
+import { forgetApps } from './connected-apps';
 import type { AuthContext, TokenScope } from './auth.types';
 import type { Auth } from './auth';
 
@@ -37,6 +38,8 @@ export interface TokenMeta {
   scopes: TokenScope[];
   expiresAt: Date | null;
   revokedAt: Date | null;
+  /** Set for an app connected over OAuth (/mcp); no token to copy. */
+  app: boolean;
 }
 
 import { assertAuthSecret } from '../common/security/auth-config';
@@ -133,10 +136,14 @@ export class AuthService {
     token: string,
   ): Promise<AuthContext | null> {
     if (!API_TOKEN_PATTERN.test(token)) return null;
-    const rows = await this.database.db
-      .select()
-      .from(apiTokens)
-      .where(eq(apiTokens.tokenHash, hashToken(token)));
+    return this.tokenContext(eq(apiTokens.tokenHash, hashToken(token)));
+  }
+  /** The caller has proven the token another way: a signed link of /mcp. */
+  tokenById(id: string): Promise<AuthContext | null> {
+    return this.tokenContext(eq(apiTokens.id, id));
+  }
+  private async tokenContext(which: SQL): Promise<AuthContext | null> {
+    const rows = await this.database.db.select().from(apiTokens).where(which);
     const row = rows[0] as
       | (typeof apiTokens.$inferSelect & {
           ownerUserId: string;
@@ -166,6 +173,71 @@ export class AuthService {
         .where(eq(apiTokens.id, row.id));
     }
     return { ...identity, tokenId: row.id, scopes: row.scopes };
+  }
+
+  /**
+   * An app the user connected over OAuth acts as one row in `api_tokens`:
+   * same scopes, audit, list and revocation as a token. The consent decides;
+   * without one the access token is worth nothing.
+   */
+  async connection(
+    userId: string,
+    clientId: string,
+    granted: readonly string[],
+  ): Promise<AuthContext | null> {
+    const identity = await this.identity(userId, 'token');
+    if (!identity) return null;
+    const { db } = this.database;
+    const consent = await db.execute(sql`select c.scopes, a.name
+      from oauth_consent c join oauth_client a on a.client_id = c.client_id
+      where c.user_id = ${userId} and c.client_id = ${clientId} and coalesce(a.disabled, false) = false
+      order by c.updated_at desc limit 1`);
+    const found = consent.rows[0] as
+      { scopes: string[]; name: string | null } | undefined;
+    const allowed = TOKEN_SCOPES.filter(
+      (scope) =>
+        found?.scopes.includes(scope) &&
+        (scope !== 'admin' || identity.role === 'owner'),
+    );
+    if (!found || !allowed.length) return null;
+    const live = sql`owner_user_id = ${userId} and oauth_client_id = ${clientId} and revoked_at is null`;
+    const scopes = sql`ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(allowed)}::jsonb))`;
+    const read = async () =>
+      (
+        await db.execute(
+          sql`select id, scopes from api_tokens where ${live} and tenant_id = ${identity.tenantId}`,
+        )
+      ).rows[0] as { id: string; scopes: TokenScope[] } | undefined;
+    let row = await read();
+    if (!row) {
+      const id = randomUUID();
+      const name = (found.name?.trim() || 'App').slice(0, 100);
+      await this.withAuth(identity, () =>
+        this.database.transaction(async (tx) => {
+          // Nobody knows a token for this hash: the row is used by its id.
+          const created =
+            await tx.execute(sql`insert into api_tokens (id, tenant_id, owner_user_id, owner_email, name, token_hash, prefix, scopes, oauth_client_id)
+            values (${id}, ${identity.tenantId}, ${userId}, ${identity.email}, ${name}, ${hashToken(randomBytes(32).toString('hex'))}, 'oauth', ${scopes}, ${clientId})
+            on conflict do nothing returning id`);
+          if (created.rows.length)
+            await writeAudit(tx, {
+              actor: identity.email,
+              action: 'token.create',
+              entity: 'api_token',
+              entityId: id,
+              after: { name, scopes: allowed, via: 'oauth' },
+            });
+        }),
+      );
+      row = await read();
+    } else if (row.scopes.join() !== allowed.join())
+      await db.execute(
+        sql`update api_tokens set scopes = ${scopes} where id = ${row.id}`,
+      );
+    const context = row && (await this.tokenById(row.id));
+    if (!context) return null;
+    const effective = allowed.filter((scope) => granted.includes(scope));
+    return effective.length ? { ...context, scopes: effective } : null;
   }
   async createToken(
     auth: AuthContext,
@@ -248,7 +320,7 @@ export class AuthService {
       auth.role === 'owner' &&
       (auth.via === 'session' || auth.scopes?.includes('admin'));
     const rows = await this.database.db
-      .execute(sql`select id, name, prefix, created_at as "createdAt", last_used_at as "lastUsedAt", owner_email as "ownerEmail", scopes, expires_at as "expiresAt", revoked_at as "revokedAt"
+      .execute(sql`select id, name, prefix, created_at as "createdAt", last_used_at as "lastUsedAt", owner_email as "ownerEmail", scopes, expires_at as "expiresAt", revoked_at as "revokedAt", oauth_client_id is not null as app
       from api_tokens where tenant_id = ${auth.tenantId} and (${owner} or owner_user_id = ${auth.userId}) order by created_at desc`);
     return rows.rows as unknown as TokenMeta[];
   }
@@ -260,9 +332,13 @@ export class AuthService {
     return this.withAuth(auth, () =>
       this.database.transaction(async (tx) => {
         const rows = await tx.execute(
-          sql`update api_tokens set revoked_at = now() where id = ${id} and tenant_id = ${auth.tenantId} and (${owner} or owner_user_id = ${auth.userId}) and revoked_at is null returning id`,
+          sql`update api_tokens set revoked_at = now() where id = ${id} and tenant_id = ${auth.tenantId} and (${owner} or owner_user_id = ${auth.userId}) and revoked_at is null returning owner_user_id, oauth_client_id`,
         );
-        if (!rows.rows[0]) return false;
+        const revoked = rows.rows[0] as
+          { owner_user_id: string; oauth_client_id: string | null } | undefined;
+        if (!revoked) return false;
+        if (revoked.oauth_client_id)
+          await forgetApps(tx, revoked.owner_user_id, revoked.oauth_client_id);
         await writeAudit(tx, {
           actor: auth.email,
           action: 'token.revoke',

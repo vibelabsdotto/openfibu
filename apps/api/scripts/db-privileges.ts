@@ -29,6 +29,17 @@ export const runtimeTables: Readonly<Record<string, readonly string[]>> = {
   user: mutable,
   verification: mutable,
   api_tokens: mutable,
+  // Better Auth OAuth provider for /mcp; keys rotate, codes and tokens expire.
+  jwks: mutable,
+  oauth_client: mutable,
+  oauth_resource: mutable,
+  oauth_client_resource: mutable,
+  oauth_refresh_token: mutable,
+  oauth_access_token: mutable,
+  oauth_consent: mutable,
+  oauth_client_assertion: mutable,
+  // Answers of finished writes, removed after a week.
+  mcp_requests: mutable,
   articles: mutable,
   bank_accounts: mutable,
   bank_connections: lockableAppend,

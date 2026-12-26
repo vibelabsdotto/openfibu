@@ -40,6 +40,7 @@ export * from '../db/booking-evidence';
 export * from '../closings/schema';
 export * from '../db/legal-forms';
 export * from '../db/stored-files';
+export * from '../db/oauth';
 
 import { filingSchema } from '../db/filings';
 import { invoiceTaxSupplementSchema } from '../db/invoice-tax-supplements';
@@ -49,6 +50,7 @@ import { bookingEvidenceSchema } from '../db/booking-evidence';
 import { closingSchema } from '../closings/schema';
 import { legalFormSchema } from '../db/legal-forms';
 import { storedFileSchema } from '../db/stored-files';
+import { oauthSchema } from '../db/oauth';
 
 import {
   assetCategories,
@@ -96,8 +98,16 @@ export const apiTokens = pgTable(
       .notNull()
       .defaultNow(),
     lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+    /** Set when the row is the connection of an OAuth app (/mcp), not a
+     * token somebody can present. One live row per user and app. */
+    oauthClientId: text('oauth_client_id'),
   },
   (table) => [
+    uniqueIndex('api_tokens_oauth_live_unique')
+      .on(table.ownerUserId, table.oauthClientId)
+      .where(
+        sql`${table.oauthClientId} is not null and ${table.revokedAt} is null`,
+      ),
     index('api_tokens_owner_email_idx').on(table.ownerEmail),
     index('api_tokens_owner_tenant_idx').on(table.tenantId, table.ownerUserId),
     foreignKey({
@@ -618,6 +628,7 @@ export const databaseSchema = {
   ...closingSchema,
   ...legalFormSchema,
   ...storedFileSchema,
+  ...oauthSchema,
   assetCategories,
   assets,
   assetDepreciations,

@@ -3,6 +3,7 @@ import { json } from 'express';
 import helmet from 'helmet';
 import { Logger } from '@nestjs/common';
 import { compressResponses } from '../http-compression';
+import { internalCaller } from '../../auth/internal-call';
 import { OriginGuardMiddleware } from './origin-guard';
 import {
   AuthRateLimiter,
@@ -75,15 +76,16 @@ export function configureHttpSecurity(
       next();
       return;
     }
-    // Do not strip /api/auth from req.url. Better Auth owns its full base path.
-    try {
-      Promise.resolve(authHandler(req, res, next)).catch(() => {
-        logger.error('auth_handler_failed');
-        if (!res.headersSent) res.status(500).json({ error: 'internal_error' });
-      });
-    } catch {
+    // Raw adapter errors stop here: neither Express nor the console sees them.
+    const failed = () => {
       logger.error('auth_handler_failed');
       if (!res.headersSent) res.status(500).json({ error: 'internal_error' });
+    };
+    // Do not strip /api/auth from req.url. Better Auth owns its full base path.
+    try {
+      Promise.resolve(authHandler(req, res, failed)).catch(failed);
+    } catch {
+      failed();
     }
   });
   // Public sign-ups create companies and send mail, so every attempt counts,
@@ -104,12 +106,24 @@ export function configureHttpSecurity(
     }
     next();
   });
+  // /mcp accepts only a bearer token, never the session cookie, and reads its
+  // body after it has checked that token. Its own calls to /v1 carry no
+  // browser credentials either.
+  const isMcp = (path: string) => /^\/mcp(?:\/|$)/i.test(path);
   app.use((req, res, next) => {
+    if (isMcp(req.path) || internalCaller()) {
+      next();
+      return;
+    }
     try {
       originGuard.use(req, res, next);
     } catch {
       res.status(401).json({ error: 'unauthorized' });
     }
   });
-  app.use(json({ limit: '1mb' }));
+  const parseJson = json({ limit: '1mb' });
+  app.use((req, res, next) => {
+    if (isMcp(req.path)) next();
+    else parseJson(req, res, next);
+  });
 }
