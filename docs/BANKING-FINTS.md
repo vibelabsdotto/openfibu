@@ -86,7 +86,7 @@ Connection:
 }
 ```
 
-- **Zeitraum:** je Konto ab dem letzten übernommenen Stand mit drei Tagen Überlappung, beim ersten Mal 30 Tage. Tage mit nie übernommenen Umsätzen aus alten Vorschauen ziehen den Beginn zurück, soweit die Bank noch liefert (FinTS 365, Vivid 89 Tage). Was davor liegt, steht als `gap` am Konto.
+- **Zeitraum:** je Konto ab dem letzten übernommenen Stand mit drei Tagen Überlappung, beim ersten Mal 30 Tage. Tage mit nie übernommenen Umsätzen aus alten, nicht verworfenen Vorschauen ziehen den Beginn zurück, soweit die Bank noch liefert (FinTS 365, Vivid 89 Tage). Was davor liegt, steht als `gap` am Konto.
 - **Übernahme:** Neue, eindeutige Umsätze werden sofort offene Bankköpfe, eindeutige Rechnungszahlungen werden bei jeder Bank gleich zugeordnet. `review`-Fälle bleiben im Importlauf offen, der Lauf bleibt dann `preview`. Mit `preview:true` wird nichts übernommen.
 - **Ausfall:** Jede Bank läuft für sich. Scheitert eine oder wartet sie auf eine Freigabe, werden die anderen fertig und übernommen. Die App-Freigabe fragt der Server selbst bei der Bank ab und übernimmt danach, auch wenn kein Client mehr mitliest.
 - **Abgleich:** `difference_eur` ist der Bankstand minus Buchsaldo desselben Tages samt noch nicht zugeordneter Umsätze. Null heißt: kein Umsatz fehlt oder ist doppelt. Während eines Abrufs und bei mehreren Konten auf einem Sachkonto `null`.

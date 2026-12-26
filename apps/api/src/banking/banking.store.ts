@@ -61,7 +61,8 @@ function dedupeKnowledge(history: DedupeRow[]) {
   const runs = new Set<string>();
   for (const t of history) {
     const ref = t.bank_reference;
-    if (!ref) continue;
+    // An announced movement keeps its reference when it settles.
+    if (!ref || t.status === 'unsupported') continue;
     const runRef = digest([t.run_id, ref]);
     if (
       t.identity_key.startsWith('fallback:') ||
@@ -639,7 +640,7 @@ export class BankingStore {
       LEFT JOIN bank_connections c ON c.tenant_id=l.tenant_id AND c.id=l.connection_id
       LEFT JOIN LATERAL (
         SELECT array_agg(DISTINCT t.booking_date::date::text) AS days FROM bank_transactions t JOIN bank_sync_runs r ON r.tenant_id=t.tenant_id AND r.id=t.run_id
-        WHERE t.tenant_id=a.tenant_id AND t.bank_account_id=a.id AND t.status='new'
+        WHERE t.tenant_id=a.tenant_id AND t.bank_account_id=a.id AND t.status='new' AND r.status<>'discarded'
           AND NOT EXISTS(SELECT 1 FROM bank_transactions o JOIN bank_sync_runs n ON n.tenant_id=o.tenant_id AND n.id=o.run_id
             WHERE o.tenant_id=t.tenant_id AND o.bank_account_id=t.bank_account_id AND o.id<>t.id
               AND ((o.status='imported' AND o.identity_key=t.identity_key)
@@ -884,7 +885,11 @@ export class BankingStore {
       !Array.isArray(step.balances)
     )
       fail('bank_result_incomplete', 409);
-    const transactions = step.transactions;
+    // An announced movement may be dated after the period. It is never booked
+    // from here and must not refuse the booked ones.
+    const transactions = step.transactions.filter(
+      (t) => t.booked || (t.booking_date >= from && t.booking_date <= to),
+    );
     const sources = step.sources;
     const balances = step.balances;
     const file = 'file' in step;
@@ -980,12 +985,12 @@ export class BankingStore {
           if (knowledgeByAccount.has(account)) continue;
           const incoming: DedupeRow[] = prepared
             .filter((t) => t.account === account)
-            .map(({ fp, ref }) => ({
+            .map(({ t, fp, ref }) => ({
               run_id: id,
               identity_key: '',
               fingerprint: fp,
               bank_reference: ref,
-              status: 'new',
+              status: t.booked ? 'new' : 'unsupported',
               booking_id: null,
               archived: false,
             }));

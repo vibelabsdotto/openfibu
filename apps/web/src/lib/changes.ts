@@ -21,7 +21,7 @@ const reach: Record<string, string[]> = {
   "invoice-templates": ["invoice-templates", "invoices", "dashboard"],
   articles: ["articles", "invoices"],
   contacts: ["contacts", "invoices", "bookings", "documents", "company-partners", "dashboard"],
-  banking: ["banking", "bank-accounts", "dashboard"],
+  banking: ["banking", "bank-accounts", "skr", "dashboard"],
 }
 /** Accounts and sign-ins are never touched by the books. */
 const apart = ["tokens", "users", "invitations"]

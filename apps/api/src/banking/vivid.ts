@@ -16,6 +16,8 @@ const API = 'https://api.prime.vivid.money/sme-integration/api/v1';
 const MAX_PAGES = 500;
 /** Vivid recommends reading the last 14 days again to catch late changes. */
 const LATE_DAYS = 14;
+/** 90 days from midnight UTC. One day less holds in every time zone. */
+const HISTORY_DAYS = 89;
 
 const messages: Record<string, string> = {
   vivid_key_invalid:
@@ -287,7 +289,13 @@ class VividSession implements FintsSession {
   ): Promise<FintsStep> {
     const as_of = new Date().toISOString();
     const known = await this.accounts();
-    const late = new Date(Date.parse(from) - LATE_DAYS * 86400000);
+    // Vivid refuses a question that reaches further back than its history.
+    const late = new Date(
+      Math.max(
+        Date.parse(from) - LATE_DAYS * 86400000,
+        Date.now() - HISTORY_DAYS * 86400000,
+      ),
+    );
     const sources: FintsSource[] = [];
     const transactions: FintsTransaction[] = [];
     const balances: FintsBalance[] = [];
@@ -352,8 +360,7 @@ export const vividProvider: BankProvider = {
       secret: true,
     },
   ],
-  // 90 days from midnight UTC. One day less holds in every time zone.
-  historyDays: 89,
+  historyDays: HISTORY_DAYS,
   messages,
   unavailable: () => null,
   serves: (bankId) => bankId === 'vivid',

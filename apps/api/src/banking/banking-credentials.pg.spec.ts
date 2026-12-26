@@ -593,6 +593,56 @@ describe('Bank connections and the fetch for all accounts on PostgreSQL', () => 
       expect(await heads()).toBe(1);
     });
 
+    it('leaves a discarded preview alone', async () => {
+      await linkedConnection();
+      const old = daysAgo(40);
+      nextSync = preview();
+      nextSync.transactions = [{ ...transaction, booking_date: old }];
+      await fetchAll({ preview: true, from: daysAgo(45) });
+      const { body } = await asSession('get', '/imports').expect(200);
+      const [{ id }] = (body as { items: { id: string }[] }).items;
+      await asSession('post', `/imports/${id}/discard`).send({}).expect(200);
+      nextSync = preview();
+      nextSync.transactions = [];
+      expect(byName(await fetchAll(), 'Bank')).toMatchObject({
+        from: daysAgo(3),
+        new: 0,
+      });
+    });
+
+    it('books what is settled when an announced movement lies in the future', async () => {
+      await linkedConnection();
+      nextSync = preview();
+      nextSync.transactions = [
+        transaction,
+        {
+          ...transaction,
+          bank_reference: 'SYNTHETIC-REF-2',
+          source_index: 1,
+          booked: false,
+          booking_date: daysAgo(-3),
+        },
+      ];
+      const run = await fetchAll();
+      expect(byName(run, 'Bank')).toMatchObject({ state: 'done', new: 1 });
+      expect(await heads()).toBe(1);
+    });
+
+    it('books an announced movement by itself once it is settled', async () => {
+      await linkedConnection();
+      nextSync = preview();
+      nextSync.transactions = [{ ...transaction, booked: false }];
+      expect(byName(await fetchAll(), 'Bank')).toMatchObject({ new: 0 });
+      expect(await heads()).toBe(0);
+      nextSync = preview();
+      nextSync.transactions = [transaction];
+      expect(byName(await fetchAll(), 'Bank')).toMatchObject({
+        new: 1,
+        review: 0,
+      });
+      expect(await heads()).toBe(1);
+    });
+
     it('books two equal payments of one day with their own references, and only once', async () => {
       await linkedConnection();
       nextSync = preview();
