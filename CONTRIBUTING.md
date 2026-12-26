@@ -16,6 +16,7 @@ Der lokale Start steht in der [README](README.md#lokal-starten).
 
 - Eigener Branch, ein Thema je Pull Request.
 - `npm run typecheck`, `npm run lint`, `npm test` und `npm run build` laufen durch. Für die Website zusätzlich `npm run build --workspace apps/website`.
+- Die CI prüft dasselbe noch einmal. Gemergt wird erst, wenn alle Checks grün sind.
 - Neues Verhalten hat einen Test. Übersprungene Tests im Pull Request nennen.
 - Steuerliche Änderungen nennen ihre Quelle (Gesetz, BMF-Schreiben, DATEV-Dokument) mit Stand.
 - Bereits veröffentlichte Migrationen nie ändern, immer eine neue anlegen.

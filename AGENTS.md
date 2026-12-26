@@ -94,6 +94,7 @@ Root-Typecheck, Lint, Tests und Build laufen für `apps/api`, `apps/cli` und `ap
 ## Checks und Verifikation
 
 - ESLint je App (`eslint.config.mjs`, Altlasten in `eslint-suppressions.json`, nicht erweitern) erzwingt: keine Imports zwischen Apps, kein `CREATE/DROP DATABASE`, keine Kommentare mit workaround, hack, quick fix, temporary, for now (Ursache beheben statt kommentieren), kein ungenutztes `eslint-disable`. Neue Verstöße beheben, nicht unterdrücken.
+- Änderungen an `main` laufen über Pull Requests. `.github/workflows/ci.yml` prüft dort Typecheck, Lint, Tests mit PostgreSQL, Build und Website. Gemergt wird per Squash oder Rebase, wenn alle Checks grün sind.
 - Feature-Map unter `docs/feature-map.md` ist das Vokabular für Runtime-Verifikation; Nachweis vor "fertig".
 
 ## Stil
