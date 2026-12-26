@@ -67,6 +67,7 @@ import {
   annualLabels,
   AnnualService,
   assetIssues,
+  type AnnualLoad,
   type ClosingKey,
 } from './annual.service';
 import { closingCaptureSources, closingLiveSources } from './closing-sources';
@@ -203,6 +204,44 @@ export function canonicalJson(value: unknown): string {
     '}'
   );
 }
+interface OriginalRow {
+  id: string;
+  metadata: Record<string, unknown>;
+  path: string;
+  archived: boolean;
+}
+
+function keptOriginal(
+  id: string,
+  row: OriginalRow | undefined,
+): Original | HttpException {
+  if (!row) return new NotFoundException({ error: 'not_found' });
+  if (row.archived)
+    return new ConflictException({
+      error: 'workflow_record_archived',
+      delete_block_reason: 'archived',
+      id,
+    });
+  const d = row.metadata;
+  const bytes = Number(d.bytes);
+  if (row.path && Number.isSafeInteger(bytes) && bytes > MAX_FILE_BYTES)
+    return new HttpException({ error: 'payload_too_large' }, 413);
+  if (
+    !row.path ||
+    typeof d.content_sha256 !== 'string' ||
+    !Number.isSafeInteger(bytes) ||
+    bytes < 1 ||
+    !documentReady({ ...d, path: row.path })
+  )
+    return new ConflictException({ error: 'closing_evidence_invalid' });
+  return {
+    document_id: id,
+    content_sha256: d.content_sha256,
+    bytes,
+    metadata: shapeRow('documents', d),
+  };
+}
+
 const hash = (value: unknown) =>
   createHash('sha256').update(canonicalJson(value)).digest('hex');
 const annualFacts = (annual: AnnualClosing | CashClosing) =>
@@ -335,7 +374,12 @@ export class ClosingsService {
     this.owner();
     return this.mutate(async (tx) => {
       await this.lock(tx, dto.year);
-      const loaded = await this.annual.load(tx, dto, 1);
+      const expected = await this.latest(tx, await this.annual.place(tx, dto));
+      const loaded = await this.annual.load(
+        tx,
+        dto,
+        (expected?.version ?? 0) + 1,
+      );
       if (!loaded.supported && dto.ends_on)
         throw new ConflictException({
           error: loaded.code,
@@ -356,12 +400,7 @@ export class ClosingsService {
       )
         throw new ConflictException({ error: 'closing_version_conflict' });
       const version = (previous?.version ?? 0) + 1;
-      const result = await this.calculate(
-        tx,
-        dto,
-        dto.decisions ?? [],
-        version,
-      );
+      const result = await this.calculate(tx, dto, dto.decisions ?? [], loaded);
       // The work list says everything is settled, so nothing may be left that
       // would keep this version from being signed.
       if (loaded.supported && loaded.annual.accounts_ready) {
@@ -379,8 +418,7 @@ export class ClosingsService {
       if (result.snapshot.sources.bookings.length)
         await tx.execute(sql`insert into closing_sources(tenant_id,closing_id,booking_id)
     select ${tenantId()}::uuid,${id}::uuid,value::uuid from jsonb_array_elements_text(${JSON.stringify(result.snapshot.sources.bookings.map((b) => b.id))}::jsonb)`);
-      for (const original of result.originals)
-        await this.storeOriginal(tx, id, original);
+      await this.storeOriginals(tx, id, result.originals);
       return this.getFrom(tx, id);
     }, dto.reason);
   }
@@ -397,7 +435,7 @@ export class ClosingsService {
         await this.assertCurrent(tx, closing);
       }
       const original = await this.original(tx, dto.document_id);
-      await this.storeOriginal(tx, id, original);
+      await this.storeOriginals(tx, id, [original]);
       await tx.execute(sql`insert into closing_events(id,tenant_id,closing_id,type,document_id,reference,note,created_by)
     values(${randomUUID()},${tenantId()},${id},${dto.type},${dto.document_id},${dto.reference},${dto.note},${currentTenant().email})`);
       return this.getFrom(tx, id);
@@ -430,12 +468,15 @@ export class ClosingsService {
       });
     if ((await this.latest(tx, closing))?.id !== closing.id)
       throw new ConflictException({ error: 'closing_stale' });
+    const key = keyOf(closing);
     const current = await this.calculate(
       tx,
-      keyOf(closing),
+      key,
       closing.snapshot.decisions,
-      closing.version,
-      closing.snapshot.annual !== undefined,
+      // A stored preparation from before the guided closing stays one.
+      closing.snapshot.annual === undefined
+        ? null
+        : await this.annual.load(tx, key, closing.version),
     );
     // `source_hash` needs no comparison: everything it covers is part of the
     // snapshot.
@@ -722,7 +763,7 @@ export class ClosingsService {
         dto.submitted_on,
       );
       const original = await this.original(tx, dto.document_id);
-      await this.storeOriginal(tx, id, original);
+      await this.storeOriginals(tx, id, [original]);
       const files: FrozenFile[] = [];
       const contents = [...sent];
       // The files for another program did not go out with it.
@@ -822,9 +863,9 @@ export class ClosingsService {
   }
   private async latest(tx: DbExecutor, place: Place) {
     const result = await tx.execute(
-      sql`select id from closing_records where tenant_id=${tenantId()} and year=${place.year} and part=${partOf(place)} order by version desc limit 1`,
+      sql`select id, version from closing_records where tenant_id=${tenantId()} and year=${place.year} and part=${partOf(place)} order by version desc limit 1`,
     );
-    return result.rows[0] as { id: string } | undefined;
+    return result.rows[0] as { id: string; version: number } | undefined;
   }
   private async lock(tx: DbExecutor, year: number) {
     // Relation locks protect joined mutable catalogs and newly inserted rows,
@@ -839,11 +880,8 @@ export class ClosingsService {
     tx: DbExecutor,
     key: ClosingKey,
     decisions: ClosingDecisionDto[],
-    version: number,
-    /** A stored preparation from before the guided closing stays one. */
-    guided = true,
+    loaded: AnnualLoad | null,
   ) {
-    const loaded = guided ? await this.annual.load(tx, key, version) : null;
     const annual = loaded?.supported ? loaded.annual : null;
     const adapter = new Proxy(this.database, {
       get(_target, key) {
@@ -1074,31 +1112,27 @@ export class ClosingsService {
           `Betrag der Entscheidung mit dem berechneten Stand abstimmen: ${expected[kind]} Minor Units.`,
         );
     }
-    const keepOriginal = async (id: string) => {
-      if (originals.has(id)) return;
-      try {
-        originals.set(id, await this.original(tx, id));
-      } catch (error) {
-        // `sourceFindings` names it.
-        if (
-          !(error instanceof ConflictException) &&
-          !(error instanceof NotFoundException)
+    const keepOriginals = async (ids: Iterable<string>) => {
+      const wanted = [...new Set(ids)].filter((id) => !originals.has(id));
+      for (const [id, original] of await this.originals(tx, wanted)) {
+        if (!(original instanceof HttpException)) originals.set(id, original);
+        // `sourceFindings` names the others.
+        else if (
+          !(original instanceof ConflictException) &&
+          !(original instanceof NotFoundException)
         )
-          throw error;
+          throw original;
       }
     };
-    for (const id of [
-      ...new Set([
-        ...sources.document_links.map((d) => d.document_id),
-        ...persistent.reviews.map((e) => e.document_id),
-        ...monthly.sources.flatMap((source) =>
-          [source.contract, ...source.events].map((row) =>
-            String((row as unknown as { document_id: string }).document_id),
-          ),
+    await keepOriginals([
+      ...sources.document_links.map((d) => d.document_id),
+      ...persistent.reviews.map((e) => e.document_id),
+      ...monthly.sources.flatMap((source) =>
+        [source.contract, ...source.events].map((row) =>
+          String((row as unknown as { document_id: string }).document_id),
         ),
-      ]),
-    ].sort())
-      await keepOriginal(id);
+      ),
+    ]);
     const validInvoiceOriginals = new Set<string>();
     for (const invoice of [
       ...sources.invoices,
@@ -1189,9 +1223,9 @@ export class ClosingsService {
           : { inherited: inherited.get(b.id) }),
       };
     });
-    for (const evidence of sourceEvidence)
-      if (evidence.inherited)
-        for (const id of evidence.inherited.documents) await keepOriginal(id);
+    await keepOriginals(
+      sourceEvidence.flatMap((evidence) => evidence.inherited?.documents ?? []),
+    );
     const frozenOriginals = [...originals.values()].sort((a, b) =>
       a.document_id.localeCompare(b.document_id),
     );
@@ -1272,37 +1306,39 @@ export class ClosingsService {
     };
   }
   private async original(tx: DbExecutor, id: string): Promise<Original> {
-    await assertWorkflowRecordActive(tx, 'document', id);
-    const result = await tx.execute(
-      sql`select to_jsonb(d)-'path' as metadata,path from documents d where tenant_id=${tenantId()} and id=${id} for share`,
-    );
-    const row = result.rows[0] as
-      { metadata: Record<string, unknown>; path: string } | undefined;
-    if (!row) throw new NotFoundException({ error: 'not_found' });
-    const invalid = () =>
-      new ConflictException({ error: 'closing_evidence_invalid' });
-    const d = row.metadata,
-      expected = Number(d.bytes);
-    if (
-      !row.path ||
-      typeof d.content_sha256 !== 'string' ||
-      !Number.isSafeInteger(expected) ||
-      expected < 1
-    )
-      throw invalid();
-    if (expected > MAX_FILE_BYTES)
-      throw new HttpException({ error: 'payload_too_large' }, 413);
-    if (!documentReady({ ...d, path: row.path })) throw invalid();
-    return {
-      document_id: id,
-      content_sha256: d.content_sha256,
-      bytes: expected,
-      metadata: shapeRow('documents', d),
-    };
+    const original = (await this.originals(tx, [id])).get(id)!;
+    if (original instanceof HttpException) throw original;
+    return original;
   }
-  private async storeOriginal(tx: DbExecutor, id: string, o: Original) {
+  /** Each document as it is kept with a closing, or why it cannot be. */
+  private async originals(
+    tx: DbExecutor,
+    ids: readonly string[],
+  ): Promise<Map<string, Original | HttpException>> {
+    if (!ids.length) return new Map();
+    const result = await tx.execute(
+      sql`select d.id,to_jsonb(d)-'path' as metadata,d.path,
+        va_workflow_is_removed(d.tenant_id,'document',d.id) as archived
+        from documents d where d.tenant_id=${tenantId()}
+          and d.id in (select value::uuid from jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb))
+        order by d.id for share of d`,
+    );
+    const rows = new Map(
+      (result.rows as unknown as OriginalRow[]).map((row) => [row.id, row]),
+    );
+    return new Map(ids.map((id) => [id, keptOriginal(id, rows.get(id))]));
+  }
+  private async storeOriginals(
+    tx: DbExecutor,
+    id: string,
+    originals: readonly Original[],
+  ) {
+    if (!originals.length) return;
     await tx.execute(sql`insert into closing_documents(tenant_id,closing_id,document_id,content_sha256,bytes,metadata)
-   values(${tenantId()},${id},${o.document_id},${o.content_sha256},${o.bytes},${JSON.stringify(o.metadata)}::jsonb) on conflict(tenant_id,closing_id,document_id) do nothing`);
+   select ${tenantId()}::uuid,${id}::uuid,o.document_id,o.content_sha256,o.bytes,o.metadata
+   from jsonb_to_recordset(${JSON.stringify(originals)}::jsonb)
+     as o(document_id uuid,content_sha256 text,bytes bigint,metadata jsonb)
+   on conflict(tenant_id,closing_id,document_id) do nothing`);
   }
   private async mutate<T>(
     fn: (tx: DbExecutor) => Promise<T>,

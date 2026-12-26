@@ -91,10 +91,6 @@ export const closingRecords = pgTable(
   and jsonb_typeof(${t.snapshot}->'sources'->'bookings') is not distinct from 'array'
   and jsonb_typeof(${t.snapshot}->'decisions') is not distinct from 'array'`,
     ),
-    check(
-      'closing_records_check1',
-      sql`${t.snapshotHash}=encode(sha256(convert_to(closing_canonical_json(${t.snapshot}),'UTF8')),'hex')`,
-    ),
   ],
 );
 export const closingSources = pgTable(
