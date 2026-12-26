@@ -214,6 +214,6 @@ PDF/XML müssen pro Position den tatsächlichen oder voraussichtlichen Zeitraum 
 | 7 Altdaten lesen/reparieren | Unveränderte Legacy-Rücklesung, gezielte vollständige Reparatur, ungültiger Zielzustand atomar abgelehnt | Legacy-Vorlageneditor, Reparaturhinweise und öffentliche Lesedarstellung |
 | 8 Recheck tatsächlicher Snapshot | Unit-Tests, Pflichtcallback/Versandkanal, Empfänger nur für E-Mail, keine Kontaktneuladung bei Recheck | Calls vor beiden echten Finalisierungs-/Versandwegen und Originalrenderer |
 | 9 API/CLI/Web E2E, Wiederholung/Konkurrenz | 16 native PG-/Testcontroller-HTTP-Fälle, Idempotenz, Versionsrennen, Cross-Tenant, echter Auditfehler-Rollback | Vollständige AppModule-Auth-/API-/CLI-/Browser-E2E, echte finale Artefakte, kombinierter Backup-/Restore-/Runtime-Role-Test |
-| 10 Keine Produktion/echten Rechnungen | Exakt lokaler Test-DSN, zufällige eigene Datenbank, synthetische Kontakte, keine Mailfunktion | Weiterhin keine Deployment-/Produktionsfreigabe |
+| 10 Keine Produktion/keine echten Rechnungen | Exakt lokaler Test-DSN, zufällige eigene Datenbank, synthetische Kontakte, keine Mailfunktion | Weiterhin keine Deployment-/Produktionsfreigabe |
 
 Der native Test baut die committed Migrationen bis 0034 auf und führt die echte 0037 aus. Die beiden Monatsdatenspalten werden im Test nur als deklarierter 0036-Vertrag angelegt. Deshalb beweist dieser Test nicht das Zusammenspiel mit den in paralleler Arbeit entstandenen Migrationen 0035/0036. Diese ehrliche Integrationsgrenze darf beim gemeinsamen Abschluss nicht fehlen.
