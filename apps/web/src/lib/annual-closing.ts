@@ -11,6 +11,7 @@ export type AnnualItem = {
   status: ItemStatus
   missing: string[]
   reason: string
+  confirmed: boolean
   changed: boolean
   figures: { label: string; amount?: number; text?: string }[]
   fingerprint: string
@@ -39,6 +40,10 @@ export type AnnualProposal = {
   amount: number
   status: "open" | "waiting" | "draft"
   note?: string
+  /** The draft has another amount and must go first. */
+  differs?: boolean
+  /** Only the lock of this month holds it up. */
+  locked_period?: string
   booking_id?: string
 }
 export type AnnualFile = { name: string; label: string }
@@ -124,7 +129,8 @@ export type BalanceYear = AnnualCommon & {
   resolution: Resolution | null
   adjustments: Adjustment[] | null
   account_positions: Record<string, string>
-  position_options: { number: string; name: string; options: { position: string; label: string }[] }[]
+  /** suggestions are the few that probably fit, options the whole list. */
+  position_options: { number: string; name: string; suggestions: { position: string; label: string }[]; options: { position: string; label: string }[] }[]
   deferrals: Deferral[] | null
   proposals: AnnualProposal[]
 }
@@ -143,7 +149,7 @@ export type CashYear = AnnualCommon & {
   asset_group_options: Record<string, string>
 }
 export type AnnualYear = BalanceYear | CashYear
-export type AnnualUnsupported = { year: number; choices?: undefined; supported: false; code: string; message: string }
+export type AnnualUnsupported = { year: number; choices?: undefined; supported: false; code: string; message: string; link?: string }
 export type InputKind = "answers" | "adjustments" | "deferrals" | "account_positions" | "resolution" | "euer_lines" | "partner_amounts"
 
 export class AnnualClosingError extends Error {}
@@ -189,6 +195,12 @@ export const saveAnnualItem = (year: YearKey, item: { key: string; status: ItemS
   closingRequest<AnnualYear>(yearPath(year, "/items"), "PUT", item)
 export const bookProposal = (year: YearKey, key: string) =>
   closingRequest<AnnualYear>(yearPath(year, `/proposals/${encodeURIComponent(key)}`), "POST")
+/** Vouchers, entries and the lock of their months in one step. */
+export const bookAllProposals = (year: YearKey, reason?: string) =>
+  closingRequest<AnnualYear>(yearPath(year, "/proposals"), "POST", { ...(reason ? { reason } : {}) }, 120_000)
+/** What the one step books now; the rest follows from it or waits. */
+export const bookable = (proposal: AnnualProposal) =>
+  proposal.status === "open" || (proposal.status === "waiting" && !!proposal.locked_period) || (proposal.status === "draft" && !proposal.differs)
 export const freezeAnnual = (year: YearKey, reason: string, replaces?: string) =>
   closingRequest<{ id: string }>(base, "POST", { ...year, reason, ...(replaces ? { replaces_id: replaces } : {}) })
 export const signAnnual = (id: string, documentId: string, reference: string, label: string) =>

@@ -369,7 +369,7 @@ openfibu plan resolve --id '<id>' --resolved-on 2026-11-20
 openfibu public-business --year 2026
 ```
 
-Vereine und Stiftungen ohne Gemeinnützigkeit haben ohne Bilanz drei Bereiche: `ideal`, `assets` und `business`. Zinsen gehören dort auf 7100, Miete auf 4860, einbehaltene Steuer auf 7630 und 7633. Fehlt sie, schlägt `openfibu closing proposals` sie vor, `openfibu closing book` legt den Entwurf an. Der Abschluss läuft wie bei allen über `openfibu closing year`.
+Vereine und Stiftungen ohne Gemeinnützigkeit haben ohne Bilanz drei Bereiche: `ideal`, `assets` und `business`. Zinsen gehören dort auf 7100, Miete auf 4860, einbehaltene Steuer auf 7630 und 7633. Fehlt sie, schlägt `openfibu closing proposals` sie vor, `openfibu closing book` bucht sie. Der Abschluss läuft wie bei allen über `openfibu closing year`.
 
 Beiträge, Spenden, Zuschüsse und Hausgeld ohne Gegenleistung haben den Unterfall `member-contribution` (Haben 4090 bis 4095, Steuer 0). `--sphere` setzt den Bereich schon bei `booking add` und `booking entry add`.
 
@@ -437,7 +437,7 @@ openfibu closing answer --year 2026 --answers '{"employees":0,"gifts":false}'
 openfibu closing input --year 2026 --kind deferrals --data '{"items":[]}'
 openfibu closing item --year 2026 --key bank --status done --fingerprint <aus closing year>
 openfibu closing proposals --year 2026
-openfibu closing book --year 2026 --key <vorschlag>
+openfibu closing book --year 2026 --reason "Abschlussbuchungen 2026"
 openfibu closing add --year 2026 --reason "Jahresabschluss"
 openfibu closing ebilanz --year 2026
 openfibu closing ebilanz check --year 2026
@@ -455,7 +455,7 @@ openfibu closing input --year 2026 --kind euer_lines --data '{"items":[{"key":"h
 openfibu closing input --year 2026 --kind partner_amounts --data '{"items":[{"partner_id":"<uuid>","prior":6000,"special":0,"share":null}]}'
 ```
 
-`closing book` legt nur einen Entwurf an. Festgeschrieben wird mit `period preview` und `period lock`. Beträge in `--answers` und `--data` sind EUR, Beträge in der Ausgabe Minor-Units. Eine leere Liste heißt: es gibt keine. Vor `submission_ready: true` ist nichts zum Einreichen bereit. Eine Korrektur ist ein neuer Stand mit `--replaces-id`; danach alle nötigen Mappen erneut festhalten. Die CLI sendet nichts an Behörden. `closing ebilanz` zeigt die E-Bilanz mit Konten, Fehlern und früheren Sendungen (`--report opening` für die Eröffnungsbilanz), `closing ebilanz check` prüft sie mit ERiC, ohne zu senden. Ohne `ERIC_HOME` und `ELSTER_MANUFACTURER_ID` auf dem Server antwortet die Prüfung mit `409 ebilanz_sending_not_set_up`. Senden kann nur der Inhaber im Browser mit Zertifikat und PIN; ein Token bekommt `403 session_required`. `closing --help` erklärt jeden Schritt.
+`closing book` bucht alle Abschlussbuchungen in einem Schritt, alles oder nichts: Eigenbelege, fehlende Konten, Rückstellung, Steuern und Rücklage. Ein gesperrter Monat wird dafür geöffnet und gleich wieder gesperrt, dann ist `--reason` Pflicht. Danach ist der Monat in jedem Fall gesperrt. Andere Entwürfe des Jahres müssen vorher festgeschrieben sein. Mit `--key <vorschlag>` entsteht nur ein Entwurf. Beträge in `--answers` und `--data` sind EUR, Beträge in der Ausgabe Minor-Units. Eine leere Liste heißt: es gibt keine. Vor `submission_ready: true` ist nichts zum Einreichen bereit. Eine Korrektur ist ein neuer Stand mit `--replaces-id`; danach alle nötigen Mappen erneut festhalten. Die CLI sendet nichts an Behörden. `closing ebilanz` zeigt die E-Bilanz mit Konten, Fehlern und früheren Sendungen (`--report opening` für die Eröffnungsbilanz), `closing ebilanz check` prüft sie mit ERiC, ohne zu senden. Ohne `ERIC_HOME` und `ELSTER_MANUFACTURER_ID` auf dem Server laufen nur die eigenen Prüfungen: `valid` ist dann `null` und `missing` nennt, was fehlt. Senden kann nur der Inhaber im Browser mit Zertifikat und PIN; ein Token bekommt `403 session_required`. `closing --help` erklärt jeden Schritt.
 
 ## Abschlussvorbereitung
 

@@ -14,6 +14,8 @@ import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import {
+  bookable,
+  bookAllProposals,
   bookProposal,
   closingFileUrl,
   draftFileUrl,
@@ -31,7 +33,7 @@ import type { BookkeepingOwner } from "@/lib/bookkeeping-api"
 import { annualYearQuery } from "@/lib/closing-queries"
 import { queryOptions } from "@/lib/resources"
 import { EBILANZ_REPORT, type EBilanzReportKey } from "@/lib/ebilanz"
-import { formatDate, formatMinor } from "@/lib/format"
+import { formatDate, formatMinor, formatMonth } from "@/lib/format"
 import Link, { useFilters, useSearchParams } from "@/lib/navigation"
 
 const PAGE = "/bookkeeping?tab=closing"
@@ -53,6 +55,8 @@ const SENT_FILES: Record<string, string> = { "uebermittlung.xml": "Gesendete Dat
 
 const isAnnualYear = (value: unknown): value is AnnualYear =>
   !!value && typeof value === "object" && "supported" in value && value.supported === true && "items" in value
+
+const ProfileLink = () => <Link href="/settings/company" className="mt-1 block w-fit underline underline-offset-4">Unternehmensprofil öffnen</Link>
 
 type Run = (key: string, work: () => Promise<unknown>, done?: string) => void
 type Open = (form: AnnualForm, opener: HTMLElement) => void
@@ -83,7 +87,7 @@ export function ClosingTab({ owner }: { owner: BookkeepingOwner }) {
   // Without a company profile nothing changes for the tenant.
   if (shown && !shown.supported && wanted === null)
     return <div className="flex min-w-0 flex-col gap-4">
-      {shown.code !== "no_profile" && <p className="text-sm text-muted-foreground">{shown.message}</p>}
+      {shown.code === "no_profile" ? <Alert><AlertTitle>Unternehmensprofil fehlt</AlertTitle><AlertDescription>{shown.message}<ProfileLink /></AlertDescription></Alert> : <p className="text-sm text-muted-foreground">{shown.message}</p>}
       <ClosingsSection owner={owner} />
     </div>
   return <div className="flex min-w-0 flex-col gap-6">
@@ -104,7 +108,7 @@ export function ClosingTab({ owner }: { owner: BookkeepingOwner }) {
           <BookkeepingSelect label="Welches Geschäftsjahr?" value={shown.period.to} options={shown.choices.map((day) => ({ value: day, label: `Bis ${formatDate(day)}` }))} onChange={(ends_on) => filters.replace({ year: String(shown.year), ends_on })} /></Field>}
         {error && <Alert variant="destructive"><AlertTitle>Nicht aktualisiert</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>}
         {shown.supported ? <GuidedClosing key={shown.period.to} data={shown} owner={owner} onChanged={reload} />
-          : <Alert><AlertTitle>Für {shown.year} gibt es keinen Abschluss</AlertTitle><AlertDescription>{shown.message}</AlertDescription></Alert>}
+          : <Alert><AlertTitle>Für {shown.year} gibt es keinen Abschluss</AlertTitle><AlertDescription>{shown.message}{shown.code === "no_profile" && <ProfileLink />}</AlertDescription></Alert>}
       </>}
     </ResourceState>
     {shown && <Disclosure title="Alle festgehaltenen Stände"><ClosingsSection key={revision} owner={owner} /></Disclosure>}
@@ -158,6 +162,8 @@ function GuidedClosing({ data, owner, onChanged }: { data: AnnualYear; owner: Bo
         : data.next && data.next.link !== PAGE && <Button className="shrink-0" render={<Link href={data.next.link} />} nativeButton={false}>Öffnen<ArrowRightIcon data-icon="inline-end" /></Button>}
     </section>
 
+    {!!data.proposals?.length && <BookAll data={data} busy={busy} run={run} problem={problem} />}
+
     {Object.entries(data.labels.item_groups).map(([group, title]) => {
       const items = data.items.filter((item) => item.group === group)
       return items.length > 0 && <Section key={group} title={title}>
@@ -174,7 +180,7 @@ function GuidedClosing({ data, owner, onChanged }: { data: AnnualYear; owner: Bo
             {!closing ? "Wenn alle Punkte erledigt sind, hältst du den Stand fest. Er ändert sich danach nicht mehr."
               : signed ? `Version ${closing.version} ist festgehalten${signature ? " und unterschrieben" : ""}.`
                 : valid ? `Version ${closing.version} ist festgehalten. ${signature?.text}`
-                  : `Version ${closing.version} gilt nicht mehr, weil sich etwas geändert hat. Halte einen neuen Stand fest.`}
+                  : `Version ${closing.version} gilt nicht mehr oder hatte offene Punkte. Halte einen neuen Stand fest.`}
           </p>
           {valid ? !signed && <Button className="shrink-0" onClick={(event) => open({ kind: "sign" }, event.currentTarget)}>{signature?.label} hochladen</Button>
             : <Button className="shrink-0" disabled={!data.accounts_ready || !data.over || busy !== null} onClick={() => run("freeze", () => freezeAnnual(keyOf(data), closing ? `Korrektur Jahresabschluss ${data.year}` : `Jahresabschluss ${data.year}`, closing?.id), "Stand festgehalten")}>
@@ -197,6 +203,31 @@ function GuidedClosing({ data, owner, onChanged }: { data: AnnualYear; owner: Bo
 
     {form && <AnnualFormDrawer form={form.form} data={data} owner={owner} opener={form.opener} onClosed={() => setForm(null)} onSaved={onChanged} />}
   </>
+}
+
+/** Costs, taxes and reserve depend on each other, so one step books them all. */
+function BookAll({ data, busy, run, problem }: Pick<RowProps, "data" | "busy" | "run" | "problem">) {
+  const [reason, setReason] = useState<string | null>(null)
+  const proposals = data.proposals ?? []
+  const ready = proposals.filter(bookable)
+  const locked = [...new Set(ready.flatMap((proposal) => proposal.locked_period ?? []))]
+  const book = (why?: string) => run("book-all", () => bookAllProposals(keyOf(data), why), "Abschlussbuchungen gebucht")
+  return <section aria-label="Abschlussbuchungen" className="flex min-w-0 flex-col gap-3 rounded-xl border bg-background p-4">
+    <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="min-w-0">
+        <p className="font-medium">Abschlussbuchungen</p>
+        <p className="text-sm text-muted-foreground">{ready.length
+          ? `Bucht ${ready.map((proposal) => proposal.title).join(", ")} und alles, was sich daraus ergibt. ${locked.length ? "Der gesperrte Monat wird dafür geöffnet und gleich wieder gesperrt." : "Der Monat ist danach gesperrt."}`
+          : "Erst die offenen Punkte erledigen, dann lassen sich die Abschlussbuchungen buchen."}</p>
+      </div>
+      {reason === null && ready.length > 0 && <Button className="shrink-0" disabled={busy !== null} onClick={() => locked.length ? setReason(`Abschlussbuchungen ${data.year}`) : book()}>{busy === "book-all" && <Spinner data-icon="inline-start" aria-hidden />}Alles buchen</Button>}
+    </div>
+    {reason !== null && <form className="flex max-w-xl flex-col gap-3" onSubmit={(event) => { event.preventDefault(); if (reason.trim()) { book(reason.trim()); setReason(null) } }}>
+      <Field><FieldLabel htmlFor="book-all-reason">Warum wird {locked.map(formatMonth).join(", ")} noch einmal geöffnet?</FieldLabel><Input id="book-all-reason" autoFocus maxLength={2000} value={reason} onChange={(event) => setReason(event.target.value)} /></Field>
+      <div className="flex gap-2"><Button type="submit" size="sm" disabled={!reason.trim()}>Buchen</Button><Button type="button" size="sm" variant="ghost" onClick={() => setReason(null)}>Abbrechen</Button></div>
+    </form>}
+    {problem("book-all")}
+  </section>
 }
 
 function formOf(item: AnnualItem, data: AnnualYear) {
@@ -257,7 +288,7 @@ function ItemRow({ item, data, busy, run, open, problem }: RowProps & { item: An
             {form && <Button size="sm" variant={item.status === "open" ? "default" : "outline"} onClick={(event) => open(form.form, event.currentTarget)}>{item.status === "open" ? form.label : "Ändern"}</Button>}
             {!form && item.link !== PAGE && <Button size="sm" variant="outline" nativeButton={false} render={<Link href={item.link} />}>Dort prüfen<ArrowRightIcon data-icon="inline-end" /></Button>}
             {item.check === "person" && (item.status === "open" ? <>
-              <Button size="sm" disabled={busy !== null || proposals.length > 0} onClick={() => save("done")}>{busy === item.key && <Spinner data-icon="inline-start" aria-hidden />}Geprüft</Button>
+              <Button size="sm" disabled={busy !== null || item.confirmed} onClick={() => save("done")}>{busy === item.key && <Spinner data-icon="inline-start" aria-hidden />}{item.confirmed ? "Bestätigt" : "Geprüft"}</Button>
               <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => setSkip("")}>Trifft nicht zu</Button>
             </> : <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => save("open")}>Wieder öffnen</Button>)}
           </div>}
@@ -279,7 +310,7 @@ function Proposal({ proposal, busy, problem, onBook }: { proposal: AnnualProposa
     <div className="flex flex-wrap gap-2">
       {proposal.status === "open" && <Button size="sm" disabled={busy !== null} onClick={onBook}>{busy === proposal.key && <Spinner data-icon="inline-start" aria-hidden />}Entwurf anlegen</Button>}
       {proposal.booking_id && <Button size="sm" variant="outline" nativeButton={false} render={<Link href={`/bookkeeping?booking=${proposal.booking_id}`} />}>Buchung ansehen</Button>}
-      {(proposal.status === "draft" || proposal.note?.includes("festgeschrieben")) && <Button size="sm" variant="outline" nativeButton={false} render={<Link href={`/bookkeeping?tab=months&month=${proposal.date.slice(0, 7)}`} />}>Zum Monat<ArrowRightIcon data-icon="inline-end" /></Button>}
+      {(proposal.status === "draft" || proposal.locked_period) && <Button size="sm" variant="outline" nativeButton={false} render={<Link href={`/bookkeeping?tab=months&month=${proposal.date.slice(0, 7)}`} />}>Zum Monat<ArrowRightIcon data-icon="inline-end" /></Button>}
     </div>
   </div>
 }

@@ -52,7 +52,8 @@ export type EBilanzYear = {
   sending: { ready: boolean; missing: string[] }
   transmissions: EBilanzTransmission[]
 }
-export type EBilanzCheck = { valid: boolean; code: number; text: string; messages: { level: "error" | "warning"; text: string }[]; eric_version: string }
+/** valid is null while the official check is not set up on the server. */
+export type EBilanzCheck = { valid: boolean | null; code: number | null; text: string; messages: { level: "error" | "warning"; text: string }[]; eric_version: string | null; missing: string[] }
 
 const path = (year: YearKey, report: EBilanzReportKey, action = "") => yearPath(year, `/ebilanz/${report}${action}`)
 /** The official program may take its time limit. */

@@ -258,15 +258,22 @@ function AdjustmentsForm({ data, owner, ...props }: FormProps<BalanceYear> & { o
 function PositionsForm({ data, ...props }: FormProps<BalanceYear>) {
   const [positions, setPositions] = useState(data.account_positions)
   const [dirty, setDirty] = useState(false)
+  const [full, setFull] = useState<string[]>([])
   const save = async () => saveAnnualInput(keyOf(data), "account_positions", positions)
-  return <FormDrawer {...props} title="Konten zuordnen" description="Position der E-Bilanz je Konto." dirty={dirty} save={save} saved="Zuordnung gespeichert">
-    <p className="text-sm text-muted-foreground">Diese Konten haben noch keinen Platz in der E-Bilanz. Wähle die Position, die zum Inhalt passt.</p>
+  return <FormDrawer {...props} title="Konten zuordnen" description="Platz in der E-Bilanz je Konto." dirty={dirty} save={save} saved="Zuordnung gespeichert">
+    <p className="text-sm text-muted-foreground">Für diese Konten gibt es keinen festen Platz in der E-Bilanz. Wähle den, der zum Inhalt passt.</p>
     <FieldGroup className="gap-5">
-      {data.position_options.map((account) => <Field key={account.number}>
-        <FieldLabel>{account.number} {account.name}</FieldLabel>
-        <BookkeepingSelect label={`Position für Konto ${account.number}`} value={positions[account.number] ?? ""} options={[{ value: "", label: "Bitte wählen" }, ...account.options.map((o) => ({ value: o.position, label: o.label }))]}
-          onChange={(next) => { setPositions(next ? { ...positions, [account.number]: next } : Object.fromEntries(Object.entries(positions).filter(([key]) => key !== account.number))); setDirty(true) }} />
-      </Field>)}
+      {data.position_options.map((account) => {
+        const all = full.includes(account.number) || !account.suggestions.length
+        const chosen = positions[account.number] ?? ""
+        const shown = all ? account.options : [...account.suggestions, ...account.options.filter((o) => o.position === chosen && !account.suggestions.some((s) => s.position === chosen))]
+        return <Field key={account.number}>
+          <FieldLabel>{account.number} {account.name}</FieldLabel>
+          <BookkeepingSelect label={`Platz in der E-Bilanz für Konto ${account.number}`} value={chosen} options={[{ value: "", label: "Bitte wählen" }, ...shown.map((o) => ({ value: o.position, label: o.label }))]}
+            onChange={(next) => { setPositions(next ? { ...positions, [account.number]: next } : Object.fromEntries(Object.entries(positions).filter(([key]) => key !== account.number))); setDirty(true) }} />
+          {!all && <Button type="button" variant="link" className="h-auto w-fit p-0" onClick={() => setFull([...full, account.number])}>Nichts passt? Ganze Liste zeigen ({account.options.length})</Button>}
+        </Field>
+      })}
     </FieldGroup>
   </FormDrawer>
 }

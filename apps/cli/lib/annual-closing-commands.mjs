@@ -6,19 +6,19 @@ import { dateFlag } from './financial-commands.mjs';
 // Arbeitsliste, Fragen, Vorschläge und Mappen kommen unverändert von der API.
 export const ANNUAL_CLOSING_HELP = `Geführter Jahresabschluss, mit Bilanz (auch abweichende Geschäftsjahre, Rumpfjahre und Auflösung) und ohne (EÜR, Vereine, Eigentümergemeinschaft; dann kind "cash"), Reihenfolge für Agenten:
   1. closing year --year YYYY --json        Alles auf einmal: items (Arbeitsliste), questions, proposals, packages, documents, closing, submissions. next nennt immer den nächsten Schritt mit Befehl.
-  2. closing questions --year YYYY          Fragen, dann closing answer --year YYYY --answers '{"employees":0,"gifts":false}'. Beträge in EUR. Eine Antwort Ja braucht zusätzlich <key>_detail als Text. null löscht eine Antwort. suggestions enthält Werte aus dem Vorjahr, erst prüfen, dann als Antwort speichern.
+  2. closing questions --year YYYY          Nur Fragen, Antworten und open (noch ohne Antwort), dann closing answer --year YYYY --answers '{"employees":0,"gifts":false}'. Beträge in EUR. Eine Antwort Ja braucht zusätzlich <key>_detail als Text. null löscht eine Antwort. suggestions enthält Werte aus dem Vorjahr, erst prüfen, dann als Antwort speichern.
   3. closing input --year YYYY --kind <art> --data '<json>'. Mit Bilanz: deferrals, adjustments, account_positions, resolution. Ohne Bilanz: euer_lines, partner_amounts, account_positions.
        deferrals: {"items":[{"label":"Hosting","side":"prepaid","account":"6810","amount":120}]}, side prepaid (Ausgabe) oder income (Einnahme) für das nächste Jahr. Leere Liste heißt: es gibt keine.
        adjustments: {"items":[{"label":"Drohverlustrückstellung","amount":500,"position":"bs.eqLiab.accruals.other.imminentLoss","earlier":0}]}, Abweichungen zur Steuerbilanz. amount ist die Wirkung auf den Gewinn des Jahres, earlier die Summe der Vorjahre. position ist die Bilanzposition, die abweicht; ohne sie gibt es keine E-Bilanz. Auswahl: closing ebilanz --year YYYY --json, adjustment_positions.
-       account_positions: {"<konto>":"<taxonomie-position>"}, nur für Konten ohne Zuordnung. Ohne Bilanz {"<anlagekonto>":"<gruppe>"}, Gruppen in asset_group_options.
+       account_positions: {"<konto>":"<taxonomie-position>"}, nur für Konten ohne festen Platz. closing year nennt je Konto wenige passende (position_options[].suggestions), mit --all-positions die ganze Liste. Ohne Bilanz {"<anlagekonto>":"<gruppe>"}, Gruppen in asset_group_options.
        resolution: {"prepared_on":"2027-03-01","adopted_on":"2027-03-15","place":"Berlin","other_reserves":0,"distribution":0}. Datum erst eintragen, wenn wirklich unterschrieben bzw. beschlossen wird; sonst null.
        euer_lines: {"items":[{"key":"home_office_days","amount":400}]}, was zum Gewinn gehört und in keiner Zahlung steht. Erlaubte key in entry_rules, auch in closing questions. Leere Liste heißt: es gibt nichts.
        partner_amounts: {"items":[{"partner_id":"<uuid>","prior":6000,"special":-500,"share":null}]}, Vorab-Anteil und Sonderbetriebsergebnis je Beteiligtem. share nur, wenn sich die Verteilung im Jahr geändert hat.
   4. closing item --year YYYY --key <key> --status done --fingerprint <aus closing year>   Bestätigt, was nur ein Mensch beurteilen kann. Punkte mit check "books" löst nur die Buchung selbst. not_applicable verlangt --reason. package:<key> nur mit can_skip.
-  5. closing proposals --year YYYY, closing book --year YYYY --key <key>   Ohne Bilanz nur bei Vereinen und Stiftungen ohne Gemeinnützigkeit, für die von der Bank einbehaltene Steuer (kapest, soli). Legt Eigenbeleg, fehlendes Konto und Entwurf an. Festschreiben wie jede Buchung: period preview, dann period lock. Ist der letzte Monat schon gesperrt: period unlock --period YYYY-12 --reason, buchen, wieder sperren.
+  5. closing proposals --year YYYY, dann closing book --year YYYY --reason <grund>   Bucht alle Abschlussbuchungen in einem Schritt: Eigenbelege, fehlende Konten, Buchungen und Sperre des Monats. Rückstellung, Steuern und Rücklage hängen voneinander ab, der Schritt rechnet bis zum Ende. Ein gesperrter Monat wird dafür geöffnet und gleich wieder gesperrt, dann ist --reason Pflicht. Alles oder nichts. Vorher müssen andere Entwürfe des Jahres festgeschrieben und die Punkte vor den Steuern bestätigt sein (closing item, auch provisions); was noch wartet, steht danach in proposals mit Grund. Mit --key <key> entsteht stattdessen nur ein Entwurf. Ohne Bilanz nur bei Vereinen und Stiftungen ohne Gemeinnützigkeit, für die von der Bank einbehaltene Steuer (kapest, soli).
   6. closing add --year YYYY --reason <grund>   Hält den Stand fest (ab dem ersten Stand mit --replaces-id).
   7. Nur wenn signature nicht null ist: closing file <id> --name <signature.document> --out <datei>, unterschreiben lassen, document add, closing event add <id> --type approved_preparation ...
-  8. Nur mit Bilanz: closing ebilanz --year YYYY   Vorschau der E-Bilanz: Bilanz, GuV, Konten, offene Fehler. Mit --report opening die Eröffnungsbilanz. closing ebilanz check --year YYYY prüft mit dem Prüfprogramm der Finanzverwaltung (ERiC) und sendet nichts. Die Datei: closing file --year YYYY --name openfibu-ebilanz-YYYY.xbrl --out <datei>. Senden kann nur der Inhaber im Browser mit Zertifikat und PIN, nie ein Token. Eine erfolgreiche Sendung steht danach in closing submissions.
+  8. Nur mit Bilanz: closing ebilanz --year YYYY   Vorschau der E-Bilanz: Bilanz, GuV, Konten, offene Fehler. Mit --report opening die Eröffnungsbilanz. closing ebilanz check --year YYYY prüft erst selbst, dann mit dem Prüfprogramm der Finanzverwaltung (ERiC), und sendet nichts. Ist ERiC auf dem Server nicht eingerichtet, ist valid null und missing nennt, was fehlt. Die Datei: closing file --year YYYY --name openfibu-ebilanz-YYYY.xbrl --out <datei>. Senden kann nur der Inhaber im Browser mit Zertifikat und PIN, nie ein Token. Eine erfolgreiche Sendung steht danach in closing submissions.
   9. closing file <id> --name <datei aus packages[].files> --out <datei>, außerhalb einreichen, Protokoll mit document add ablegen, closing submit <id> --package <key> --submitted-on <datum> --document-id <uuid>
 closing file ohne <id> liefert mit --year den Entwurf, mit --submission-id das eingereichte Original. Außer der E-Bilanz im Browser sendet die API nichts an Behörden. Enden in einem Jahr mehrere Geschäftsjahre (choices in closing year), gilt ohne weitere Angabe das letzte; --ends-on YYYY-MM-DD wählt eines über seinen letzten Tag, bei jedem Befehl mit --year. Vereine und Stiftungen ohne Gemeinnützigkeit: zuerst jede Buchung einem Bereich zuordnen (sphere bookings, sphere assign), sonst bleibt der Punkt spheres offen. Der Punkt body nennt Fälle, die OpenFibu nicht rechnet, und was stattdessen zu tun ist. Lesen braucht read, Schreiben die Rolle Inhaber und write/admin.`;
 
@@ -27,7 +27,7 @@ const write = { role: 'owner', tokenScopes: ['write', 'admin'] };
 const KINDS = ['deferrals', 'adjustments', 'account_positions', 'resolution', 'euer_lines', 'partner_amounts', 'answers'];
 const base = '/v1/closings/years';
 export const ANNUAL_CLOSING_ROUTES = {
-  'closing year': { path: base, extraFlags: ['year', 'ends-on'], permissions: read },
+  'closing year': { path: base, extraFlags: ['year', 'ends-on', 'all-positions'], permissions: read },
   'closing questions': { path: base, extraFlags: ['year', 'ends-on'], permissions: read },
   'closing proposals': { path: base, extraFlags: ['year', 'ends-on'], permissions: read },
   'closing ebilanz': { path: `${base}/:year/ebilanz/:report`, extraFlags: ['year', 'ends-on', 'report'], required: ['year'], permissions: read },
@@ -36,7 +36,7 @@ export const ANNUAL_CLOSING_ROUTES = {
   'closing answer': { method: 'PUT', path: base, extraFlags: ['year', 'ends-on', 'answers'], required: ['year', 'answers'], permissions: write },
   'closing input': { method: 'PUT', path: base, extraFlags: ['year', 'ends-on', 'kind', 'data'], required: ['year', 'kind', 'data'], permissions: write },
   'closing item': { method: 'PUT', path: base, extraFlags: ['year', 'ends-on', 'key', 'status', 'reason', 'fingerprint'], required: ['year', 'key', 'status'], permissions: write },
-  'closing book': { method: 'POST', path: base, extraFlags: ['year', 'ends-on', 'key'], required: ['year', 'key'], permissions: write },
+  'closing book': { method: 'POST', path: base, extraFlags: ['year', 'ends-on', 'key', 'reason'], required: ['year'], permissions: write },
   'closing file': { path: base, extraFlags: ['year', 'ends-on', 'closing-id', 'submission-id', 'name'], required: ['name'], download: true, permissions: read },
   'closing submit': { method: 'POST', path: '/v1/closings/:id/submissions', extraFlags: ['package', 'submitted-on', 'document-id', 'reference', 'note'], required: ['package', 'submitted-on', 'document-id'], permissions: write },
 };
@@ -44,8 +44,32 @@ export const ANNUAL_CLOSING_ROUTES = {
 const euro = (minor) => (minor / 10000).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const MARK = { open: 'offen', done: 'fertig', not_applicable: 'entfällt' };
 
+function positionLines(d) {
+  return (d.position_options ?? []).flatMap((a) => [
+    `      Platz in der E-Bilanz für ${a.number} ${a.name}:`,
+    ...(a.options ?? a.suggestions).map((o) => `        ${o.position}  ${o.label}`),
+    ...(a.options ? [] : [`        Nichts passt? Alle ${a.options_total}: closing year --year ${d.year} --all-positions`]),
+  ]);
+}
+/** What the questions need, without the rest of the year. */
+const questionsOnly = (d) => ({
+  year: d.year,
+  kind: d.kind,
+  period: d.period,
+  open: d.questions.filter((q) => !q.answered && !q.optional).map((q) => q.key),
+  questions: d.questions,
+  answers: d.answers,
+  suggestions: d.suggestions,
+  ...(d.entry_rules?.length ? { entry_rules: d.entry_rules, entries: d.entries } : {}),
+  next: d.next,
+});
+/** The whole list of positions only on request. */
+const shortPositions = (d) => (d.position_options
+  ? { ...d, position_options: d.position_options.map(({ options, ...a }) => ({ ...a, options_total: options.length })) }
+  : d);
+
 function yearText(d) {
-  if (!d.supported) return `${d.year}: ${d.message} [${d.code}]`;
+  if (!d.supported) return [`${d.year}: ${d.message} [${d.code}]`, ...(d.command ? [`  ${d.command}`] : [])].join('\n');
   const lines = [`Jahresabschluss ${d.year}: ${d.company.name}, ${d.period.from} bis ${d.period.to}${d.period.short ? ' (Rumpfjahr)' : ''}`];
   if (d.choices?.length) lines.push(`In ${d.year} enden mehrere Geschäftsjahre: ${d.choices.join(', ')}. Auswahl mit --ends-on.`);
   lines.push(d.next ? `Nächster Schritt: ${d.next.title}. ${d.next.text}\n  ${d.next.command}` : 'Alles erledigt.');
@@ -57,6 +81,7 @@ function yearText(d) {
       if (i.status !== 'open') continue;
       for (const f of i.figures) lines.push(`      ${f.label}: ${f.text ?? euro(f.amount)}`);
       for (const m of i.missing) lines.push(`      - ${m}`);
+      if (i.key === 'accounts') lines.push(...positionLines(d));
       if (i.changed) lines.push('      Die Zahlen haben sich seit der Bestätigung geändert.');
       lines.push(`      ${i.command}`);
       if (i.check === 'person') lines.push(`      closing item --year ${d.year}${d.choices?.length ? ` --ends-on ${d.period.to}` : ''} --key ${i.key} --status done --fingerprint ${i.fingerprint}`);
@@ -68,7 +93,7 @@ function yearText(d) {
     lines.push(`  ${p.order}. [${sent ? `eingereicht ${sent.submitted_on}` : !p.needed ? 'entfällt' : p.ready ? 'bereit' : 'offen'}] ${p.title} (${p.key}), ${p.place}${p.due_on ? `, bis ${p.due_on}` : ''}`);
     for (const m of p.missing) lines.push(`      - ${m}`);
   }
-  if (d.closing) lines.push('', `Festgehalten: Version ${d.closing.version} [${d.closing.status}] ${d.closing.id}${d.closing.current ? '' : ', Buchungen haben sich seitdem geändert'}`);
+  if (d.closing) lines.push('', `Festgehalten: Version ${d.closing.version} [${d.closing.status}] ${d.closing.id}${d.closing.current ? '' : ', gilt nicht mehr oder hatte offene Punkte: neuen Stand festhalten'}`);
   return lines.join('\n');
 }
 function questionsText(d) {
@@ -90,9 +115,11 @@ function questionsText(d) {
       lines.push(`  ${r.key}: ${r.label}${entry ? ` = ${euro(entry.amount)} EUR` : ''}`);
     }
   }
+  if (d.questions.length) lines.unshift(d.open.length ? `Noch offen: ${d.open.join(', ')}` : 'Alle Fragen beantwortet.', '');
   return lines.join('\n') || 'Keine Fragen.';
 }
 const proposalsText = (d) => (d.proposals ?? []).map((p) => `[${{ open: 'offen', waiting: 'wartet', draft: 'Entwurf' }[p.status]}] ${p.key}: ${p.title}\n    ${p.date} ${p.debit} an ${p.credit} ${euro(p.amount)} EUR. ${p.reason}${p.note ? `\n    ${p.note}` : ''}${p.booking_id ? `\n    Buchung ${p.booking_id}` : ''}`).join('\n') || 'Keine Buchung vorgeschlagen.';
+const bookedText = (d) => [`Gebucht (${d.locked_months.join(', ')} gesperrt):`, ...d.booked.map((b) => `  ${b.date} ${b.debit} an ${b.credit} ${euro(b.amount)} EUR: ${b.title}`), ...(d.proposals?.length ? ['', 'Noch nicht gebucht:', proposalsText(d)] : [])].join('\n');
 const submissionsText = (d) => d.submissions.map((s) => `${s.submitted_on} ${s.kind} an ${s.recipient}, Version ${s.version}${s.replaced ? ' (ersetzt)' : ''}${s.reference ? `, ${s.reference}` : ''}\n    ${s.id}: ${s.files.map((f) => f.name).join(', ')}`).join('\n') || 'Noch nichts eingereicht.';
 
 const STATE = { sending: 'läuft', accepted: 'angekommen', failed: 'nicht gesendet', refused: 'abgelehnt', unclear: 'unklar', not_arrived: 'nicht angekommen' };
@@ -116,7 +143,11 @@ function ebilanzText(d) {
   for (const t of d.transmissions.filter((x) => x.report === d.report)) lines.push(`${t.test ? 'Test' : 'Echt'} ${t.started_at} [${STATE[t.state]}] Version ${t.closing_version}${t.ticket ? `, Ticket ${t.ticket}` : ''}${t.text ? `: ${t.text}` : ''}`);
   return lines.join('\n');
 }
-const checkText = (d) => [`${d.valid ? 'Ohne Fehler' : 'Mit Fehlern'} (ERiC ${d.eric_version}, Code ${d.code}). ${d.text}`, ...d.messages.map((m) => `  - ${m.text}`)].join('\n');
+const checkText = (d) => [
+  d.valid === null ? d.text : `${d.valid ? 'Ohne Fehler' : 'Mit Fehlern'} (ERiC ${d.eric_version}, Code ${d.code}). ${d.text}`,
+  ...d.messages.map((m) => `  - ${m.text}`),
+  ...(d.missing?.length ? ['Dafür fehlt auf dem Server:', ...d.missing.map((m) => `  - ${m}`)] : []),
+].join('\n');
 
 function yearFlag(value) {
   const number = integerFlag(value, 'year');
@@ -166,15 +197,19 @@ export async function runAnnualClosing(command, args, ctx) {
   } else if (command === 'closing item') {
     call = { method: 'PUT', path: inYear('/items'), body: optional({ key: need('key'), status: need('status') }, 'reason', 'fingerprint') };
   } else if (command === 'closing book') {
-    call = { method: 'POST', path: inYear(`/proposals/${encodeURIComponent(need('key'))}`) };
+    if (args.key !== undefined && args.reason !== undefined) throw new UsageError('closing book nimmt --key (ein Entwurf) oder --reason (alles buchen), nicht beides');
+    call = args.key === undefined ? { method: 'POST', path: inYear('/proposals'), body: optional({}, 'reason') } : { method: 'POST', path: inYear(`/proposals/${encodeURIComponent(need('key'))}`) };
   } else {
     call = { path: args.year === undefined ? base : inYear() };
   }
   const { url, key } = connect(args.instance);
   // The answer to every write is the whole year again, read after the write.
-  const data = await request(url, { ...call, token: key, timeoutMs: 60_000 });
-  const text = !data.supported ? yearText
-    : ['closing questions', 'closing answer'].includes(command) ? questionsText
+  const year = await request(url, { ...call, token: key, timeoutMs: 120_000 });
+  const asked = ['closing questions', 'closing answer'].includes(command);
+  const data = !year.supported ? year : asked ? questionsOnly(year) : args['all-positions'] ? year : shortPositions(year);
+  const text = !year.supported ? yearText
+    : data.booked ? bookedText
+    : asked ? questionsText
       : ['closing proposals', 'closing book'].includes(command) ? proposalsText
         : ['closing submissions', 'closing submit'].includes(command) ? submissionsText
           : yearText;
