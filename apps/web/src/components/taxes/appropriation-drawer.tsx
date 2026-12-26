@@ -11,6 +11,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { toast } from "@/components/ui/toast"
 import { BookkeepingDrawer } from "@/components/bookkeeping/bookkeeping-shared"
+import { useDirty } from "@/components/nonprofit/parts"
 import type { AppropriationInput, AppropriationRecord, ChurchRate, Proposal } from "@/lib/appropriations"
 import { bookkeepingError, bookkeepingRequest, type BookkeepingOwner } from "@/lib/bookkeeping-api"
 import { evidenceQuery } from "@/lib/closing-queries"
@@ -39,6 +40,7 @@ export function AppropriationDrawer({ owner, proposal, opener, onClosed, onDone 
   const [busy, setBusy] = useState<"check" | "book" | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [done, setDone] = useState(false)
+  const changed = useDirty([form, ownShares, credit, document?.id])
   const action = useRef<AbortController | null>(null)
   useEffect(() => () => action.current?.abort(), [])
 
@@ -107,7 +109,7 @@ export function AppropriationDrawer({ owner, proposal, opener, onClosed, onDone 
     {invalid(key) ? <FieldError>Betrag wie 1234,56 eingeben.</FieldError> : hint && <FieldDescription>{hint}</FieldDescription>}
   </Field>
   const result = current?.result
-  return <BookkeepingDrawer title={`Ergebnis ${year} verwenden`} description="Beträge festlegen, prüfen und buchen." opener={opener} onClosed={onClosed} busy={!!busy} dirty={!done && !!checked} closed={done}
+  return <BookkeepingDrawer title={`Ergebnis ${year} verwenden`} description="Beträge festlegen, prüfen und buchen." opener={opener} onClosed={onClosed} busy={!!busy} dirty={!done && (changed || !!checked)} closed={done}
     footer={<>
       <Button variant={result?.can_book ? "outline" : "default"} disabled={!!busy || problem || done || !!current} onClick={() => void run("check")}>{busy === "check" && <Spinner data-icon="inline-start" />}Prüfen</Button>
       <Button disabled={!!busy || done || !result?.can_book} onClick={() => void run("book")}>{busy === "book" && <Spinner data-icon="inline-start" />}Buchen</Button>

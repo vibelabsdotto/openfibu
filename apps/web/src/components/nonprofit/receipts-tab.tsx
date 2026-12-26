@@ -3,6 +3,7 @@ import { InfoIcon, PlusIcon, TriangleAlertIcon, XIcon } from "lucide-react"
 import { BookkeepingDrawer, ResourceState } from "@/components/bookkeeping/bookkeeping-shared"
 import { useBookkeepingResource } from "@/components/bookkeeping/use-bookkeeping-resource"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -11,7 +12,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import type { BookkeepingOwner } from "@/lib/bookkeeping-api"
 import { formatAmount, formatDate } from "@/lib/format"
 import { euroInput, parseEuro, type DonationCandidate, type Receipt, type ReceiptKind, type ReceiptOptions } from "@/lib/nonprofit"
-import { CheckField, contactAddress, ContactField, ReasonDrawer, SaveButton, SelectField, TextField, useWrite, WriteError } from "./parts"
+import { CheckField, contactAddress, ContactField, INPUT_LOST, ReasonDrawer, SaveButton, SelectField, TextField, useDirty, useWrite, WriteError } from "./parts"
 
 const statusLabel = { draft: "Entwurf", issued: "Ausgestellt", void: "Ungültig" } as const
 type Prefill = { contactId: string; name: string; items: DonationCandidate[] }
@@ -99,6 +100,8 @@ function ReceiptDrawer({ owner, options, year, receipt, prefill, opener, onClose
   const [waiverBasis, setWaiverBasis] = useState(content?.records.waiver_basis ?? "")
   const [closed, setClosed] = useState(false)
   const { busy, error, write } = useWrite(owner)
+  const [issuing, setIssuing] = useState(false)
+  const dirty = useDirty([kind, contactId, name, address, items, from, to, purpose, assessment, noFee, notConsumable, goods, origin, documents, valueBasis, waiverBasis])
   const fees = options.issuer_type === "body" || options.issuer_type === "party"
   const foundation = options.issuer_type === "foundation" || options.issuer_type === "public_foundation"
   const shown = kind === "money" ? items : items.slice(0, 1)
@@ -120,9 +123,10 @@ function ReceiptDrawer({ owner, options, year, receipt, prefill, opener, onClose
     setId(saved.id)
     if (!issue || await write("POST", `/v1/donation-receipts/${saved.id}/issue`, {}, { title: "Bestätigung ausgestellt" })) setClosed(true)
   }
-  return <BookkeepingDrawer title={id ? "Bestätigung bearbeiten" : "Neue Bestätigung"} description="Zuwendungsbestätigung" opener={opener} onClosed={onClosed} busy={busy} closed={closed}
-    footer={<><Button variant="outline" disabled={busy || !ready} onClick={() => void save(false)}>Entwurf speichern</Button><SaveButton busy={busy} disabled={!ready || !options.allowed} onClick={() => void save(true)}>Ausstellen</SaveButton></>}>
+  return <BookkeepingDrawer title={id ? "Bestätigung bearbeiten" : "Neue Bestätigung"} description="Zuwendungsbestätigung" opener={opener} onClosed={onClosed} busy={busy} dirty={dirty} discardText={INPUT_LOST} closed={closed}
+    footer={<><Button variant="outline" disabled={busy || !ready} onClick={() => void save(false)}>Entwurf speichern</Button><SaveButton busy={busy} disabled={!ready || !options.allowed} onClick={() => setIssuing(true)}>Ausstellen</SaveButton></>}>
     <WriteError error={error} />
+    <AlertDialog open={issuing} onOpenChange={setIssuing}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Bestätigung ausstellen?</AlertDialogTitle><AlertDialogDescription>{formatAmount(shown.reduce((sum, item) => sum + (parseEuro(item.amount) ?? 0), 0))} für {name.trim()}. Danach lässt sie sich nicht mehr ändern, nur noch ungültig machen.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Abbrechen</AlertDialogCancel><AlertDialogAction onClick={() => { setIssuing(false); void save(true) }}>Ausstellen</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
     <FieldGroup>
       <SelectField label="Art" value={kind} options={options.kinds.map((item) => ({ value: item.key, label: item.label }))} onChange={(next) => setKind(next as ReceiptKind)} />
       <ContactField owner={owner} label="Kontakt" value={contactId} onChange={(contact) => { setContactId(contact?.id ?? null); if (contact) { setName(contact.display_name); setAddress(contactAddress(contact)) } }} />

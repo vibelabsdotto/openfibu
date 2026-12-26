@@ -12,7 +12,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import type { BookkeepingOwner } from "@/lib/bookkeeping-api"
 import { formatAmount } from "@/lib/format"
 import { euroInput, parseEuro, type ReserveKind, type Reserves } from "@/lib/nonprofit"
-import { SaveButton, TextField, useWrite, WriteError } from "./parts"
+import { INPUT_LOST, SaveButton, TextField, useDirty, useWrite, WriteError } from "./parts"
 
 const amountCell = "text-right tabular-nums"
 type Editing = { opener: HTMLElement; release?: Reserves["reserves"][number] }
@@ -94,6 +94,7 @@ function ReserveDrawer({ owner, year, data, opener, release, onClosed }: Editing
   const [closed, setClosed] = useState(false)
   const { busy, error, write } = useWrite(owner)
   const value = parseEuro(amount)
+  const dirty = useDirty([kind, amount, purpose, until, opening])
   const rule = data.kinds.find((item) => item.key === kind)
   const needsPurpose = ["project", "replacement", "shareholding", "assets"].includes(kind)
   const ready = value !== null && value > 0 && (!!release || ((!needsPurpose || !!purpose.trim()) && (!until || /^\d{4}$/.test(until)) && (kind !== "project" || !!until)))
@@ -103,7 +104,7 @@ function ReserveDrawer({ owner, year, data, opener, release, onClosed }: Editing
       : await write("POST", "/v1/charitable-reserves", { year, kind, amount: value, purpose: purpose.trim(), ...(until ? { planned_until: Number(until) } : {}), ...(opening ? { opening: true } : {}) }, { title: "Rücklage gebildet" })
     if (result) setClosed(true)
   }
-  return <BookkeepingDrawer title={release ? "Rücklage auflösen" : `Rücklage bilden ${year}`} description="Rücklage nach § 62 AO" opener={opener} onClosed={onClosed} busy={busy} closed={closed} size="sm"
+  return <BookkeepingDrawer title={release ? "Rücklage auflösen" : `Rücklage bilden ${year}`} description="Rücklage nach § 62 AO" opener={opener} onClosed={onClosed} busy={busy} dirty={dirty} discardText={INPUT_LOST} closed={closed} size="sm"
     footer={<SaveButton busy={busy} disabled={!ready} onClick={() => void save()}>{release ? "Auflösen" : "Speichern"}</SaveButton>}>
     <WriteError error={error} />
     <FieldGroup>

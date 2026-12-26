@@ -2,7 +2,7 @@ import { useState } from "react"
 import { PlusIcon, TriangleAlertIcon, XIcon } from "lucide-react"
 import { BookkeepingDrawer, ResourceState } from "@/components/bookkeeping/bookkeeping-shared"
 import { useBookkeepingResource } from "@/components/bookkeeping/use-bookkeeping-resource"
-import { CheckField, DownloadLink, ReasonDrawer, SaveButton, SelectField, TextField, useWrite, WriteError } from "@/components/nonprofit/parts"
+import { CheckField, DownloadLink, INPUT_LOST, ReasonDrawer, SaveButton, SelectField, TextField, useDirty, useWrite, WriteError } from "@/components/nonprofit/parts"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -84,6 +84,7 @@ function PlanForm({ owner, kind, year, plan, start, opener, onClosed }: Editing 
   const [note, setNote] = useState(plan?.note ?? "")
   const [closed, setClosed] = useState(false)
   const { busy, error, write } = useWrite(owner)
+  const dirty = useDirty([positions, reserve, opening, assets, note])
   const statement = kind === "statement"
   const change = (id: string, patch: Partial<Position>) => setPositions(positions.map((item) => item.id === id ? { ...item, ...patch } : item))
   const ready = positions.every((item) => item.cost.trim() && parseEuro(item.amount) !== null && (!withVat || !item.tax || parseEuro(item.tax) !== null) && (item.key !== "usage" || item.fromReserve || units.every((unit) => !item.values[unit.key] || parseNumber(item.values[unit.key]) !== null)))
@@ -99,7 +100,7 @@ function PlanForm({ owner, kind, year, plan, start, opener, onClosed }: Editing 
     }
     if (await write(plan ? "PUT" : "POST", plan ? `/v1/community-plans/${plan.id}` : "/v1/community-plans", plan ? body : { ...body, kind, year }, { title: "Entwurf gespeichert" })) setClosed(true)
   }
-  return <BookkeepingDrawer title={`${kindLabel[kind]} ${year}`} description={kindLabel[kind]} opener={opener} onClosed={onClosed} busy={busy} closed={closed}
+  return <BookkeepingDrawer title={`${kindLabel[kind]} ${year}`} description={kindLabel[kind]} opener={opener} onClosed={onClosed} busy={busy} dirty={dirty} discardText={INPUT_LOST} closed={closed}
     footer={<SaveButton busy={busy} disabled={!ready} onClick={() => void save()}>Entwurf speichern</SaveButton>}>
     <WriteError error={error} />
     {!plan && positions.length > 0 && <p className="text-sm text-muted-foreground">{sourceLabel[start.source]}</p>}

@@ -2,7 +2,7 @@ import { useState } from "react"
 import { PlusIcon } from "lucide-react"
 import { BookkeepingDrawer, ResourceState } from "@/components/bookkeeping/bookkeeping-shared"
 import { useBookkeepingResource } from "@/components/bookkeeping/use-bookkeeping-resource"
-import { CheckField, ContactField, SaveButton, SelectField, TextField, useWrite, WriteError } from "@/components/nonprofit/parts"
+import { CheckField, ContactField, INPUT_LOST, SaveButton, SelectField, TextField, useDirty, useWrite, WriteError } from "@/components/nonprofit/parts"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { FieldGroup } from "@/components/ui/field"
@@ -83,6 +83,7 @@ function MemberDrawer({ owner, data, member, opener, onClosed }: { owner: Bookke
   })
   const [closed, setClosed] = useState(false)
   const { busy, error, write } = useWrite(owner)
+  const dirty = useDirty(form)
   const change = (patch: Partial<typeof form>) => setForm((current) => ({ ...current, ...patch }))
   const values = {
     share_parts: optionalNumber(form.parts, 0), unit_count: optionalNumber(form.units, 4), share_count: optionalNumber(form.shares, 0),
@@ -101,7 +102,7 @@ function MemberDrawer({ owner, data, member, opener, onClosed }: { owner: Bookke
       : await write("POST", "/v1/company-partners", { ...body, role: data.role.role }, { title: `${data.role.label} angelegt` })
     if (saved) setClosed(true)
   }
-  return <BookkeepingDrawer title={member ? member.name : `${data.role.label} anlegen`} description={data.role.label} opener={opener} onClosed={onClosed} busy={busy} closed={closed} size="sm"
+  return <BookkeepingDrawer title={member ? member.name : `${data.role.label} anlegen`} description={data.role.label} opener={opener} onClosed={onClosed} busy={busy} dirty={dirty} discardText={INPUT_LOST} closed={closed} size="sm"
     footer={<>{member && <Button variant="ghost" disabled={busy} onClick={() => void write("DELETE", `/v1/company-partners/${member.id}`, undefined, { title: "Gelöscht" }).then((done) => { if (done) setClosed(true) })}>Löschen</Button>}<SaveButton busy={busy} disabled={!ready} onClick={() => void save()}>Speichern</SaveButton></>}>
     <WriteError error={error} />
     <FieldGroup>

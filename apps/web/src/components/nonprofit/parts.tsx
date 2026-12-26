@@ -42,6 +42,13 @@ export function useWrite(owner: BookkeepingOwner) {
   }
   return { busy, error, setError, write }
 }
+/** Whether a form differs from how it was opened. */
+export function useDirty(values: unknown) {
+  const now = JSON.stringify(values)
+  const [opened] = useState(now)
+  return now !== opened
+}
+export const INPUT_LOST = "Deine Eingaben sind noch nicht gespeichert."
 export function WriteError({ error }: { error: string | null }) {
   return error ? <Alert variant="destructive"><AlertTitle>Nicht gespeichert</AlertTitle><AlertDescription>{error}</AlertDescription></Alert> : null
 }
