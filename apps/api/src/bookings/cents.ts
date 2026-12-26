@@ -5,7 +5,6 @@ import { classifyAccount } from '../common/account-class';
 import { isWholeCents } from '../common/cents';
 import { textArray } from '../common/sql-arrays';
 import {
-  deductibleTaxAmount,
   isPairedReverseCharge,
   ROUNDING_DIFFERENCE_SUBCASE,
   type TaxFields,
@@ -464,11 +463,3 @@ export async function roundingResidues(
     .filter((row) => row.difference !== 0);
   return { fiscal_year: { from: year.from, to: year.to }, accounts };
 }
-
-/** Shares of a booking's VAT that are no whole cents. */
-export const hasFraction = (row: CentRow): boolean =>
-  !isWholeCents(row.amount) ||
-  !isWholeCents(row.tax_amount) ||
-  (vatRate(row) !== null &&
-    row.tax.tax_category !== 'domestic-sale' &&
-    !isWholeCents(deductibleTaxAmount(row.tax_amount, row.tax)));

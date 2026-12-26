@@ -590,7 +590,12 @@ export class BookingsService {
       await tx.execute(
         sql`set transaction isolation level repeatable read read only`,
       );
-      return journalDetail(tx, tenantId(), id);
+      const detail = await journalDetail(tx, tenantId(), id);
+      return {
+        ...detail,
+        warning_issues:
+          detail.lifecycle === 'draft' ? await this.duplicatesOf(tx, id) : [],
+      };
     });
   }
 
@@ -1269,14 +1274,22 @@ export class BookingsService {
     return this.written(id);
   }
 
+  /** Bookings and documents that may record the same event. */
+  private async duplicatesOf(
+    tx: DbExecutor,
+    id: string,
+  ): Promise<DuplicateIssue[]> {
+    const index = await duplicateIndex(tx, tenantId());
+    const own = index.bookings.find((row) => row.id === id);
+    return own ? bookingDuplicates(index, own) : [];
+  }
+
   /** A written draft with what still keeps it out of the books. */
   private async written(id: string): Promise<WrittenBookingShape> {
     const booking = await this.detail(id);
-    const index = await duplicateIndex(this.db, tenantId());
-    const own = index.bookings.find((row) => row.id === id);
     return {
       ...booking,
-      warning_issues: own ? bookingDuplicates(index, own) : [],
+      warning_issues: await this.duplicatesOf(this.db, id),
       draft_issues: await draftIssues(this.db, tenantId(), { ...booking }),
     };
   }
