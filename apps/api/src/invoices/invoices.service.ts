@@ -602,18 +602,23 @@ function composeCorrectionEmailText(
 function deferredVat(rate: number): string {
   return rate === 7 ? '3811' : '3816';
 }
-function roundRatio(
-  value: number,
-  numerator: number,
-  denominator: number,
-): number {
+const CENT = 100;
+/** Tax in the part of a gross amount that is settled so far, in whole cents.
+ * The last part gets the exact total, so nothing remains open. */
+export function settledTax(tax: number, settled: number, gross: number) {
+  if (settled === gross) return tax;
+  const cent = BigInt(CENT);
+  const den = BigInt(gross) * cent;
   return Number(
-    (BigInt(value) * BigInt(numerator) * 2n + BigInt(denominator)) /
-      (2n * BigInt(denominator)),
+    ((BigInt(tax) * BigInt(settled) * 2n + den) / (2n * den)) * cent,
   );
 }
-/** Allocate only remaining consideration; residual units go to largest remainders. */
-function allocateProportionally(amount: number, weights: number[]): number[] {
+/** Allocate only remaining consideration, in whole cents; residual cents go to
+ * the largest remainders. Only a weight with a fraction gets a fraction. */
+export function allocateProportionally(
+  amount: number,
+  weights: number[],
+): number[] {
   const total = weights.reduce((a, b) => a + b, 0);
   if (amount === 0) return weights.map(() => 0);
   if (total < amount || weights.some((w) => w < 0))
@@ -623,19 +628,24 @@ function allocateProportionally(amount: number, weights: number[]): number[] {
   const den = BigInt(total);
   const shares = weights.map((w, i) => {
     const n = BigInt(w) * BigInt(amount);
-    return { i, amount: Number(n / den), remainder: n % den };
+    const cents = Number(n / den / BigInt(CENT)) * CENT;
+    return { i, amount: cents, remainder: n - BigInt(cents) * den };
   });
   let residual = amount - shares.reduce((s, v) => s + v.amount, 0);
-  for (const share of [...shares].sort((a, b) =>
+  const byRemainder = [...shares].sort((a, b) =>
     a.remainder === b.remainder
       ? a.i - b.i
       : a.remainder > b.remainder
         ? -1
         : 1,
-  )) {
-    if (residual-- <= 0) break;
-    share.amount++;
-  }
+  );
+  // The weights add up to at least the amount, so there is always room.
+  while (residual > 0)
+    for (const share of byRemainder) {
+      const step = Math.min(CENT, residual, weights[share.i] - share.amount);
+      share.amount += step;
+      residual -= step;
+    }
   return shares.map((s) => s.amount);
 }
 
@@ -2189,7 +2199,7 @@ export class InvoicesService {
           group.service?.item_id ?? String(group.ratePct),
         ) ?? { gross: 0, tax: 0 };
         const tax =
-          roundRatio(group.tax, prev.gross + part, group.gross) - prev.tax;
+          settledTax(group.tax, prev.gross + part, group.gross) - prev.tax;
         const booking = await this.postPairTx(tx, header, actor, {
           date: paidAt,
           debit: bank,
@@ -3838,7 +3848,7 @@ export class InvoicesService {
         const gross = shares[i];
         if (!gross) return [];
         const tax =
-          roundRatio(num(l.tax_amount), prev[i].gross + gross, num(l.amount)) -
+          settledTax(num(l.tax_amount), prev[i].gross + gross, num(l.amount)) -
           prev[i].tax;
         return [
           {
