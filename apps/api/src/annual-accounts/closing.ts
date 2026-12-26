@@ -1,3 +1,4 @@
+import { monthName } from '../common/periods';
 import { taxOfficeNumber } from './tax-number';
 import type { AccountMovement } from '../appropriations/capital-development';
 import { requiredReserve } from '../appropriations/compute';
@@ -90,6 +91,7 @@ import {
 import { closingEBilanz, type ClosingReport } from './xbrl';
 import { formEBilanz, type FormReport } from './xbrl/from-forms';
 import { taxonomyFor } from './xbrl/official';
+import type { PendingDepreciation } from './work-items';
 import {
   bookedShares,
   buildWorkList,
@@ -180,13 +182,17 @@ export interface ClosingFacts {
   stored_size: SizeClass | null;
   balances: AccountBalance[];
   previous_balances: AccountBalance[] | null;
+  /** Credits on trade accounts whose partner is not known, by account. */
+  partner_gaps: Array<{ number: string; name: string; amount: number }>;
   opening_day: Array<{ number: string; name: string; balance: number }> | null;
   chart: string[];
   assets: AssetFacts[];
   asset_issues: string[];
-  assets_pending: Array<{ id: string; name: string; years: number[] }>;
+  assets_pending: PendingDepreciation[];
   drafts: number;
-  source_issues: Array<{ message: string; count: number }>;
+  /** Accounts of the drafts of this fiscal year. */
+  draft_accounts: Array<{ debit: string; credit: string }>;
+  source_issues: Array<{ message: string; count: number; ids?: string[] }>;
   foreign_currency: number;
   vat_status: 'regular' | 'small_business' | 'exempt';
   vat_method: 'soll' | 'ist';
@@ -778,6 +784,9 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
         : 0,
     partner_income: partners,
     opening_statements: openingStatements,
+    opening_capital_missing: !!opening?.issues.some(
+      (i) => i.code === 'opening_capital',
+    ),
   };
   // The taxes wait for everything before them, so the list is built twice.
   // A draft of the taxes themselves must not hold up the next tax.
@@ -802,7 +811,8 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
       ? {
           ...p,
           status: 'waiting' as const,
-          note: `${new Date(p.date).toLocaleDateString('de-DE', { month: 'long', year: 'numeric', timeZone: 'UTC' })} ist festgeschrieben. Öffne den Monat zuerst wieder.`,
+          locked_period: p.date.slice(0, 7),
+          note: `${monthName(p.date)} ist gesperrt. „Alles buchen“ öffnet den Monat, bucht und sperrt ihn wieder.`,
         }
       : p,
   );
@@ -1009,7 +1019,11 @@ export function closingFacts(annual: AnnualClosing) {
     adjustments,
     account_positions,
     deferrals,
-    items: annual.items.map((i) => [i.key, i.status]),
+    // These follow from the company data and the figures above. A rule that
+    // became stricter must not make a signed version stale.
+    items: annual.items
+      .filter((i) => !['company', 'asset_additions', 'capital'].includes(i.key))
+      .map((i) => [i.key, i.status]),
     packages: annual.packages.map((p) => [p.key, p.needed]),
   };
   return JSON.parse(

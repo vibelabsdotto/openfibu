@@ -124,6 +124,8 @@ const founding = (books: Books): ClosingFacts => ({
   dates: DATES,
   stored_size: null,
   balances: balances(books),
+  partner_gaps: [],
+  draft_accounts: [],
   previous_balances: null,
   opening_day: [
     { number: '1800', name: 'Bank', balance: eur(1_000) },

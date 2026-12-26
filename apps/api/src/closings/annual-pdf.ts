@@ -21,6 +21,7 @@ import {
   type ClosingTraits,
 } from '../annual-accounts/traits';
 import { day, money } from './annual-pdf-format';
+import { today } from '../legal-forms/legal-forms.service';
 import { capitalNames, resolutionText } from './resolution-text';
 import type { FormStatements } from '../appropriations/form-statements';
 import {
@@ -73,9 +74,29 @@ interface Row {
 export interface PdfOptions {
   /** Not frozen yet: every page says so. */
   draft: boolean;
+  /** Somebody has to sign and the signed document is not on file yet. */
+  unsigned: boolean;
   /** Fixed time, so that the same closing gives the same bytes. */
   created: Date;
 }
+
+/** What the page is until it is frozen and signed. The document that is
+ * printed for the signature carries no such note. */
+export const draftNote = (options: PdfOptions, toSign = false): string =>
+  options.draft
+    ? 'Entwurf, noch nicht festgehalten.'
+    : options.unsigned && !toSign
+      ? 'Entwurf, noch nicht unterschrieben.'
+      : '';
+/** The day of the adoption once it has happened. The date can be entered
+ * before the meeting. */
+export const adoptedDay = (
+  c: Pick<AnnualClosing, 'resolution'>,
+  options: PdfOptions,
+): string | null => {
+  const on = c.resolution?.adopted_on;
+  return on && !options.draft && !options.unsigned && on <= today() ? on : null;
+};
 
 class Page {
   private readonly width: number;
@@ -226,7 +247,7 @@ function render(
   company: string,
   options: PdfOptions,
   draw: (page: Page) => void,
-  landscape = false,
+  { landscape = false, toSign = false } = {},
 ): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const doc = new PDFDocument({
@@ -258,7 +279,7 @@ function render(
           .fontSize(8)
           .fillColor(MUTED)
           .text(
-            `${options.draft ? 'Entwurf, noch nicht festgehalten. ' : ''}${title}. Seite ${i + 1} von ${count}`,
+            `${[draftNote(options, toSign), title].filter(Boolean).join(' ')}. Seite ${i + 1} von ${count}`,
             LEFT,
             doc.page.height - 40,
             { width: doc.page.width - 2 * LEFT, lineBreak: false },
@@ -511,6 +532,7 @@ export function annualAccountsPdf(
         c.company.managers.map((m) => `${m}, ${c.company.management_label}`),
       );
     },
+    { toSign: true },
   );
 }
 
@@ -536,6 +558,7 @@ export function openingBalancePdf(
         c.company.managers.map((m) => `${m}, ${c.company.management_label}`),
       );
     },
+    { toSign: true },
   );
 }
 
@@ -558,12 +581,21 @@ export function registerBalancePdf(
         page.heading('Angaben unter der Bilanz');
         c.notes.forEach((n) => page.text(n));
       }
-      const r = c.resolution;
+      if (options.draft || options.unsigned) {
+        page.text(
+          'Entwurf. Dieser Abschluss ist noch nicht unterschrieben. Bitte so nicht einreichen.',
+        );
+        return;
+      }
+      const adopted = adoptedDay(c, options);
+      const signed = c.resolution?.prepared_on;
       page.text(
         [
-          r?.adopted_on ? `Festgestellt am ${day(r.adopted_on)}.` : '',
-          r?.prepared_on
-            ? `Unterschrieben am ${day(r.prepared_on)} von ${c.company.managers.join(', ')}.`
+          adopted
+            ? `Festgestellt am ${day(adopted)}.`
+            : 'Noch nicht festgestellt.',
+          signed
+            ? `Unterschrieben am ${day(signed)} von ${c.company.managers.join(', ')}.`
             : '',
         ]
           .filter(Boolean)
@@ -675,7 +707,7 @@ export function assetSchedulePdf(
         7.5,
       );
     },
-    true,
+    { landscape: true },
   );
 }
 
@@ -686,7 +718,7 @@ export function resolutionPdf(
   const { equity: e, totals } = c.statements;
   const r = c.resolution;
   const traits = traitsOf(c);
-  const text = resolutionText(c, traits);
+  const text = resolutionText(c, traits, adoptedDay(c, options));
   const signed = (value: number, plus: string, minus: string) =>
     value < 0 ? minus : plus;
   const result = signed(e.net_income, 'Jahresüberschuss', 'Jahresfehlbetrag');
@@ -825,6 +857,7 @@ export function resolutionPdf(
         text.signers,
       );
     },
+    { toSign: true },
   );
 }
 
@@ -888,7 +921,7 @@ export function capitalAccountsPdf(
         8.5,
       );
     },
-    true,
+    { landscape: true },
   );
 }
 
@@ -1013,11 +1046,6 @@ export function reconciliationPdf(
   );
 }
 
-const EVIDENCE: Record<FormLine['evidence'], string> = {
-  official: '',
-  secondary: 'Zeile im Formular vergleichen',
-  unresolved: 'Zeilennummer nicht belegt',
-};
 export const formValue = (l: FormLine): string => {
   if (l.status === 'missing') return 'FEHLT';
   if (l.status === 'empty' || l.value === null) return 'nichts eintragen';
@@ -1026,11 +1054,71 @@ export const formValue = (l: FormLine): string => {
     return Math.trunc(l.value / 10_000).toLocaleString('de-DE');
   return l.unit === 'percent' ? `${l.value} %` : money(l.value);
 };
+/** What is to be decided or looked up at this line. How well the line numbers
+ * are documented stands once on top, see formNotes. */
 export const formHint = (l: FormLine, form: FormSet): string =>
-  // The register form is filled by name, it has no line numbers.
-  [form.key === 'register' ? '' : EVIDENCE[l.evidence], l.note ?? '']
+  [
+    // The register form is filled by name, it has no line numbers.
+    form.key !== 'register' &&
+    l.evidence === 'unresolved' &&
+    l.status !== 'empty'
+      ? 'Zeile im Formular über die Bezeichnung suchen'
+      : '',
+    l.note ?? '',
+  ]
     .filter(Boolean)
     .join('. ');
+
+/** Notes for the whole form. Older versions keep the text they were frozen
+ * with. */
+export const formNotes = (form: FormSet, year: number): string[] => [
+  ...form.notes,
+  ...(form.key !== 'register' &&
+  form.form_year === year &&
+  form.sheets.some(
+    (s) => s.needed && s.lines.some((l) => l.evidence === 'secondary'),
+  )
+    ? [
+        'Passt eine Zeilennummer nicht zum Formular, gilt die Bezeichnung, nicht die Nummer.',
+      ]
+    : []),
+];
+
+/** The register asks when and by whom the accounts were signed and adopted.
+ * Until that has happened the sheet says so instead of naming a date. */
+export function registerAsOf(
+  form: FormSet,
+  c: Pick<AnnualClosing, 'resolution'>,
+  options: PdfOptions,
+): FormSet {
+  const open = new Map<string, string>([
+    ...(options.draft || options.unsigned
+      ? ([
+          ['Unterschrieben am', 'Erst nach der Unterschrift.'],
+          ['Unterschrieben von', 'Erst nach der Unterschrift.'],
+        ] as const)
+      : []),
+    ...(adoptedDay(c, options)
+      ? []
+      : ([['Festgestellt am', 'Erst nach dem Beschluss.']] as const)),
+  ]);
+  return {
+    ...form,
+    sheets: form.sheets.map((s) => ({
+      ...s,
+      lines: s.lines.map((l) =>
+        open.has(l.label)
+          ? {
+              ...l,
+              value: null,
+              status: 'missing' as const,
+              note: open.get(l.label),
+            }
+          : l,
+      ),
+    })),
+  };
+}
 
 export function formPdf(
   c: Pick<AnnualClosing, 'company' | 'period'>,
@@ -1039,7 +1127,7 @@ export function formPdf(
 ): Promise<Buffer> {
   return render(form.title, companyLine(c), options, (page) => {
     page.title(`Ausfüllblatt ${form.title}`, yearText(c));
-    form.notes.forEach((n) => page.text(n));
+    formNotes(form, c.period.year).forEach((n) => page.text(n));
     if (form.issues.length) {
       page.heading('Noch offen');
       form.issues.forEach((i) => page.text(`• ${i.message}`));
@@ -1090,7 +1178,7 @@ export function voucherPdf(
   return render(
     `Eigenbeleg ${p.document_number}`,
     companyLine(c),
-    { ...options, draft: false },
+    { ...options, draft: false, unsigned: false },
     (page) => {
       page.title(`Eigenbeleg ${p.document_number}`, yearText(c));
       const name = (number: string) =>
@@ -1208,5 +1296,6 @@ export function voucherPdf(
       }
       page.signatures('', null, c.company.managers.slice(0, 1));
     },
+    { toSign: true },
   );
 }

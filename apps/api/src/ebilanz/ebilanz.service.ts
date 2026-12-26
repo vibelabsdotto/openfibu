@@ -101,12 +101,29 @@ export class EBilanzService {
     });
   }
 
-  /** Check with the official rules. Nothing is sent. */
+  /** All own checks, then the official one where ERiC is set up. Nothing is
+   * sent. `valid` is null as long as the official check has not run. */
   async check(key: ClosingKey, report: ClosingReport) {
     const annual = await this.annual.read((tx) =>
       this.annual.withBalance(tx, key),
     );
     const built = this.valid(closingEBilanz(annual, report, today()));
+    const missing = ericSetup().missing;
+    if (missing.length) {
+      // Building the file is part of the own checks.
+      ebilanzXml(built);
+      return {
+        valid: null,
+        code: null,
+        text: 'Die Prüfung in OpenFibu ist ohne Fehler. Es fehlt nur die amtliche Prüfung mit ERiC. Die richtet der Betreiber des Servers ein.',
+        messages: built.issues.map((i) => ({
+          level: 'warning' as const,
+          text: i.message,
+        })),
+        eric_version: null,
+        missing,
+      };
+    }
     const { library, xml } = this.prepare(built, true);
     const result = await this.eric(() =>
       callEric({
@@ -122,6 +139,7 @@ export class EBilanzService {
       text: result.text,
       messages: result.messages,
       eric_version: result.version,
+      missing,
     };
   }
 

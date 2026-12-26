@@ -15,14 +15,15 @@ Two stages share the same tables, versions, events and hashes. The guided closin
 - `questions`, `answers`, `suggestions` (previous year, never applied by itself), `deferrals`, `adjustments`, `account_positions`, `position_options`
 - `proposals`: `status` `open`, `waiting` (see `note`) or `draft`
 - `packages`: per recipient `needed`, `ready`, `missing`, `place`, `due_on`, `access`, `steps`, `files`
-- `closing`: latest frozen version with `current`. It compares figures, answers and decisions, not wording or layout, so a new release does not void a signed version.
+- `closing`: latest frozen version with `current`. False as well for a version frozen with open points: it cannot be signed and needs a successor. It compares figures, answers and decisions, not wording or layout, so a new release does not void a signed version.
 - `submissions`, `documents`, `next`, `over`, `submission_ready`
 
 Amounts are minor units in the response and EUR in `inputs`.
 
 1. `PUT years/:year/inputs` `{kind,data}`, kinds `answers`, `adjustments`, `deferrals`, `account_positions`, `resolution`. `answers` merges by key, `null` removes an answer. An adjustment is `{label,amount,position?,earlier?}`; the E-Bilanz needs `position`. `{"items":[]}` states that there are none; nothing stored means not answered.
 2. `PUT years/:year/items` `{key,status,reason?,fingerprint?}`. `not_applicable` needs a reason. `package:<key>` only where `can_skip`.
-3. `POST years/:year/proposals/:key` creates own voucher, missing account and draft. Posting stays with the period lock. Taxes wait for everything before them, the reserve waits for the taxes. A reserve draft of the use of the result shows up as `draft` with its `booking_id`; a second one is refused (`409 closing_proposal_draft`, in a race `409 closing_proposal_changed`).
+3. `POST years/:year/proposals` with `{reason?}` books everything that is ready in one transaction: vouchers, accounts, entries, lock of their months. It repeats until nothing is left (closing costs, then taxes, then reserve). A locked month is opened and locked again; the reason is then required (`period_reason_required`). One audit event `closing.book` names reason, months and entries. Points before the taxes that a person has confirmed stay confirmed if only these entries changed their figures. Other drafts of the year (`closing_drafts_open`), a draft with another amount (`closing_draft_differs`) or a month that cannot be locked (`period_lock_blocked`) stop it and nothing is written.
+   `POST years/:year/proposals/:key` creates own voucher, missing account and draft. Posting stays with the period lock. Taxes wait for everything before them, the reserve waits for the taxes. A reserve draft of the use of the result shows up as `draft` with its `booking_id`; a second one is refused (`409 closing_proposal_draft`).
 4. `POST /v1/closings` `{year,ends_on?,reason,replaces_id?}` freezes the year. The snapshot carries `annual`, including all file contents' source data.
 5. `POST :id/events` `approved_preparation` records the signed annual accounts. Refused while anything is open or once the figures differ. A changed readiness of packages alone does not block it.
 6. `POST :id/submissions` `{package,submitted_on,document_id,reference?,note?}` freezes the handed-in files and the evidence. Needs the signature and a ready package. A submission of a newer version marks the older one `replaced`. A version with a submission cannot be deleted.

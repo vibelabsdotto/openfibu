@@ -108,6 +108,12 @@ export class ClosingYearFileDto extends ClosingYearDto {
 export class ClosingProposalDto extends ClosingYearDto {
   @Matches(/^[a-z0-9-]{1,40}$/) key!: string;
 }
+export class BookClosingDto {
+  @ValidateIf((_object, value: unknown) => value !== undefined)
+  @IsString()
+  @MaxLength(2000)
+  reason?: string;
+}
 export class ClosingFileDto extends ClosingIdDto {
   @Matches(/^[\w.-]{1,120}$/) name!: string;
 }

@@ -38,6 +38,10 @@ export interface BookingProposal {
   /** waiting: another step comes first; draft: created, not posted. */
   status: 'open' | 'waiting' | 'draft';
   note?: string;
+  /** The draft has another amount and must go first. */
+  differs?: boolean;
+  /** Only the lock of this month holds it up. */
+  locked_period?: string;
   booking_id?: string;
 }
 
@@ -143,6 +147,7 @@ function proposed(
       : {}),
     ...(entry?.status === 'draft' && entry.amount !== p.amount
       ? {
+          differs: true,
           note: entry.elsewhere
             ? 'Ein Entwurf mit anderem Betrag steht schon, zum Beispiel aus Ergebnis verwenden. Bitte dort stornieren und neu anlegen.'
             : 'Der Entwurf hat einen anderen Betrag. Bitte löschen und neu anlegen.',

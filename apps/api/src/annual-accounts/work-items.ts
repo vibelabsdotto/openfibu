@@ -18,6 +18,29 @@ export interface WorkDraft {
   confirm?: string;
 }
 
+/** `drafted`: the entry exists and waits for the lock of the month. */
+export interface PendingDepreciation {
+  id: string;
+  name: string;
+  years: number[];
+  drafted?: number[];
+}
+
+export function pendingDepreciation(a: PendingDepreciation): string[] {
+  const waiting = a.years.filter((y) => a.drafted?.includes(y));
+  const open = a.years.filter((y) => !waiting.includes(y));
+  return [
+    ...(open.length
+      ? [`Abschreibung ${open.join(', ')} buchen: ${a.name}`]
+      : []),
+    ...(waiting.length
+      ? [
+          `Abschreibung ${waiting.join(', ')} ist noch ein Entwurf: ${a.name}. Sperre den letzten Monat des Jahres.`,
+        ]
+      : []),
+  ];
+}
+
 const fingerprint = (key: string, figures: readonly ItemFigure[]) =>
   createHash('sha256')
     .update(
@@ -66,6 +89,7 @@ export function workItems(
           : status === 'done'
             ? (saved?.reason ?? '')
             : '',
+      confirmed: !!d.confirm && matches,
       changed,
       figures,
       fingerprint: print,

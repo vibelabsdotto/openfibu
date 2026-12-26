@@ -16,7 +16,10 @@ import {
   storeFile,
 } from '../documents/stored-files';
 import { withoutFiles } from '../common/without-files';
-import { positionOptions } from '../annual-accounts/taxonomy';
+import {
+  positionOptions,
+  positionSuggestions,
+} from '../annual-accounts/taxonomy';
 import { taxonomy, taxonomyFor } from '../annual-accounts/xbrl/official';
 import { DatabaseService } from '../database/database.service';
 import { currentTenant, tenantId } from '../common/tenant';
@@ -67,6 +70,7 @@ import {
   type ClosingKey,
 } from './annual.service';
 import { closingCaptureSources, closingLiveSources } from './closing-sources';
+import { sourceFindings } from './source-findings';
 import { readMonthlyTaxReport } from '../invoices/monthly-services/reporting';
 import { shapeRow, shapeRows } from '../ustva/row-shape';
 import {
@@ -358,6 +362,17 @@ export class ClosingsService {
         dto.decisions ?? [],
         version,
       );
+      // The work list says everything is settled, so nothing may be left that
+      // would keep this version from being signed.
+      if (loaded.supported && loaded.annual.accounts_ready) {
+        const left = result.snapshot.blocking_issues;
+        if (left.length)
+          throw new ConflictException({
+            error: 'closing_blocked',
+            message: `Der Stand ließe sich nicht unterschreiben und ist deshalb nicht festgehalten. ${[...new Set(left.map((i) => i.action))].join(' ')}`,
+            blocking_issues: left,
+          });
+      }
       const id = randomUUID();
       await tx.execute(sql`insert into closing_records(id,tenant_id,year,part,version,replaces_id,reason,created_by,snapshot,snapshot_hash,source_hash)
     values(${id},${tenantId()},${dto.year},${partOf(place)},${version},${previous?.id ?? null},${dto.reason},${currentTenant().email},${JSON.stringify(result.snapshot)}::jsonb,${hash(result.snapshot)},${result.sourceHash})`);
@@ -461,10 +476,15 @@ export class ClosingsService {
         blocking_issues: latest.snapshot.blocking_issues,
         packages: latest.snapshot.annual!.packages,
         documents: closingDocuments(latest.snapshot.annual!),
-        /** The books still say what this version says. */
+        /** The books still say what this version says, and it can be signed:
+         * one frozen with open points stays as it is and needs a successor. */
         current:
+          !(
+            latest.status === 'prepared' &&
+            (latest.snapshot.blocking_issues as unknown[]).length
+          ) &&
           hash(annualFacts(latest.snapshot.annual!)) ===
-          hash(annualFacts(annual)),
+            hash(annualFacts(annual)),
       };
       const over = annual.period.to < today();
       const common = {
@@ -524,13 +544,17 @@ export class ClosingsService {
         position_options: ebilanz.issues
           .filter((i) => i.code === 'account_without_position')
           .flatMap((i) => i.accounts ?? [])
-          .map((a) => ({
-            number: a.number,
-            name: a.name,
-            options: positionOptions(a.number).filter(
+          .map((a) => {
+            const options = positionOptions(a.number).filter(
               (o) => !positions || positions.has(o.position),
-            ),
-          })),
+            );
+            return {
+              number: a.number,
+              name: a.name,
+              suggestions: positionSuggestions(a.number, a.name, options),
+              options,
+            };
+          }),
       };
     });
   }
@@ -547,7 +571,11 @@ export class ClosingsService {
       async (tx) => (await this.annual.supported(tx, year)).annual,
     );
     return this.required(
-      closingFile(annual, name, { draft: true, created: new Date() }),
+      closingFile(annual, name, {
+        draft: true,
+        unsigned: true,
+        created: new Date(),
+      }),
     );
   }
   async file(id: string, name: string): Promise<FileContent> {
@@ -559,6 +587,7 @@ export class ClosingsService {
     return annual
       ? closingFile(annual, name, {
           draft: false,
+          unsigned: !released(closing),
           created: new Date(closing.created_at),
         })
       : Promise.resolve(null);
@@ -859,6 +888,12 @@ export class ClosingsService {
       'soll',
     );
     const controls = await bookingControls(tx, tenantId(), to);
+    const { findings, inherited } = await sourceFindings(
+      tx,
+      to,
+      controls,
+      monthly,
+    );
     // The trial balance is cumulative. Prior-year unresolved sources and raw
     // bank captures remain relevant; future-only and foreign rows do not.
     const journalIds = new Set(
@@ -868,12 +903,8 @@ export class ClosingsService {
       (item) => item.business_date <= to || journalIds.has(item.booking_id),
     );
     const relevantIds = new Set(items.map((item) => item.booking_id));
-    const captureBlockers = controls.blocking_issues
-      .map((issue) => ({
-        ...issue,
-        ids: issue.ids.filter((id) => relevantIds.has(id)),
-      }))
-      .filter((issue) => issue.ids.length > 0);
+    const captureCodes = new Set(controls.blocking_issues.map((i) => i.code));
+    const captureBlockers = findings.filter((f) => captureCodes.has(f.code));
     const captureWarnings = controls.warning_issues
       .map((issue) => ({
         ...issue,
@@ -945,12 +976,7 @@ export class ClosingsService {
     const blockers: Blocker[] = [
       ...(annual ? assetIssues(assets) : assets.reconciliation.blocking_issues),
       ...captureBlockers,
-      ...monthly.blocking_issues.map((issue) => ({
-        code: issue.reason,
-        action:
-          'Leistungsabschluss und Originalnachweise der Monatsrechnung klären.',
-        ids: [issue.invoice_id, ...(issue.item_id ? [issue.item_id] : [])],
-      })),
+      ...findings.filter((f) => !captureCodes.has(f.code)),
     ];
     const add = (code: string, action: string, ids?: string[]) =>
       blockers.push({ code, action, ...(ids?.length ? { ids } : {}) });
@@ -1046,6 +1072,19 @@ export class ClosingsService {
           `Betrag der Entscheidung mit dem berechneten Stand abstimmen: ${expected[kind]} Minor Units.`,
         );
     }
+    const keepOriginal = async (id: string) => {
+      if (originals.has(id)) return;
+      try {
+        originals.set(id, await this.original(tx, id));
+      } catch (error) {
+        // `sourceFindings` names it.
+        if (
+          !(error instanceof ConflictException) &&
+          !(error instanceof NotFoundException)
+        )
+          throw error;
+      }
+    };
     for (const id of [
       ...new Set([
         ...sources.document_links.map((d) => d.document_id),
@@ -1056,23 +1095,8 @@ export class ClosingsService {
           ),
         ),
       ]),
-    ].sort()) {
-      if (originals.has(id)) continue;
-      try {
-        originals.set(id, await this.original(tx, id));
-      } catch (error) {
-        if (
-          error instanceof ConflictException ||
-          error instanceof NotFoundException
-        )
-          add(
-            'source_original_invalid',
-            'Fehlendes, quarantänisiertes oder verändertes Original im Archiv klären.',
-            [id],
-          );
-        else throw error;
-      }
-    }
+    ].sort())
+      await keepOriginal(id);
     const validInvoiceOriginals = new Set<string>();
     for (const invoice of [
       ...sources.invoices,
@@ -1092,12 +1116,6 @@ export class ClosingsService {
         (original === invoice || validInvoiceOriginal(original))
       )
         validInvoiceOriginals.add(invoice.id);
-      else
-        add(
-          'invoice_original_invalid',
-          'Gespeicherte Rechnungs-/Korrekturoriginale und deren Hashes prüfen.',
-          [invoice.id],
-        );
     }
     const directDocuments = (booking: string) =>
       sources.document_links
@@ -1162,20 +1180,16 @@ export class ClosingsService {
             }
           : {}),
         asset_plan_id: asset?.id ?? null,
+        // Only where the entry has nothing of its own, so versions from before
+        // stay the same.
+        ...(documentIds.length || invoiceId || asset
+          ? {}
+          : { inherited: inherited.get(b.id) }),
       };
     });
-    const missing = sourceEvidence
-      .filter(
-        (e) =>
-          !e.document_ids.length && !e.invoice_original_id && !e.asset_plan_id,
-      )
-      .map((e) => e.booking_id);
-    if (missing.length)
-      add(
-        'source_original_missing',
-        'Jede Journalquelle braucht ein tatsächlich archiviertes Original oder einen nachvollziehbaren Eigenbeleg.',
-        missing,
-      );
+    for (const evidence of sourceEvidence)
+      if (evidence.inherited)
+        for (const id of evidence.inherited.documents) await keepOriginal(id);
     const frozenOriginals = [...originals.values()].sort((a, b) =>
       a.document_id.localeCompare(b.document_id),
     );
@@ -1383,7 +1397,7 @@ export function nextStep(
     return {
       title: 'Stand festhalten',
       text: closing
-        ? 'Der alte Stand gilt nicht mehr. Halte einen neuen Stand fest.'
+        ? 'Der letzte Stand gilt nicht mehr oder hatte offene Punkte. Halte einen neuen Stand fest.'
         : 'Alles ist geprüft. Halte den Abschluss jetzt fest.',
       link: page,
       command: closing

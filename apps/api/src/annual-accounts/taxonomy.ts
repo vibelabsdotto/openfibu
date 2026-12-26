@@ -184,6 +184,10 @@ const RULES: MappingRule[] = [
   one(5800, `${GOODS}unknownVAT`),
   one(5900, `${OP}grossTradingProfit.materialServices.services.unknownVAT`),
   one(6020, `${STAFF}salaries.misc`),
+  // Wages, short-term staff, mini jobs.
+  one(6010, `${STAFF}salaries.misc`),
+  one(6030, `${STAFF}salaries.misc`),
+  one(6035, `${STAFF}salaries.minijobs`),
   one(6024, `${STAFF}salaries.managerPartner`),
   one(6027, `${STAFF}salaries.misc`),
   one(6100, `${STAFF}social.other`),
@@ -200,25 +204,37 @@ const RULES: MappingRule[] = [
 
   one(6300, `${COST}miscellaneous`),
   one(6310, `${COST}leaseFix.other`),
+  one(6315, `${COST}leaseFix.other`),
   one(6325, `${COST}energyCost`),
   one(6330, `${COST}otherOrdinary`),
   one(6335, `${COST}fixingLandBuildings`),
+  one(6450, `${COST}fixingLandBuildings`),
   one(6345, `${COST}otherOrdinary`),
   one(6400, `${COST}insurance`),
   one(6420, `${COST}insurance`),
   one(6430, `${COST}insurance`),
   one(6495, `${COST}fixing`),
+  one(6460, `${COST}fixing`),
+  one(6470, `${COST}fixing`),
   one(6500, `${COST}vehicles`),
   one(6520, `${COST}vehicles`),
   one(6530, `${COST}vehicles`),
   one(6540, `${COST}vehicles`),
   one(6570, `${COST}vehicles`),
   one(6600, `${COST}marketing`),
+  one(6605, `${COST}marketing`),
+  one(6610, `${COST}limitedDeductible.gifts.deductible`),
+  one(6620, `${COST}limitedDeductible.gifts.nondeductible`),
   one(6630, `${COST}marketing`),
   one(6640, `${COST}limitedDeductible.entertainment.deductible`),
   one(6641, `${COST}limitedDeductible.other.miscellaneous.deductible`),
   one(6643, `${COST}otherOrdinary`),
   one(6644, `${COST}limitedDeductible.entertainment.nonDeductible`),
+  // Travel cost of employees and freight.
+  [6650, 6664, `${COST}employee`],
+  one(6710, `${COST}freight`),
+  one(6740, `${COST}freight`),
+  one(6770, `${COST}fees`),
   one(6673, `${COST}employee`),
   [6800, 6810, `${COST}communication`],
   one(6815, `${COST}otherOrdinary`),
@@ -242,6 +258,19 @@ const RULES: MappingRule[] = [
   one(7100, `${FIN}netInterest.income.other`),
   one(7210, `${FIN}netParticipation.amortFinanc.secCurrAss.other`),
   one(7300, `${FIN}netInterest.expenses.other`),
+  // Late filing and dunning fees of the tax office.
+  one(
+    7302,
+    `${FIN}netInterest.expenses.regularInterest.relatedPayments.nondeduct`,
+  ),
+  one(
+    7303,
+    `${FIN}netInterest.expenses.regularInterest.relatedPayments.deduct`,
+  ),
+  one(
+    7304,
+    `${FIN}netInterest.expenses.regularInterest.relatedPayments.nondeduct`,
+  ),
   one(7310, `${FIN}netInterest.expenses.regularInterest.other`),
   one(7316, `${FIN}netInterest.expenses.regularInterest.PartnersLoans.misc`),
   one(7320, `${FIN}netInterest.expenses.regularInterest.other`),
@@ -302,7 +331,7 @@ const DECISION_ACCOUNTS: Readonly<
 export interface MappingOptions {
   /** Answers for accounts whose meaning only the booking shows. */
   decisions?: Readonly<Record<string, 'deductible' | 'not_deductible'>>;
-  /** Positions chosen by the user for accounts without a rule. */
+  /** Positions chosen by the user for accounts that had no rule. */
   overrides?: Readonly<Record<string, string>>;
 }
 
@@ -321,6 +350,10 @@ export function accountPosition(
       ? { kind: 'position', position: decision[answer] }
       : { kind: 'none', reason: 'decision_needed' };
   }
+  // A saved choice stays when the account gets a rule later.
+  const chosen = options.overrides?.[number];
+  if (chosen && POSITIONS.has(chosen))
+    return { kind: 'position', position: chosen };
   const rule = narrowest(RULES, number);
   if (rule)
     return {
@@ -328,9 +361,6 @@ export function accountPosition(
       position: rule[2],
       ...(rule[3] ? { opposite: rule[3] } : {}),
     };
-  const chosen = options.overrides?.[number];
-  if (chosen && POSITIONS.has(chosen))
-    return { kind: 'position', position: chosen };
   return { kind: 'none', reason: 'no_position' };
 }
 
@@ -459,3 +489,51 @@ export const positionOptions = (
   [...POSITIONS.values()]
     .filter((p) => overrideProblem(number, p.id) === null)
     .map((p) => ({ position: p.id, label: p.label }));
+
+/** Words that stand in almost every label. */
+const COMMON = /^(sonsti|andere|übrige|zuorde|aufwen|erträg|nicht)/;
+const words = (text: string): string[] =>
+  (text.toLowerCase().match(/[a-zäöüß]{4,}|\d{2,}[a-z]?/g) ?? [])
+    .map((w) => w.slice(0, 6))
+    .filter((w) => !COMMON.test(w));
+
+/** The few positions that probably fit: those of the neighbouring accounts,
+ * those that share words with the account name, then the general one of the
+ * line. Only a suggestion, a person decides. */
+export function positionSuggestions(
+  number: string,
+  name: string,
+  options: ReadonlyArray<{ position: string; label: string }>,
+): Array<{ position: string; label: string }> {
+  const n = Number(number);
+  const named = new Set(words(name));
+  const near = new Map<string, number>();
+  for (const [from, to, position] of RULES) {
+    const distance = Math.max(from - n, n - to, 0);
+    if (distance < 10)
+      near.set(position, Math.min(near.get(position) ?? 10, distance));
+  }
+  // Labels begin with the line of the statement, which says nothing here.
+  const short = (label: string) =>
+    label.includes(', ') ? label.slice(label.indexOf(', ') + 2) : label;
+  const depth = (position: string) => position.split('.').length;
+  const top = Math.min(...options.map((o) => depth(o.position)));
+  return options
+    .map((option) => {
+      const label = short(option.label);
+      const hits = new Set(words(label).filter((w) => named.has(w))).size;
+      const distance = near.get(option.position);
+      const general = /\.(other|otherOrdinary|miscellaneous)$/.test(
+        option.position,
+      );
+      const score =
+        hits * 4 +
+        (distance === undefined ? 0 : 3 - distance / 10) +
+        (general && depth(option.position) === top ? 1 : 0);
+      return { position: option.position, label, score };
+    })
+    .filter((o) => o.score > 0)
+    .sort((a, b) => b.score - a.score || a.label.length - b.label.length)
+    .slice(0, 5)
+    .map(({ position, label }) => ({ position, label }));
+}

@@ -282,7 +282,7 @@ export const yearNote = (
   formYear === year
     ? []
     : [
-        `Die Zeilen stammen aus dem Formular ${formYear}. Für ${year} sind sie noch nicht abgeglichen. Bitte die Bezeichnung im Formular ${form} vergleichen.`,
+        `Die Zeilennummern stammen aus dem Formular ${form} ${formYear}. Weicht das Formular ${year} ab, gilt die Bezeichnung, nicht die Nummer.`,
       ];
 
 const ADDRESS_HINT =

@@ -96,13 +96,13 @@ describe('taxonomy 6.9 mapping', () => {
   it('accepts a chosen position only within the statutory line', () => {
     const marketing =
       'is.netIncome.regular.operatingTC.otherCost.publicRelations';
-    expect(overrideProblem('6605', marketing)).toBeNull();
-    expect(overrideProblem('6605', 'bs.ass.currAss')).toBe('unknown_position');
-    expect(overrideProblem('6605', 'bs.ass.currAss.cashEquiv.bank')).toBe(
+    expect(overrideProblem('6390', marketing)).toBeNull();
+    expect(overrideProblem('6390', 'bs.ass.currAss')).toBe('unknown_position');
+    expect(overrideProblem('6390', 'bs.ass.currAss.cashEquiv.bank')).toBe(
       'other_line',
     );
     expect(overrideProblem('6600', marketing)).toBe('not_needed');
-    expect(accountPosition('6605')).toEqual({
+    expect(accountPosition('6390')).toEqual({
       kind: 'none',
       reason: 'no_position',
     });

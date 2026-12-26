@@ -12,6 +12,10 @@ import {
   type AccountBalance,
   type SizeClass,
 } from '../annual-accounts/statements';
+import {
+  partnerShares,
+  splitByPartner,
+} from '../annual-accounts/partner-balances';
 import { BilanzService } from '../bilanz/bilanz.service';
 import { BookingsService } from '../bookings/bookings.service';
 import { type DbExecutor, writeAudit } from '../common/audit';
@@ -24,6 +28,7 @@ import {
 } from '../common/workflow-removal';
 import { DatabaseService } from '../database/database.service';
 import {
+  addDays,
   pickFiscalYear,
   fiscalYearAt,
   previousFiscalYear,
@@ -839,13 +844,20 @@ export class AppropriationsService {
       });
     }
     balances.sort((a, b) => (a.number < b.number ? -1 : 1));
+    const entries = await (
+      options.exec ? this.bilanz.within(options.exec) : this.bilanz
+    ).partnerEntries(year.to, read.postings);
     return {
       balances,
       postings: read.postings,
       draft_issues: read.draft_issues,
       skipped_foreign: read.skipped_foreign,
       statements: formStatements(
-        balances,
+        splitByPartner(
+          balances,
+          partnerShares(entries, addDays(year.from, -1)).opposite,
+          partnerShares(entries, year.to).opposite,
+        ),
         company.facts,
         this.capitalPartners(company),
       ),

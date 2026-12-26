@@ -44,6 +44,8 @@ export function capitalNames(
 export function resolutionText(
   c: AnnualClosing,
   traits: ClosingTraits,
+  /** null: it is still to come. */
+  adoptedOn: string | null,
 ): ResolutionText {
   const accounts = `Der Jahresabschluss zum ${day(c.period.to)}`;
   const adopted = `${accounts} wird festgestellt.`;
@@ -110,12 +112,13 @@ export function resolutionText(
         signers: ['Vorsitz im Aufsichtsrat'],
         dated: true,
       };
-    const on = c.resolution?.adopted_on;
     return {
       participants: [],
       opening:
         'Der Aufsichtsrat stellt den Abschluss fest, die Hauptversammlung beschließt über den Bilanzgewinn.',
-      adoption: `Der Aufsichtsrat hat den vom Vorstand aufgestellten Jahresabschluss zum ${day(c.period.to)} ${on ? `am ${day(on)} ` : ''}gebilligt. Er ist damit festgestellt (§ 172 AktG).`,
+      adoption: adoptedOn
+        ? `Der Aufsichtsrat hat den vom Vorstand aufgestellten Jahresabschluss zum ${day(c.period.to)} am ${day(adoptedOn)} gebilligt. Er ist damit festgestellt (§ 172 AktG).`
+        : `Der Aufsichtsrat billigt den vom Vorstand aufgestellten Jahresabschluss zum ${day(c.period.to)}. Mit der Billigung ist er festgestellt (§ 172 AktG).`,
       distribution,
       note: `Über die Verwendung des Bilanzgewinns beschließt die Hauptversammlung (§ 174 AktG). ${minutes}`,
       signers: ['Vorsitz im Aufsichtsrat'],

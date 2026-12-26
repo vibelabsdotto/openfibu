@@ -12,6 +12,7 @@ import {
 } from '@nestjs/common';
 import type { Response } from 'express';
 import {
+  BookClosingDto,
   ClosingDocumentIdDto,
   ClosingEventDto,
   ClosingFileDto,
@@ -73,6 +74,20 @@ export class ClosingsController {
     @Body() dto: ClosingItemDto,
   ) {
     return this.service.saveItem({ ...query, year: params.year }, dto);
+  }
+  /** Books all closing entries that are ready: vouchers, entries and the lock
+   * of their months in one step. */
+  @Post('years/:year/proposals') async bookAll(
+    @Param() params: ClosingYearDto,
+    @Query() query: EndsOnDto,
+    @Body() dto: BookClosingDto,
+  ) {
+    const key = { ...query, year: params.year };
+    const { booked, months } = await this.bookings.bookAll(
+      key,
+      dto.reason?.trim() ?? '',
+    );
+    return { ...(await this.service.year(key)), booked, locked_months: months };
   }
   /** Creates the draft of a proposed entry. It is posted like any other. */
   @Post('years/:year/proposals/:key') async book(

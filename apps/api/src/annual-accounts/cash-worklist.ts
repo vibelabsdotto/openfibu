@@ -10,7 +10,7 @@ import type { VatYear } from './forms';
 import { beneficiaryTax, type SeparateIncome } from './separate-income';
 import { amountOf, textOf } from './questions';
 import type { TaxMissing, TaxResult } from './taxes';
-import { workItems, type WorkDraft } from './work-items';
+import { pendingDepreciation, workItems, type WorkDraft } from './work-items';
 import type { ItemFigure, ItemGroup, WorkItem } from './worklist';
 
 /** Work list of a year without a balance sheet. */
@@ -206,9 +206,7 @@ export function cashWorkList(input: {
         amount: g.depreciation,
       })),
       missing: [
-        ...facts.assets_pending.map(
-          (a) => `Abschreibung ${a.years.join(', ')} buchen: ${a.name}`,
-        ),
+        ...facts.assets_pending.flatMap(pendingDepreciation),
         ...facts.asset_issues,
         ...issue('asset_groups', 'depreciation_mismatch'),
       ],

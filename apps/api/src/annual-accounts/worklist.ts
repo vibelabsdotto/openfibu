@@ -17,7 +17,7 @@ import {
   paysTradeTax,
   type ClosingTraits,
 } from './traits';
-import { workItems, type WorkDraft } from './work-items';
+import { pendingDepreciation, workItems, type WorkDraft } from './work-items';
 
 /** Work list of a closing. A point is settled by the books or, where only a
  * person can judge, by a confirmation of the figures shown. */
@@ -71,6 +71,8 @@ export interface WorkItem {
   /** What is missing, or why the point does not apply. */
   missing: string[];
   reason: string;
+  /** A person has confirmed exactly these figures. */
+  confirmed: boolean;
   /** Confirmed earlier, but the figures have changed since. */
   changed: boolean;
   figures: ItemFigure[];
@@ -100,6 +102,8 @@ export interface WorkListInput {
   carried_forward: number;
   /** Balance sheet of the first day, or of the start of the winding up. */
   opening_statements: AnnualStatements | null;
+  /** The opening balance sheet of the first day has no capital. */
+  opening_capital_missing: boolean;
   reserve_added: number;
   proposals: readonly BookingProposal[];
 }
@@ -145,6 +149,18 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
         label: `${a.number} ${a.name}`,
         amount: a.closing - a.opening,
       }));
+  /** Drafts count once their month is locked. */
+  const drafted = (what: string, from: number, to = from): string[] => {
+    const inside = (n: string) => Number(n) >= from && Number(n) <= to;
+    const count = facts.draft_accounts.filter(
+      (d) => inside(d.debit) || inside(d.credit),
+    ).length;
+    return count
+      ? [
+          `${count === 1 ? 'Ein Entwurf' : `${count} Entwürfe`} für ${what}: noch nicht festgeschrieben. Sperre die Monate, dann zählen sie.`,
+        ]
+      : [];
+  };
   const issue = (...codes: StatementIssue['code'][]): string[] =>
     statements.issues
       .filter((i) => codes.includes(i.code))
@@ -328,9 +344,16 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
         ...accounts(1200, 1269),
         ...accounts(3300, 3349),
         ...accounts(10000, 98999),
+        ...facts.partner_gaps.map((g) => ({
+          label: `Davon Guthaben ohne Geschäftspartner auf ${g.number} ${g.name}`,
+          amount: g.amount,
+        })),
       ],
-      confirm:
-        'Prüfe jeden offenen Posten: bezahlt, doppelt oder nicht mehr einzutreiben? Neue Rechnungen des Folgejahres für Leistungen aus diesem Jahr gehören dazu.',
+      confirm: `Prüfe jeden offenen Posten: bezahlt, doppelt oder nicht mehr einzutreiben? Neue Rechnungen des Folgejahres für Leistungen aus diesem Jahr gehören dazu.${
+        facts.partner_gaps.length
+          ? ' Bei einem Guthaben fehlt der Geschäftspartner. Es ist deshalb mit anderen offenen Posten verrechnet, und das ist nur beim selben Partner erlaubt (§ 246 Abs. 2 HGB). Gehört es jemand anderem, storniere die Buchung und buche sie mit Kontakt neu.'
+          : ''
+      }`,
       link: '/invoices',
       command: 'openfibu open-items',
     },
@@ -338,7 +361,11 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
       key: 'payroll',
       group: 'check',
       title: 'Löhne abgestimmt',
-      skip: movements(6000, 6199).length ? null : 'Keine Löhne gebucht.',
+      skip:
+        movements(6000, 6199).length || drafted('Löhne', 6000, 6199).length
+          ? null
+          : 'Keine Löhne gebucht.',
+      missing: drafted('Löhne', 6000, 6199),
       figures: [...movements(6000, 6199), ...accounts(3720, 3759)],
       confirm:
         'Vergleiche das Lohnjournal mit dem Aufwand und den offenen Abgaben.',
@@ -361,14 +388,20 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
                 ? [{ label: 'Noch nicht eingezahlt', amount: balance(1298) }]
                 : []),
             ],
-            missing:
-              facts.share_capital === null
+            missing: [
+              ...(facts.share_capital === null
                 ? [`Das ${capital} fehlt in den Firmendaten.`]
                 : facts.share_capital !== equity.subscribed
                   ? [
                       `Das gebuchte ${capital} ist nicht gleich dem ${capital} in den Firmendaten.`,
                     ]
-                  : [],
+                  : []),
+              ...(input.opening_capital_missing
+                ? [
+                    `Am ersten Tag (${period.from.split('-').reverse().join('.')}) ist kein ${capital} gebucht. Die Eröffnungsbilanz braucht es an diesem Tag: 1298 an 2900.`,
+                  ]
+                : []),
+            ],
             link: '/settings/company',
             command: `${base} year ${at}`,
           },
@@ -446,6 +479,10 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
       group: 'assets',
       title: 'Größere Käufe stehen im Anlagevermögen',
       figures: [...movements(6260, 6269), ...movements(6845)],
+      missing: [
+        ...drafted('Käufe und geringwertige Güter', 6260, 6269),
+        ...lowValueGap(facts),
+      ],
       confirm:
         'Über 800 € netto wird aktiviert und abgeschrieben (§ 6 Abs. 2 EStG). Prüfe auch die übrigen Kosten.',
       link: '/bookkeeping?tab=assets',
@@ -455,12 +492,14 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
       key: 'depreciation',
       group: 'assets',
       title: 'Abschreibungen gebucht',
-      skip: facts.assets.length ? null : 'Kein Anlagevermögen.',
+      skip:
+        facts.assets.length || drafted('', 1, 999).length
+          ? null
+          : 'Kein Anlagevermögen.',
       figures: movements(6200, 6269),
       missing: [
-        ...facts.assets_pending.map(
-          (a) => `Abschreibung ${a.years.join(', ')} buchen: ${a.name}`,
-        ),
+        ...facts.assets_pending.flatMap(pendingDepreciation),
+        ...drafted('das Anlagevermögen', 1, 999),
         ...facts.asset_issues,
       ],
       link: '/bookkeeping?tab=assets',
@@ -1007,6 +1046,22 @@ function windingItems(
 
 const euroText = (minor: number) =>
   `${(minor / EUR).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
+
+/** Low-value assets written off at once must be in the register, § 6 Abs. 2
+ * Satz 4 EStG. Up to 250 euros they can go to 6845 instead. */
+function lowValueGap(facts: ClosingFacts): string[] {
+  const booked = facts.balances
+    .filter((a) => a.number === '6260')
+    .reduce((sum, a) => sum + a.closing - a.opening, 0);
+  const listed = facts.assets
+    .filter((a) => a.account === '670')
+    .reduce((sum, a) => sum + a.depreciation_year, 0);
+  return booked === listed
+    ? []
+    : [
+        `Auf 6260 stehen ${euroText(booked)} für geringwertige Güter, das Anlagenverzeichnis kennt davon ${euroText(listed)}. Storniere die direkte Buchung, buche den Kauf auf 670 und lege die Anlage an. Bis 250 € netto geht auch 6845 (§ 6 Abs. 2 EStG).`,
+      ];
+}
 
 /** Other payments of the owners, § 272 Abs. 2 Nr. 4 HGB (2928). */
 const freeCapitalReserve = (facts: ClosingFacts) =>

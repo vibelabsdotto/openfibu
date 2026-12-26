@@ -14,11 +14,14 @@ import {
   annualAccountsPdf,
   assetSchedulePdf,
   capitalAccountsPdf,
+  draftNote,
   formHint,
+  formNotes,
   formPdf,
   formValue,
   openingBalancePdf,
   reconciliationPdf,
+  registerAsOf,
   registerBalancePdf,
   resolutionPdf,
   traitsOf,
@@ -42,7 +45,7 @@ const cell = (value: string) =>
   // A leading formula sign would be run by a spreadsheet; numbers stay as is.
   `"${(/^[=+@]|^-(?![\d.,]+$)/.test(value) ? `'${value}` : value).replace(/"/g, '""')}"`;
 
-export function formCsv(form: FormSet): Buffer {
+export function formCsv(form: FormSet, year: number): Buffer {
   const rows = [
     ['Vordruck', 'Zeile', 'Kennzahl', 'Bezeichnung', 'Wert', 'Hinweis'],
     ...form.sheets
@@ -57,6 +60,7 @@ export function formCsv(form: FormSet): Buffer {
           formHint(l, form),
         ]),
       ),
+    ...formNotes(form, year).map((n) => ['', '', '', 'Hinweis', '', n]),
   ];
   return Buffer.from(
     '\ufeff' + rows.map((r) => r.map(cell).join(';')).join('\r\n') + '\r\n',
@@ -113,11 +117,15 @@ export async function closingFile(
   });
   const sheet = /^ausfuellblatt-([a-z_]+)\.(pdf|csv)$/.exec(name);
   if (sheet) {
-    const form = c.forms.find((f) => f.key === sheet[1]);
-    if (!form) return null;
+    const stored = c.forms.find((f) => f.key === sheet[1]);
+    if (!stored) return null;
+    const form =
+      stored.key === 'register' && !isCashClosing(c)
+        ? registerAsOf(stored, c, options)
+        : stored;
     return sheet[2] === 'pdf'
       ? pdf(formPdf(c, form, options))
-      : text('text/csv; charset=utf-8', formCsv(form));
+      : text('text/csv; charset=utf-8', formCsv(form, c.period.year));
   }
   const voucher = /^eigenbeleg-([a-z0-9-]+)\.pdf$/.exec(name);
   if (voucher) {
@@ -128,11 +136,10 @@ export async function closingFile(
     const found = c.reports.find((r) => r.name === name);
     if (!found) return null;
     const { report } = found;
+    const note = draftNote(options, c.signature?.document === name);
     return pdf(
       reportPdf(
-        options.draft
-          ? { ...report, subtitle: `${report.subtitle}, Entwurf` }
-          : report,
+        note ? { ...report, subtitle: `${report.subtitle}. ${note}` } : report,
         options.created,
       ),
     );

@@ -145,7 +145,7 @@ const QUESTIONS: readonly Question[] = [
     group: 'company',
     type: 'number',
     label: 'Arbeitnehmer im Jahresdurchschnitt',
-    hint: 'Ohne Geschäftsführung, wenn sie nicht angestellt ist.',
+    hint: 'Durchschnitt der vier Quartalsenden: Zähle, wer am 31.3., 30.6., 30.9. und 31.12. beschäftigt war, und teile die Summe durch vier. Teilzeit zählt je Person voll. Azubis zählen nicht (§ 267 Abs. 5 HGB). Geschäftsführer und Vorstände zählen auch mit Anstellungsvertrag nicht (§ 5 Abs. 1 Satz 3 ArbGG). Für ein kurzes Jahr nennt das Gesetz keine eigene Rechnung: Nimm im Gründungsjahr den Durchschnitt der Quartalsenden seit der Gründung, sonst die letzten vier.',
     used_in: 'Größenklasse, § 267 Abs. 5 HGB',
     when: (c) => c.traits.size_classes,
   },

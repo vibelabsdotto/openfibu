@@ -186,6 +186,9 @@ const companyIssues = (company: EBilanzCompany): EBilanzIssue[] => {
 };
 
 interface Entry {
+  /** Number in the two files. Every number stands there once, but an account
+   * can belong to two positions, see `splitByPartner`. */
+  file_number: string;
   account: AccountShare;
   /** Debit positive. */
   balance: number;
@@ -239,7 +242,8 @@ export function annualEBilanz(input: EBilanzInput): EBilanzFiles {
     const balance = result ? a.closing - a.opening : a.closing;
     if (balance === 0) continue;
     const account = { number: a.number, name: a.name, amount: balance };
-    entries.set(a.number, { account, balance });
+    const file_number = entries.has(a.number) ? `${a.number}0001` : a.number;
+    entries.set(file_number, { file_number, account, balance });
     if (target?.kind === 'must_be_zero') continue;
     if (target?.kind === 'carry_forward') {
       carry.push(a.number);
@@ -263,7 +267,7 @@ export function annualEBilanz(input: EBilanzInput): EBilanzFiles {
     const natural = definition.balance === 'debit' ? balance : -balance;
     assign(
       natural < 0 && position.opposite ? position.opposite : position.position,
-      a.number,
+      file_number,
     );
   }
   if (missing.length)
@@ -290,6 +294,7 @@ export function annualEBilanz(input: EBilanzInput): EBilanzFiles {
     const balance = (existing?.balance ?? 0) - openCarry;
     if (!carry.includes(target.number)) carry.push(target.number);
     entries.set(target.number, {
+      file_number: target.number,
       account: {
         ...target,
         name: existing?.account.name ?? target.name,
@@ -449,7 +454,7 @@ export function annualEBilanz(input: EBilanzInput): EBilanzFiles {
     section('xbrl', [
       ...positions.map(
         (p) =>
-          `${key(p.id)}=${p.accounts.length ? p.accounts.map((a) => a.number).join(',') : direct(p.amount)}`,
+          `${key(p.id)}=${p.accounts.length ? assigned.get(p.id)!.join(',') : direct(p.amount)}`,
       ),
       ...bvv,
     ]),
@@ -500,7 +505,10 @@ export function openingEBilanz(input: {
   for (const a of input.balances) {
     if (a.balance === 0) continue;
     const account = { number: a.number, name: a.name, amount: a.balance };
-    rows.push({ account, balance: a.balance });
+    const file_number = rows.some((r) => r.file_number === a.number)
+      ? `${a.number}0001`
+      : a.number;
+    rows.push({ file_number, account, balance: a.balance });
     const target = lineTarget(a.number);
     const position = accountPosition(a.number, input.mapping);
     if (position.kind === 'vat') {
@@ -582,7 +590,8 @@ export function openingEBilanz(input: {
     section(
       'xbrl',
       positions.map(
-        (p) => `${key(p.id)}=${p.accounts.map((a) => a.number).join(',')}`,
+        (p) =>
+          `${key(p.id)}=${p.accounts.map((a) => rows.find((r) => r.account === a)!.file_number).join(',')}`,
       ),
     ),
     section('ini', ['AutoSum=1']),
@@ -653,8 +662,8 @@ const companySection = (c: EBilanzCompany) =>
 const csvOf = (rows: readonly Entry[]) =>
   rows
     .map(
-      ({ account, balance }) =>
-        `${account.number};${german(balance)};"${plainText(account.name) || `Konto ${account.number}`}"\r\n`,
+      ({ file_number, account, balance }) =>
+        `${file_number};${german(balance)};"${plainText(account.name) || `Konto ${account.number}`}"\r\n`,
     )
     .join('');
 

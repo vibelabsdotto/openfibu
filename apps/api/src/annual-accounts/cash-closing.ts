@@ -46,6 +46,7 @@ import {
   type CashContext,
 } from './cash-questions';
 import { cashReports } from './cash-reports';
+import type { PendingDepreciation } from './work-items';
 import { cashWorkList } from './cash-worklist';
 import type {
   ClosingCompany,
@@ -183,10 +184,10 @@ export interface CashFacts {
   /** Entries created from proposals; only with `body`. */
   closing_entries?: Array<BookedEntry & { document_number: string }>;
   asset_issues: string[];
-  assets_pending: Array<{ id: string; name: string; years: number[] }>;
+  assets_pending: PendingDepreciation[];
   low_value: Array<{ label: string; amount: number }>;
   drafts: number;
-  source_issues: Array<{ message: string; count: number }>;
+  source_issues: Array<{ message: string; count: number; ids?: string[] }>;
   foreign_currency: number;
   vat_status: 'regular' | 'small_business' | 'exempt';
   vat_method: 'soll' | 'ist';
@@ -823,7 +824,11 @@ export function cashClosingFacts(c: CashClosing): Record<string, unknown> {
     entries: c.entries,
     partner_amounts: c.partner_amounts,
     asset_groups: c.asset_groups,
-    items: c.items.map((i) => [i.key, i.status]),
+    // The company data stand above. A stricter check of them must not make a
+    // signed version stale.
+    items: c.items
+      .filter((i) => i.key !== 'company')
+      .map((i) => [i.key, i.status]),
     packages: c.packages.map((p) => [p.key, p.needed]),
   };
   return JSON.parse(

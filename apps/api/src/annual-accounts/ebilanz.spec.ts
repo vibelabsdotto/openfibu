@@ -241,7 +241,7 @@ describe('E-Bilanz files', () => {
         [
           account('1800', 900),
           account('2900', -1000),
-          account('6605', 60),
+          account('6390', 60),
           account('6845', 40),
         ],
         {

@@ -11,7 +11,17 @@ export interface AnnualUnsupported {
   supported: false;
   code: string;
   message: string;
+  /** Next step in the web app and in the CLI, where there is one. */
+  link?: string;
+  command?: string;
 }
+
+export const noProfile = (message: string): AnnualUnsupported => ({
+  ...unsupported('no_profile', message),
+  link: '/settings/company',
+  command:
+    'openfibu company profile set --valid-from <gründung> --legal-form <form> --dry-run',
+});
 
 export const unsupported = (
   code: string,
