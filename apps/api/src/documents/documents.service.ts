@@ -42,7 +42,8 @@ export type {
 } from './bank-source';
 import { DatabaseService } from '../database/database.service';
 import { currentTenant, tenantId } from '../common/tenant';
-import { writeAudit } from '../common/audit';
+import { type DbExecutor, writeAudit } from '../common/audit';
+import { documentDuplicates, type DuplicateIssue } from '../common/duplicates';
 import type { CreateDocumentDto, UpdateDocumentDto } from './dto';
 import { analyzeUpload } from './invoice-format';
 import { extractPdfInvoiceXml, validateInvoiceXml } from './invoice-validation';
@@ -97,6 +98,8 @@ export interface DocumentShape {
   /** Extrahierte BT-Grundfelder (XRechnung/CII) oder null. */
   extracted: unknown;
   links: DocumentLink[];
+  /** Detail, upload and update: documents that may be the same event. */
+  duplicates?: DuplicateIssue[];
   archived: boolean;
   archived_at: string | null;
   can_delete: boolean;
@@ -505,7 +508,19 @@ export class DocumentsService {
   async get(id: string): Promise<DocumentShape> {
     const [first] = await this.readDocuments(id);
     if (!first) throw new NotFoundException({ error: 'not_found' });
-    return first;
+    return this.withDuplicates(this.db, first);
+  }
+
+  private async withDuplicates(
+    tx: DbExecutor,
+    document: DocumentShape,
+  ): Promise<DocumentShape> {
+    return document.kind === 'document'
+      ? {
+          ...document,
+          duplicates: await documentDuplicates(tx, tenantId(), document.id),
+        }
+      : document;
   }
 
   /** Dateipfad fuer den authed Download (`GET :id/file`). */
@@ -700,7 +715,8 @@ export class DocumentsService {
           entityId: id,
           after: created,
         });
-        const [result] = await this.readDocuments(id, undefined, tx);
+        const [stored] = await this.readDocuments(id, undefined, tx);
+        const result = await this.withDuplicates(tx, stored);
         commitAttempted = true;
         return result;
       });
@@ -816,7 +832,10 @@ export class DocumentsService {
         before: current,
         after: updated,
       });
-      return (await this.readDocuments(id, undefined, tx))[0];
+      return this.withDuplicates(
+        tx,
+        (await this.readDocuments(id, undefined, tx))[0],
+      );
     });
   }
 

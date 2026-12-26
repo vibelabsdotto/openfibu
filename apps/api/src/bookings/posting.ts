@@ -6,6 +6,7 @@ import {
 import { sql } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
 import { type DbExecutor, writeAudits } from '../common/audit';
+import type { DuplicateIssue } from '../common/duplicates';
 import {
   assertWorkflowRecordActive,
   removedBookings,
@@ -36,6 +37,8 @@ export interface PostingIssue {
   id: string;
   code: string;
   message: string;
+  /** The other record a hint points to. */
+  related?: DuplicateIssue['related'];
 }
 export interface PostingPreview {
   ids: string[];

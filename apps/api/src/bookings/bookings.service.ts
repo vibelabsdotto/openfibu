@@ -62,6 +62,12 @@ import {
 import type { Sphere } from '../nonprofit/rules';
 import { writeInitialSphere } from '../nonprofit/sphere-write';
 import { caseIssue } from '../common/capital-cases';
+import {
+  bookingDuplicates,
+  duplicateIndex,
+  type DuplicateIndex,
+  type DuplicateIssue,
+} from '../common/duplicates';
 import { DatabaseService } from '../database/database.service';
 import { LegalFormsService } from '../legal-forms/legal-forms.service';
 import { NumberRangesService } from '../number-ranges/number-ranges.service';
@@ -184,6 +190,8 @@ interface BulkKontierungSaved {
 
 export type WrittenBookingShape = RetainedBookingShape & {
   draft_issues: TaxIssue[];
+  /** Hints, for example another booking of the same event. */
+  warning_issues: DuplicateIssue[];
 };
 
 export interface LinkedDocument {
@@ -243,6 +251,8 @@ export interface BookingListQuery {
   min?: string;
   max?: string;
   include_counter?: string;
+  /** Every booking once as a row of its own, without nested `entries`. */
+  flat?: string;
   page?: string | number;
   limit?: string | number;
 }
@@ -257,6 +267,7 @@ const BOOKING_LIST_FIELDS: ReadonlySet<string> = new Set([
   'min',
   'max',
   'include_counter',
+  'flat',
   'page',
   'limit',
 ]);
@@ -399,6 +410,29 @@ function assertStatedReason(fields: TaxFields): void {
       tax_category: fields.tax_category,
       message: issue.message,
     });
+}
+
+/** A checked but unsaved draft, compared with what is already booked. */
+function kontierungDuplicates(
+  index: DuplicateIndex,
+  { draft, accounts, bank_id }: KontierungPreview,
+): DuplicateIssue[] {
+  if (draft.posting_kind !== 'manual' || draft.amount === 0) return [];
+  return bookingDuplicates(index, {
+    id: null,
+    date: draft.booking_date,
+    tax_date: draft.tax_date ?? draft.booking_date,
+    amount: draft.amount,
+    tax_amount: draft.tax_amount,
+    currency: draft.currency,
+    contact_id: null,
+    document_number: '',
+    parent_booking_id: bank_id,
+    invoice_id: null,
+    debit: accounts.debit?.number ?? '',
+    credit: accounts.credit?.number ?? '',
+    documents: draft.document_id ? [draft.document_id] : [],
+  });
 }
 
 function assertCreatableStatus(status: string | undefined): 'draft' | 'posted' {
@@ -793,11 +827,20 @@ export class BookingsService {
       await tx.execute(
         sql`set transaction isolation level repeatable read read only`,
       );
-      return (
-        await bulkKontierungPreview(tx, tenantId(), input, (date) =>
-          this.legalForms.caseProfile(date, tx),
-        )
-      ).preview;
+      const { preview, rows } = await bulkKontierungPreview(
+        tx,
+        tenantId(),
+        input,
+        (date) => this.legalForms.caseProfile(date, tx),
+      );
+      const index = await duplicateIndex(tx, tenantId());
+      for (const row of rows)
+        for (const issue of kontierungDuplicates(index, row.preview))
+          preview.warning_issues.push({
+            ...issue,
+            bank_ids: [row.preview.bank_id],
+          });
+      return preview;
     });
   }
 
@@ -957,9 +1000,13 @@ export class BookingsService {
       await tx.execute(
         sql`set transaction isolation level repeatable read read only`,
       );
-      return kontierungPreview(tx, tenantId(), input, (date) =>
+      const preview = await kontierungPreview(tx, tenantId(), input, (date) =>
         this.legalForms.caseProfile(date, tx),
       );
+      preview.warning_issues.push(
+        ...kontierungDuplicates(await duplicateIndex(tx, tenantId()), preview),
+      );
+      return preview;
     });
   }
 
@@ -985,7 +1032,9 @@ export class BookingsService {
     );
   }
 
-  async list(query: BookingListQuery): Promise<RetainedBookingShape[]> {
+  async list(
+    query: BookingListQuery,
+  ): Promise<Array<Omit<RetainedBookingShape, 'entries'>>> {
     return this.databaseService.transaction(async (tx) => {
       await tx.execute(
         sql`set transaction isolation level repeatable read read only`,
@@ -997,7 +1046,7 @@ export class BookingsService {
   private async listInTransaction(
     tx: DbExecutor,
     query: BookingListQuery,
-  ): Promise<RetainedBookingShape[]> {
+  ): Promise<Array<Omit<RetainedBookingShape, 'entries'>>> {
     const { type, from, to, coa, contact, currency, min, max } = query;
     const tid = tenantId();
     // The answer is a bare array without a total: a caller must learn from an
@@ -1046,7 +1095,10 @@ export class BookingsService {
         sql`bookings.amount <= ${parseAmount({ amount_eur: max })}`,
       );
     }
-    if (query.include_counter !== 'true') {
+    if (query.flat !== undefined && !['true', 'false'].includes(query.flat))
+      throw new BadRequestException({ error: 'bad_request', field: 'flat' });
+    const flat = query.flat === 'true';
+    if (query.include_counter !== 'true' && !flat) {
       // Zeilen, die nur das Bankkonto gegenbuchen, ausblenden.
       conditions.push(sql`not (bookings.type = 'entry' and bookings.coa_id in (
         select coa.id from chart_of_accounts coa where coa.tenant_id = ${tid} and coa.number in (
@@ -1081,12 +1133,18 @@ export class BookingsService {
       group.push(c);
       byParent.set(key, group);
     }
-    return this.removalDetailsBatch(
+    const rowsOut = await this.removalDetailsBatch(
       rows.map((r) =>
         withChildren(mapBase(r), byParent.get(String(r.id)) ?? []),
       ),
       tx,
     );
+    return flat
+      ? rowsOut.map(({ entries, ...row }) => {
+          void entries;
+          return row;
+        })
+      : rowsOut;
   }
 
   async get(id: string): Promise<RetainedBookingShape> {
@@ -1214,8 +1272,11 @@ export class BookingsService {
   /** A written draft with what still keeps it out of the books. */
   private async written(id: string): Promise<WrittenBookingShape> {
     const booking = await this.detail(id);
+    const index = await duplicateIndex(this.db, tenantId());
+    const own = index.bookings.find((row) => row.id === id);
     return {
       ...booking,
+      warning_issues: own ? bookingDuplicates(index, own) : [],
       draft_issues: await draftIssues(this.db, tenantId(), { ...booking }),
     };
   }

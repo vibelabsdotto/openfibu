@@ -2,6 +2,13 @@ import { BadRequestException, ConflictException } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
 import { type DbExecutor, writeAudit } from '../common/audit';
+import {
+  bookingDuplicates,
+  duplicateIndex,
+  type DuplicateIssue,
+  invoiceDraftFacts,
+  invoiceDuplicates,
+} from '../common/duplicates';
 import { workflowRecordFilter } from '../common/workflow-removal';
 import {
   addOriginalEvidence,
@@ -99,6 +106,41 @@ async function residueIssue(tx: DbExecutor, tenant: string, period: string) {
   };
 }
 
+/** Drafts of this month that may repeat another booking, and invoice drafts
+ * whose revenue is already in the books. Hints, never a reason to stop. */
+async function duplicateIssues(
+  tx: DbExecutor,
+  tenant: string,
+  period: string,
+  ids: string[],
+): Promise<Array<DuplicateIssue & { id: string }>> {
+  const index = await duplicateIndex(tx, tenant);
+  const selected = new Set(ids);
+  const reported = new Set<string>();
+  const issues = index.bookings
+    .filter((booking) => selected.has(booking.id!))
+    .flatMap((booking) => {
+      reported.add(booking.id!);
+      return bookingDuplicates(index, booking)
+        .filter((issue) => !reported.has(issue.related.id))
+        .map((issue) => ({ id: booking.id!, ...issue }));
+    });
+  for (const invoice of await invoiceDraftFacts(tx, tenant))
+    for (const booking of invoiceDuplicates(index, invoice))
+      if (
+        [booking.date, invoice.issue_date, invoice.service_date].some((date) =>
+          date?.startsWith(period),
+        )
+      )
+        issues.push({
+          id: booking.id!,
+          code: 'invoice_draft_maybe_booked',
+          message: `Es gibt einen Rechnungsentwurf über denselben Betrag. Der Erlös vom ${booking.date.split('-').reverse().join('.')} ist schon gebucht. Lösche den Entwurf oder die Buchung, wenn beide dasselbe meinen.`,
+          related: { type: 'invoice', id: invoice.id },
+        });
+  return issues;
+}
+
 /** Include both dates: closing a tax month must not strand an active draft. */
 export async function inspectPeriodLock(
   tx: DbExecutor,
@@ -193,6 +235,7 @@ export async function inspectPeriodLock(
     });
   const residue = await residueIssue(tx, tenant, period);
   if (residue?.last) blocking_issues.push(residue.issue);
+  const duplicates = await duplicateIssues(tx, tenant, period, ids);
   // A running month can still receive bank transactions and documents.
   const today = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Europe/Berlin',
@@ -239,6 +282,7 @@ export async function inspectPeriodLock(
       warning_issues: [
         ...inspections.flatMap((i) => i.preview.warning_issues),
         ...(residue && !residue.last ? [residue.issue] : []),
+        ...duplicates,
       ],
       items: inspections.flatMap((i) => i.preview.items),
       tax_components: inspections.flatMap((i) => i.preview.tax_components),

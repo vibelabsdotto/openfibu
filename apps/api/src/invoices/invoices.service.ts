@@ -44,6 +44,13 @@ import {
 import { DatabaseService } from '../database/database.service';
 import { assertWholeCents } from '../common/cents';
 import { writeAudit, type DbExecutor } from '../common/audit';
+import {
+  bookingFacts,
+  type DuplicateIssue,
+  invoiceDraftFacts,
+  invoiceDuplicateIssue,
+  invoiceDuplicates,
+} from '../common/duplicates';
 import { assertPeriodOpen } from '../common/periods';
 import {
   EU_B2B_SERVICE_REVENUE,
@@ -311,6 +318,8 @@ export interface InvoiceShape extends Partial<
   draft_version?: number;
   /** Drafts: details the legal form needs on letters and the profile lacks. */
   letterhead_missing?: { field: string; message: string }[];
+  /** Drafts: revenue that may already be in the books. */
+  warning_issues?: DuplicateIssue[];
   required_field_issues?: FieldIssue[];
   /** Write-free: what a finalize with `monthly_services` would reject (discounts). */
   monthly_service_issues?: FieldIssue[];
@@ -391,6 +400,8 @@ interface InvoiceRow {
   draft_version?: number;
   /** Drafts: details the legal form needs on letters and the profile lacks. */
   letterhead_missing?: { field: string; message: string }[];
+  /** Drafts: revenue that may already be in the books. */
+  warning_issues?: DuplicateIssue[];
   required_field_issues?: FieldIssue[];
   /** Write-free: what a finalize with `monthly_services` would reject (discounts). */
   monthly_service_issues?: FieldIssue[];
@@ -961,6 +972,16 @@ export class InvoicesService {
             exec,
           )
         )?.missing ?? [];
+    if (shape.status === 'draft' && shape.document_type === 'invoice') {
+      const tenant = tenantId();
+      const [facts] = await invoiceDraftFacts(exec, tenant, id);
+      shape.warning_issues = facts
+        ? invoiceDuplicates(
+            { bookings: await bookingFacts(exec, tenant) },
+            facts,
+          ).map(invoiceDuplicateIssue)
+        : [];
+    }
     return shape;
   }
 

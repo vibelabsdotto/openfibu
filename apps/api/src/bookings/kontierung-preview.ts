@@ -6,6 +6,7 @@ import {
 import { sql } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
 import type { DbExecutor } from '../common/audit';
+import type { DuplicateIssue } from '../common/duplicates';
 import {
   assertWorkflowRecordActive,
   workflowRecordFilter,
@@ -48,6 +49,7 @@ export interface KontierungAccount {
 export interface KontierungIssue {
   code: string;
   message: string;
+  related?: DuplicateIssue['related'];
 }
 export interface KontierungAccountPair {
   coa_id: string;
