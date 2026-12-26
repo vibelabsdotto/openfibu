@@ -1,0 +1,82 @@
+name: Fehler melden
+description: Etwas funktioniert nicht, rechnet falsch oder stürzt ab.
+title: "[Fehler]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues sind öffentlich. Bitte keine echten Belege, IBANs, Kundennamen, Steuernummern oder Zugangsdaten einfügen.
+        Ideen gehören in die [Diskussionen](https://github.com/vibelabsdotto/openfibu/discussions/categories/ideas).
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Vor dem Absenden
+      options:
+        - label: Ich habe die vorhandenen Issues durchsucht und keinen passenden Eintrag gefunden.
+          required: true
+        - label: Meine Angaben und Screenshots enthalten keine echten Finanz- oder Kundendaten.
+          required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Bereich
+      options:
+        - Rechnungen und Angebote
+        - Belege
+        - Umsätze und Bankabruf
+        - Buchhaltung
+        - Steuern und Jahresabschluss
+        - CLI oder API
+        - Installation und Betrieb
+        - Doku oder Website
+        - Weiß ich nicht
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Schritte zum Nachstellen
+      placeholder: |
+        1. Öffne ...
+        2. Klicke auf ...
+        3. Gib ... ein
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Was hättest du erwartet?
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Was passiert stattdessen?
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Version oder Commit
+      placeholder: main @ abc1234
+
+  - type: input
+    id: environment
+    attributes:
+      label: Umgebung
+      placeholder: macOS 26, Docker Desktop 4.x, Safari
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Nur der wichtige Teil, ohne Geheimnisse.
+      render: shell

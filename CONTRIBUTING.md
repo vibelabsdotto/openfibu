@@ -4,7 +4,7 @@ Danke, dass du OpenFibu verbessern willst.
 
 ## Vor dem ersten Code
 
-1. Für größere Änderungen zuerst ein Issue öffnen und den Ablauf beschreiben.
+1. Fehler als [Issue](https://github.com/vibelabsdotto/openfibu/issues/new/choose) melden. Ideen und größere Änderungen zuerst in den [Diskussionen](https://github.com/vibelabsdotto/openfibu/discussions/categories/ideas) beschreiben.
 2. [AGENTS.md](AGENTS.md) lesen. Die Regeln gelten für Menschen und Agents gleich.
 3. Fachbegriffe stehen in [docs/GLOSSARY.md](docs/GLOSSARY.md), API und Datenmodell in [docs/CONTRACT.md](docs/CONTRACT.md).
 

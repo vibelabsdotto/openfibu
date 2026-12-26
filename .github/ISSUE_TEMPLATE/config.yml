@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Idee oder Wunsch
+    url: https://github.com/vibelabsdotto/openfibu/discussions/categories/ideas
+    about: Verbesserungen und neue Funktionen besprechen wir in den Diskussionen.
+  - name: Sicherheitslücke
+    url: https://github.com/vibelabsdotto/openfibu/security/advisories/new
+    about: Bitte nur privat melden, nicht als öffentliches Issue.
