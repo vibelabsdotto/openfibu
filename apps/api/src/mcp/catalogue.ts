@@ -256,23 +256,28 @@ export function searchFunctions(
   query: string,
   limit = 12,
 ): McpFunction[] {
+  const stem = (word: string) => (word.length > 5 ? word.slice(0, -2) : word);
+  // Each word with its synonym; a function needs only one of them.
   const words = plain(query)
     .split(/[^a-z0-9]+/)
     .filter((word) => word.length > 1)
-    .flatMap((word) => (SAME[word] ? [word, SAME[word]] : [word]))
-    .map((word) => (word.length > 5 ? word.slice(0, -2) : word));
+    .map((word) => [word, SAME[word] ?? word].map(stem));
   const score = (fn: McpFunction) => {
     const name = plain(fn.name);
     const summary = plain(fn.summary);
     const rest = plain(`${fn.notes ?? ''} ${fn.path}`);
-    return words.reduce(
-      (sum, word) =>
-        sum +
-        (name.includes(word) ? 5 : 0) +
-        (summary.includes(word) ? 4 : 0) +
-        (rest.includes(word) ? 1 : 0),
-      0,
+    const points = words.map((forms) =>
+      Math.max(
+        ...forms.map(
+          (word) =>
+            (name.includes(word) ? 5 : 0) +
+            (summary.includes(word) ? 4 : 0) +
+            (rest.includes(word) ? 1 : 0),
+        ),
+      ),
     );
+    // A function that knows every word beats one that knows a word well.
+    return points.reduce((sum, value) => sum + value + (value > 1 ? 10 : 0), 0);
   };
   return [...catalogue.functions.values()]
     .map((fn) => ({ fn, points: score(fn) }))

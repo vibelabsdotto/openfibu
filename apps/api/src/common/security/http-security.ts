@@ -33,6 +33,29 @@ export function configureHttpSecurity(
   app.use(helmet({ contentSecurityPolicy: false }));
   app.use(compressResponses);
   const originGuard = new OriginGuardMiddleware(options.allowedOrigins);
+  // Raw adapter errors stop here: neither Express nor the console sees them.
+  const handleAuth: RequestHandler = (req, res) => {
+    const failed = () => {
+      logger.error('auth_handler_failed');
+      if (!res.headersSent) res.status(500).json({ error: 'internal_error' });
+    };
+    // Do not strip /api/auth from req.url. Better Auth owns its full base path.
+    try {
+      Promise.resolve(authHandler(req, res, failed)).catch(failed);
+    } catch {
+      failed();
+    }
+  };
+  // Public descriptions of the login for /mcp. Clients try several addresses,
+  // so a miss does not count as a failed login.
+  app.use((req, res, next) => {
+    if (
+      req.method === 'GET' &&
+      /^\/\.well-known\/(?:oauth-|openid-)/i.test(req.path)
+    )
+      handleAuth(req, res, next);
+    else next();
+  });
   app.use((req, res, next) => {
     const isAuth = /^\/api\/auth(?:\/|$)/i.test(req.path);
     const isInvitation = /^\/v1\/users\/accept-invitation\/?$/i.test(req.path);
@@ -76,17 +99,7 @@ export function configureHttpSecurity(
       next();
       return;
     }
-    // Raw adapter errors stop here: neither Express nor the console sees them.
-    const failed = () => {
-      logger.error('auth_handler_failed');
-      if (!res.headersSent) res.status(500).json({ error: 'internal_error' });
-    };
-    // Do not strip /api/auth from req.url. Better Auth owns its full base path.
-    try {
-      Promise.resolve(authHandler(req, res, failed)).catch(failed);
-    } catch {
-      failed();
-    }
+    handleAuth(req, res, next);
   });
   // Public sign-ups create companies and send mail, so every attempt counts,
   // not only failed ones. Per process, like the limiter above.
@@ -111,7 +124,7 @@ export function configureHttpSecurity(
   // browser credentials either.
   const isMcp = (path: string) => /^\/mcp(?:\/|$)/i.test(path);
   app.use((req, res, next) => {
-    if (isMcp(req.path) || internalCaller()) {
+    if (isMcp(req.path) || internalCaller(req)) {
       next();
       return;
     }

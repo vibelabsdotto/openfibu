@@ -8,15 +8,20 @@ import { OpenFibuLogo } from "@/components/openfibu-logo"
 import { buttonVariants } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 
+import { connectRequest, resumeConnect } from "@/lib/connect-request"
 import { registrationStatus, sessionCheck } from "@/lib/session"
 import { createFileRoute, redirect } from "@tanstack/react-router"
 export const Route = createFileRoute("/sign-in")({
   head: () => ({ meta: [{ title: "Anmelden | OpenFibu" }] }),
   loader: () => registrationStatus(),
-  beforeLoad: async () => {
+  beforeLoad: async ({ location }) => {
     const result = await sessionCheck()
     if (result.unavailable) throw new Error("Anmeldung konnte nicht geprüft werden.")
-    if (result.session) throw redirect({ to: "/" })
+    const request = connectRequest(location.searchStr)
+    if (result.session && !request) throw redirect({ to: "/" })
+    const resume = result.session && request && resumeConnect(request)
+    if (resume) throw redirect({ href: resume, reloadDocument: true })
+    return { connecting: request !== null }
   },
   errorComponent: ErrorPage,
   component: Page,
@@ -24,6 +29,7 @@ export const Route = createFileRoute("/sign-in")({
 
 function Page() {
   const status = Route.useLoaderData()
+  const { connecting } = Route.useRouteContext()
   return (
     <main className="flex min-h-svh w-full items-center justify-center p-6 md:p-10">
       <div className="flex w-full max-w-sm flex-col gap-6">
@@ -31,7 +37,7 @@ function Page() {
           <OpenFibuLogo className="size-9" />
           OpenFibu
         </div>
-        <LoginForm passwordReset={status?.passwordReset === true} />
+        <LoginForm passwordReset={status?.passwordReset === true} connecting={connecting} />
         {status?.firstUserAvailable && (
           <Card size="sm">
             <CardHeader>

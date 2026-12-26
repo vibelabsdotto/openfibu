@@ -80,7 +80,7 @@ function controllerRoutes(controller: Type): Route[] {
   });
 }
 
-/** Every route of the running application. */
+/** Every route of the running application except /mcp itself. */
 export function applicationRoutes(
   modules: ModulesContainer,
 ): Map<string, Route> {
@@ -88,6 +88,6 @@ export function applicationRoutes(
   for (const module of modules.values())
     for (const { metatype } of module.controllers.values())
       for (const route of controllerRoutes(metatype as Type))
-        routes.set(route.id, route);
+        if (!/^\/mcp(?:\/|$)/.test(route.path)) routes.set(route.id, route);
   return routes;
 }

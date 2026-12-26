@@ -41,6 +41,9 @@ import { RemindersModule } from './reminders/reminders.module';
 import { SkrModule } from './skr/skr.module';
 import { StatsModule } from './stats/stats.module';
 import { TokensController } from './tokens/tokens.controller';
+import { McpApi } from './mcp/api';
+import { McpController } from './mcp/mcp.controller';
+import { McpRequests } from './mcp/requests';
 import { UsersModule } from './users/users.module';
 import { UstvaModule } from './ustva/ustva.module';
 import { ReadCacheInterceptor } from './common/read-cache.interceptor';
@@ -84,11 +87,13 @@ import { TenantInterceptor } from './common/tenant.interceptor';
     UsersModule,
     UstvaModule,
   ],
-  controllers: [HealthController, TokensController],
+  controllers: [HealthController, TokensController, McpController],
   providers: [
     AuthService,
     // P2-01: In-Memory-Fail-Auth-Limiter, VOR dem DB-Lookup im AuthGuard.
     AuthRateLimiter,
+    McpApi,
+    McpRequests,
     {
       provide: AuthProviderToken,
       useFactory: (database: DatabaseService, config: ConfigService) =>

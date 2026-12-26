@@ -142,7 +142,7 @@ const input = <T>(
 
 /** One server per request: it knows who is calling. */
 export function buildServer(context: ToolContext): McpServer {
-  const { api, caller, requests } = context;
+  const { api, caller } = context;
   const server = new McpServer(
     { name: 'openfibu', title: 'OpenFibu', version: context.version },
     { instructions: INSTRUCTIONS },
@@ -154,8 +154,11 @@ export function buildServer(context: ToolContext): McpServer {
       throw new ToolError({
         error: 'unknown_function',
         function: name,
-        similar: searchFunctions(api.catalogue, name.replaceAll('.', ' '), 5)
-          .map((entry) => entry.name),
+        similar: searchFunctions(
+          api.catalogue,
+          name.replaceAll('.', ' '),
+          5,
+        ).map((entry) => entry.name),
       });
     return fn;
   };
@@ -206,9 +209,7 @@ export function buildServer(context: ToolContext): McpServer {
     if (answer.status >= 400) return refusal(answer.body as Arguments);
     return text(
       fitted(
-        answer.replayed
-          ? { replayed: true, result: answer.body }
-          : answer.body,
+        answer.replayed ? { replayed: true, result: answer.body } : answer.body,
       ),
     );
   };
@@ -225,7 +226,9 @@ export function buildServer(context: ToolContext): McpServer {
     guarded(async () => {
       const part = async (name: string) => {
         const answer = await api.call(caller, find(name), {});
-        return answer.status < 400 ? fitted(answer.json, 12_000) : failed(answer);
+        return answer.status < 400
+          ? fitted(answer.json, 12_000)
+          : failed(answer);
       };
       const [company, tasks, numbers, deadlines] = await Promise.all(
         [
@@ -599,7 +602,9 @@ export async function runOnce(
     {
       id: requestId,
       operation: fn.name,
-      input: file ? [input, file.filename, file.bytes.toString('base64')] : input,
+      input: file
+        ? [input, file.filename, file.bytes.toString('base64')]
+        : input,
       repeatable: keyed,
     },
     async () => {
@@ -615,9 +620,7 @@ export async function runOnce(
 const textual = (answer: ApiAnswer) =>
   /^(text\/|application\/(json|xml))|\+xml/.test(answer.type);
 const decoded = (answer: ApiAnswer) =>
-  answer.bytes.toString(
-    /iso-8859/i.test(answer.type) ? 'latin1' : 'utf8',
-  );
+  answer.bytes.toString(/iso-8859/i.test(answer.type) ? 'latin1' : 'utf8');
 
 function fileName(fn: McpFunction, answer: ApiAnswer): string {
   const kind = answer.type.split(';')[0].split(/[/+]/).at(-1) ?? 'bin';

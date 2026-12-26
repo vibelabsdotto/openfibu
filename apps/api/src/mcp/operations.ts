@@ -313,7 +313,8 @@ export const OPERATIONS: readonly Operation[] = [
     file: true,
   }),
   write('POST /v1/contacts', 'contacts.create', 'Kontakt anlegen', {
-    notes: 'Vorher mit contacts.list suchen, sonst entstehen Dubletten.',
+    notes:
+      'Vorher mit contacts.list suchen, sonst entstehen Dubletten. Das eigene Unternehmen ist types own mit entity_type company, auch bei einer Einzelperson, und existiert nur einmal.',
     fields: {
       types: {
         type: 'array',
@@ -648,7 +649,7 @@ export const OPERATIONS: readonly Operation[] = [
     {
       omit: ['amount', 'positions'],
       notes:
-        'bank_id ist der Bankumsatz. Eines der beiden Konten bleibt frei, die Bankseite setzt der Server. Mit Steuer den Bankbetrag als gross_amount_eur angeben. can_save und blocking_issues sagen, ob es geht. Offene Eingangsrechnung bezahlen: nur bank_id und settles_document_id.',
+        'bank_id ist der Bankumsatz, bank_coa_id darin sein Bankkonto. Ausgabe: coa_id Aufwandskonto, counter_coa_id Bankkonto. Einnahme: coa_id Bankkonto, counter_coa_id Erlöskonto. Mit Steuer den Bankbetrag ohne Vorzeichen als gross_amount_eur angeben. can_save und blocking_issues sagen, ob es geht. Offene Eingangsrechnung bezahlen: nur bank_id und settles_document_id.',
     },
   ),
   write(
@@ -865,9 +866,14 @@ export const OPERATIONS: readonly Operation[] = [
   ),
 
   // Konten und Kategorien
-  read('GET /v1/skr', 'accounts.list', 'Kontenplan: alle Buchungskonten', {
-    fields: { framework: { const: '04' }, archived },
-    notes: 'Liefert id und number. Buchungen brauchen die id.',
+  read('GET /v1/skr', 'accounts.list', 'Kontenplan: Buchungskonto suchen', {
+    fields: {
+      framework: { const: '04' },
+      search: text('Anfang der Kontonummer oder Teil des Namens'),
+      archived,
+    },
+    notes:
+      'Mit search eingrenzen, der ganze Kontenplan ist lang. Liefert id und number. Buchungen brauchen die id.',
   }),
   read('GET /v1/skr/:id', 'accounts.get', 'Ein Buchungskonto lesen'),
   read(
@@ -939,7 +945,7 @@ export const OPERATIONS: readonly Operation[] = [
     required: ['contact_id', 'items'],
     omit: ['document_type'],
     notes:
-      'Preise netto in Euro als net_price_eur. Entwürfe dürfen unvollständig sein; missing_fields in der Antwort sagt, was bis zum Ausstellen fehlt.',
+      'Preise netto in Euro als net_price_eur. Entwürfe dürfen unvollständig sein; required_field_issues in der Antwort sagt, was bis zum Ausstellen fehlt.',
   }),
   write('PUT /v1/invoices/:id', 'invoices.update', 'Rechnungsentwurf ändern', {
     fields: { ...saleFields, ...VERSIONED },

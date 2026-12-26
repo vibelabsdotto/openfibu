@@ -1,8 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { HttpAdapterHost, ModulesContainer } from '@nestjs/core';
-import { inject, type DispatchFunc } from 'light-my-request';
+import type { RequestListener } from 'node:http';
 import type { AuthContext } from '../auth/auth.types';
-import { runInternalCall } from '../auth/internal-call';
+import { callInternally } from '../auth/internal-call';
 import {
   buildCatalogue,
   httpCall,
@@ -60,30 +60,34 @@ export class McpApi {
             bytes: Buffer.from(JSON.stringify(body)),
           }
         : undefined;
-    const app = this.host.httpAdapter.getInstance<DispatchFunc>();
-    const response = await runInternalCall(caller.auth, () =>
-      inject(app, {
-        method: method as 'GET',
-        url,
-        remoteAddress: caller.ip,
-        ...(content
-          ? {
-              payload: content.bytes,
-              headers: { 'content-type': content.type },
-            }
-          : {}),
-      }),
-    );
+    const app = this.host.httpAdapter.getInstance<RequestListener>();
+    const response = await callInternally(app, caller, {
+      method,
+      url,
+      ...content,
+    });
     const type = String(response.headers['content-type'] ?? '');
     const answer: ApiAnswer = {
-      status: response.statusCode,
+      status: response.status,
       type,
       filename: attachmentName(response.headers['content-disposition']),
-      bytes: response.rawPayload,
+      bytes: response.bytes,
     };
-    if (type.startsWith('application/json') && response.rawPayload.length)
-      answer.json = JSON.parse(response.payload) as unknown;
+    // A file route has set the type of its file before it refuses.
+    if (
+      response.bytes.length &&
+      (type.startsWith('application/json') || response.status >= 400)
+    )
+      answer.json = parsed(response.bytes);
     return answer;
+  }
+}
+
+function parsed(bytes: Buffer): unknown {
+  try {
+    return JSON.parse(bytes.toString('utf8')) as unknown;
+  } catch {
+    return undefined;
   }
 }
 

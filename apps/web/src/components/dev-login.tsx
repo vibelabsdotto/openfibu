@@ -4,6 +4,7 @@ import { useEffect, useState } from "react"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
+import { connectRequest, resumeConnect } from "@/lib/connect-request"
 
 type DevUser = {
   id: string
@@ -43,7 +44,8 @@ export function DevLogin() {
         body: JSON.stringify({ userId }),
       })
       if (!response.ok) throw new Error(String(response.status))
-      window.location.replace("/")
+      const request = connectRequest(window.location.search)
+      window.location.replace((request && resumeConnect(request)) || "/")
     } catch {
       setError("Dev-Anmeldung fehlgeschlagen. Läuft die API im Dev-Modus?")
       setBusy(null)

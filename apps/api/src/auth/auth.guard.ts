@@ -44,7 +44,7 @@ export class AuthGuard implements CanActivate {
 
     const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
 
-    const auth = internalCaller() ?? (await this.authenticate(request));
+    const auth = internalCaller(request) ?? (await this.authenticate(request));
     if (!auth) throw new UnauthorizedException('unauthorized');
     assertTenantContext(auth);
     const route = Reflect.getMetadata(PATH_METADATA, context.getClass()) as

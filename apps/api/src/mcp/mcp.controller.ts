@@ -14,7 +14,6 @@ import {
   type OnModuleDestroy,
   Param,
   PayloadTooLargeException,
-  Post,
   Put,
   Req,
   Res,
@@ -25,7 +24,11 @@ import type { Request as HttpRequest, Response as HttpResponse } from 'express';
 import type { Auth } from '../auth/auth';
 import { AuthProviderToken } from '../auth/auth.constants';
 import { Public } from '../auth/auth.decorator';
-import { API_TOKEN_PATTERN, AuthService } from '../auth/auth.service';
+import {
+  API_TOKEN_PATTERN,
+  AuthService,
+  TOKEN_SCOPES,
+} from '../auth/auth.service';
 import type { AuthContext } from '../auth/auth.types';
 import {
   AuthRateLimiter,
@@ -134,7 +137,6 @@ export class McpController implements OnModuleDestroy {
   }
 
   @Put('uploads/:link')
-  @Post('uploads/:link')
   async upload(
     @Param('link') signed: string,
     @Req() req: HttpRequest,
@@ -187,19 +189,25 @@ export class McpController implements OnModuleDestroy {
       await this.refuse(req, res);
       return undefined;
     }
-    const complete = this.limiter.reserve(
-      authRateLimitKey(req, { bearer }),
-      authRateLimitIpKey(req),
-    );
     const auth = API_TOKEN_PATTERN.test(bearer)
-      ? await this.users.authenticateApiToken(bearer)
+      ? await this.apiToken(req, bearer)
       : await this.connection(bearer);
-    complete(Boolean(auth));
     if (auth) return { auth, ip: requestIp(req) };
     await this.refuse(req, res);
     return undefined;
   }
 
+  private async apiToken(req: HttpRequest, bearer: string) {
+    const complete = this.limiter.reserve(
+      authRateLimitKey(req, { bearer }),
+      authRateLimitIpKey(req),
+    );
+    const auth = await this.users.authenticateApiToken(bearer);
+    complete(Boolean(auth));
+    return auth;
+  }
+
+  /** Signed and short-lived: an expired one is routine, not a guess. */
   private async connection(bearer: string): Promise<AuthContext | null> {
     let found: AuthContext | null = null;
     await this.verified(bearer, async ({ sub, azp, scope }) => {
@@ -220,12 +228,13 @@ export class McpController implements OnModuleDestroy {
   ): Promise<Response | undefined> {
     if (!this.resource) return Promise.resolve(undefined);
     return requireMcpAuth(
-      this.auth,
+      // Its type does not know our verification settings, which it never reads.
+      this.auth as unknown as Parameters<typeof requireMcpAuth>[0],
       async (_request, claims) => {
         await accept(claims);
         return new Response(null, { status: 204 });
       },
-      { resource: this.resource, challengeScopes: ['read', 'write'] },
+      { resource: this.resource, challengeScopes: TOKEN_SCOPES },
     )(
       new Request(this.resource, {
         method: 'POST',
@@ -257,11 +266,15 @@ export class McpController implements OnModuleDestroy {
 
 async function body(req: HttpRequest): Promise<Buffer> {
   const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of req as AsyncIterable<Buffer>) {
-    size += chunk.length;
+  let size = Number(req.get('content-length') ?? 0);
+  if (size > MAX_UPLOAD) throw new PayloadTooLargeException();
+  size = 0;
+  // Leaving the loop must not destroy the connection: the answer needs it.
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    const part = chunk as Buffer;
+    size += part.length;
     if (size > MAX_UPLOAD) throw new PayloadTooLargeException();
-    chunks.push(chunk);
+    chunks.push(part);
   }
   return Buffer.concat(chunks);
 }

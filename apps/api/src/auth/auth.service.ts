@@ -132,9 +132,7 @@ export class AuthService {
       role: row.role as 'member' | 'owner',
     };
   }
-  private async authenticateApiToken(
-    token: string,
-  ): Promise<AuthContext | null> {
+  async authenticateApiToken(token: string): Promise<AuthContext | null> {
     if (!API_TOKEN_PATTERN.test(token)) return null;
     return this.tokenContext(eq(apiTokens.tokenHash, hashToken(token)));
   }
