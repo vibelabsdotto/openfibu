@@ -7,7 +7,7 @@ export default defineConfig([
   js.configs.recommended,
   ...ts.configs.recommended,
   { languageOptions: { globals: { ...globals.node, ...globals.browser } } },
-  globalIgnores(["src/routeTree.gen.ts", "dist/**", "coverage/**", ".tanstack/**"]),
+  globalIgnores(["dist/**", "coverage/**", ".astro/**"]),
   {
     linterOptions: { reportUnusedDisableDirectives: 'error' },
     rules: {

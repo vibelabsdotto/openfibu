@@ -1,0 +1,87 @@
+---
+import Quote from "./Quote.astro";
+
+// Each column is its own stack, so the loud quotes can land at different heights.
+const wall = [
+  [
+    { size: "m", role: "Gründer", text: "Ich wollte keine Buchhaltung bauen. Ich wollte keine mehr machen." },
+    { size: "l", role: "Kunde Nummer eins", text: "Fünf Sterne. Ich bin befangen." },
+    { size: "s", role: "Vertrieb", text: "Kein Preis, keine Demo, kein Rückruf." },
+  ],
+  [
+    { size: "l", role: "Buchhaltung", text: "Mein Agent bucht. Ich nicke." },
+    { size: "m", role: "Gründer", text: "Meine Rechnungen schreibe ich damit. Bezahlt wurden sie auch." },
+    { size: "s", role: "Praktikant", text: "Belege abheften kann ich immer noch nicht. Muss ich auch nicht." },
+  ],
+  [
+    { size: "m", role: "Kundenservice", text: "Der Support antwortet sofort. Meistens führe ich Selbstgespräche." },
+    { size: "l", role: "Qualitätssicherung", text: "Geht was kaputt, trifft es zuerst meine eigene Buchhaltung." },
+  ],
+  [
+    { size: "m", role: "Marktforschung", text: "Hundert Prozent der befragten Gründer benutzen es selbst. Befragt wurde einer." },
+    { size: "s", role: "Einkauf", text: "Ich habe mir selbst ein Angebot gemacht. Kostenlos war okay." },
+    { size: "m", role: "Kundengewinnung", text: "Kunde Nummer zwei darfst gern du werden." },
+  ],
+] as const;
+---
+
+<section class="wall">
+  <h2>Geduldet von genau einem Gründer</h2>
+  <div class="wall-columns">
+    {wall.map((column) => (
+      <div>
+        {column.map(({ size, text, role }) => (
+          <div class="tilt" data-size={size}><Quote text={text} role={role} /></div>
+        ))}
+      </div>
+    ))}
+  </div>
+</section>
+
+<style>
+  .wall { padding-top: 110px; }
+
+  .wall h2 {
+    width: min(100%, 11em);
+    margin-left: 8%;
+    font-size: clamp(40px, 6.4vw, 94px);
+    line-height: 0.96;
+  }
+
+  .wall-columns {
+    display: grid;
+    grid-template-columns: 1.1fr 1.25fr 1fr 0.95fr;
+    gap: 40px;
+    margin-top: 48px;
+  }
+
+  .wall-columns > div { display: grid; align-content: start; gap: 52px; }
+  .wall-columns > :nth-child(1) { margin-top: 40px; }
+  .wall-columns > :nth-child(2) { margin-top: 72px; }
+  .wall-columns > :nth-child(3) { margin-top: 0; }
+  .wall-columns > :nth-child(4) { margin-top: -56px; }
+
+  .wall [data-size="s"] { --quote-size: 14px; margin-left: 18%; }
+  .wall [data-size="m"] { --quote-size: 17px; --quote-leading: 1.35; }
+  .wall [data-size="l"] { --quote-size: 30px; --quote-leading: 1.12; }
+  .wall [data-size]:nth-child(1) { --r: 1.5deg; }
+  .wall [data-size]:nth-child(2) { --r: -2deg; }
+  .wall [data-size]:nth-child(3) { --r: 1deg; }
+
+  @media (max-width: 1080px) {
+    .wall { padding-top: 110px; }
+    .wall h2 { margin-left: 0; }
+    .wall-columns { grid-template-columns: 1fr 1fr; }
+    .wall-columns > :nth-child(n) { margin-top: 0; }
+    .wall-columns > :nth-child(even) { margin-top: 64px; }
+  }
+
+  @media (max-width: 560px) {
+    .wall-columns { grid-template-columns: 1fr; gap: 36px; }
+    .wall-columns > :nth-child(n) { margin-top: 0; gap: 36px; }
+    .wall-columns > :nth-child(even) { padding-left: 12%; }
+    .wall-columns > :nth-child(odd) { padding-right: 10%; }
+    /* Two quotes per column are enough on a phone. */
+    .wall-columns > :nth-child(n) > :nth-child(n + 3) { display: none; }
+  }
+</style>

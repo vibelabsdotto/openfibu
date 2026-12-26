@@ -1,0 +1,537 @@
+---
+import "@fontsource-variable/inter";
+import { getPosts } from "@/lib/blog";
+import { openPanelInit, openPanelScript } from "@/lib/openpanel";
+import { type JsonLd, absoluteUrl, jsonLdGraph, organizationJsonLd, pageUrl, websiteJsonLd } from "@/lib/seo";
+import { DEFAULT_DESCRIPTION, DEFAULT_TITLE, GITHUB_URL, SITE_NAME } from "@/lib/site";
+
+interface Props {
+  title?: string;
+  /** Shorter title for link previews. */
+  socialTitle?: string;
+  description?: string;
+  pageClass?: string;
+  /** Page-specific schema.org nodes. Organization and WebSite are always included. */
+  jsonLd?: ReadonlyArray<JsonLd>;
+  noindex?: boolean;
+  ogType?: "website" | "article";
+  /** Path under `public` or an absolute URL. Without one the page uses the shared card. */
+  image?: string | undefined;
+}
+
+const {
+  title = DEFAULT_TITLE,
+  socialTitle = title,
+  description = DEFAULT_DESCRIPTION,
+  pageClass,
+  jsonLd = [],
+  noindex = false,
+  ogType = "website",
+  image,
+} = Astro.props;
+
+const url = pageUrl(Astro.url.pathname);
+// The query changes with the picture, because link previews keep it by address.
+const socialImage = image ? absoluteUrl(image) : absoluteUrl("/opengraph-image?v=3");
+const structuredData = jsonLdGraph([organizationJsonLd(), websiteJsonLd(), ...jsonLd]);
+// Without a published post, a link to the blog leads to an empty page.
+const hasPosts = (await getPosts()).length > 0;
+const clientId = import.meta.env.OPENPANEL_CLIENT_ID;
+---
+
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script is:inline>
+      document.documentElement.classList.add("js");
+    </script>
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <meta name="theme-color" content="#000000" />
+    {noindex ? <meta name="robots" content="noindex" /> : <link rel="canonical" href={url} />}
+    <meta property="og:type" content={ogType} />
+    <meta property="og:site_name" content={SITE_NAME} />
+    <meta property="og:locale" content="de_DE" />
+    <meta property="og:url" content={url} />
+    <meta property="og:title" content={socialTitle} />
+    <meta property="og:description" content={description} />
+    <meta property="og:image" content={socialImage} />
+    {!image && (
+      <>
+        <meta property="og:image:type" content="image/png" />
+        <meta property="og:image:width" content="1200" />
+        <meta property="og:image:height" content="630" />
+        <meta property="og:image:alt" content="OpenFibu. Gib deine Buchhaltung deinem Agenten." />
+      </>
+    )}
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={socialTitle} />
+    <meta name="twitter:description" content={description} />
+    <meta name="twitter:image" content={socialImage} />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="sitemap" type="application/xml" href="/sitemap.xml" />
+    <link rel="alternate" type="application/rss+xml" title="OpenFibu-Blog" href="/blog/rss.xml" />
+    <slot name="head" />
+    <script is:inline type="application/ld+json" set:html={structuredData} />
+  </head>
+  <body>
+    <div class:list={["page", pageClass]}>
+      <a class="skip-link" href="#inhalt">Zum Inhalt</a>
+      <nav class="nav" aria-label="Hauptnavigation">
+        <div class="nav-inner">
+          <a href="/" class="nav-brand" aria-label="OpenFibu, Startseite">
+            <img src="/icon.svg" alt="" width="24" height="24" />
+            <span>OpenFibu</span>
+          </a>
+          <div class="nav-right">
+            <a class="nav-link" href="/docs">Docs</a>
+            {hasPosts && <a class="nav-link" href="/blog">Blog</a>}
+            <a class="nav-link" href="/installieren" data-track="cta_click" data-placement="nav">Installieren</a>
+            <a
+              class="nav-stars"
+              href={GITHUB_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-track="cta_click"
+              data-placement="nav"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M12 2.3l2.9 5.88 6.49.94-4.7 4.58 1.11 6.47L12 17.12l-5.8 3.05 1.11-6.47-4.7-4.58 6.49-.94L12 2.3z"/>
+              </svg>
+              <span>Stern auf <strong>GitHub</strong></span>
+            </a>
+          </div>
+        </div>
+      </nav>
+
+      <main class="main" id="inhalt" tabindex="-1">
+        <slot />
+      </main>
+
+      <footer class="footer">
+        <div class="footer-inner">
+          <div class="footer-brand">
+            <img src="/icon.svg" alt="" width="20" height="20" loading="lazy" />
+            <span>&copy; {new Date().getFullYear()} VibeLabs · MIT-Lizenz</span>
+          </div>
+          <nav class="footer-links" aria-label="Fußzeile">
+            <a href={GITHUB_URL} target="_blank" rel="noopener noreferrer" data-track="cta_click" data-placement="footer">GitHub</a>
+            <a href="/docs">Docs</a>
+            {hasPosts && <a href="/blog">Blog</a>}
+            <a href="/installieren">Installieren</a>
+            <a href="/euer-einzelunternehmen-gbr">EÜR</a>
+            <a href="/jahresabschluss-ug-gmbh">UG und GmbH</a>
+            <a href="/buchhaltung-verein">Vereine</a>
+            <a href="https://vibelabs.to/de/imprint">Impressum</a>
+            <a href="https://vibelabs.to/de/privacy#openfibu">Datenschutz</a>
+            <a href="https://vibelabs.to/privacy#openfibu" hreflang="en" lang="en">Privacy</a>
+          </nav>
+        </div>
+      </footer>
+    </div>
+
+    <script>
+      const nav = document.querySelector(".nav");
+      const onScroll = () => nav?.classList.toggle("is-scrolled", window.scrollY > 12);
+      window.addEventListener("scroll", onScroll, { passive: true });
+      onScroll();
+    </script>
+    {clientId && (
+      <>
+        <script is:inline set:html={openPanelInit(clientId)} />
+        <script is:inline src={openPanelScript} defer />
+      </>
+    )}
+  </body>
+</html>
+
+<style is:global>
+  :root {
+    --bg: #000;
+    --bg-elev: #0a0a0a;
+    --bg-card: #0d0d0d;
+    --fg: #f5f5f5;
+    --fg-muted: #a3a3a3;
+    --fg-dim: #737373;
+    --fg-faint: #525252;
+    --border: rgba(255, 255, 255, 0.08);
+    --border-strong: rgba(255, 255, 255, 0.14);
+    --accent-h: 264;
+    --accent: oklch(0.68 0.17 var(--accent-h));
+    --ok: oklch(0.72 0.16 150);
+    --warn: oklch(0.76 0.15 75);
+    --font-sans: -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif;
+    --font-mono: ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+    --radius: 12px;
+    --radius-sm: 8px;
+    --radius-lg: 16px;
+  }
+
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
+
+  html {
+    color-scheme: dark;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    background: var(--bg);
+    color: var(--fg);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    min-height: 100vh;
+    overflow-x: hidden;
+    line-height: 1.5;
+  }
+
+  a {
+    color: inherit;
+    text-decoration: none;
+  }
+
+  button {
+    font-family: inherit;
+    cursor: pointer;
+    border: 0;
+    background: none;
+    color: inherit;
+  }
+
+  img,
+  svg {
+    display: block;
+    max-width: 100%;
+  }
+
+  .eyebrow {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--fg-dim);
+    font-weight: 500;
+  }
+
+  .display {
+    font-weight: 600;
+    letter-spacing: -0.03em;
+    line-height: 1.05;
+  }
+
+  .container {
+    width: 100%;
+    max-width: 1240px;
+    margin: 0 auto;
+    padding: 0 32px;
+  }
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    font-weight: 500;
+    font-size: 14px;
+    padding: 10px 18px;
+    border-radius: 8px;
+    transition: transform 0.18s ease, background 0.18s ease,
+      border-color 0.18s ease, color 0.18s ease;
+    white-space: nowrap;
+  }
+
+  .btn-primary {
+    background: oklch(0.571 0.21 264);
+    color: #fff;
+    font-weight: 600;
+  }
+
+  .btn-primary:hover {
+    transform: translateY(-1px);
+    background: oklch(0.62 0.2 264);
+  }
+
+  .btn-primary:active {
+    transform: translateY(0);
+  }
+
+  .btn-ghost {
+    color: var(--fg-muted);
+    border: 1px solid var(--border);
+    background: transparent;
+  }
+
+  .btn-ghost:hover {
+    color: var(--fg);
+    border-color: var(--border-strong);
+    background: rgba(255, 255, 255, 0.02);
+  }
+
+  .btn-lg {
+    padding: 14px 22px;
+    font-size: 15px;
+    border-radius: 10px;
+  }
+
+  .tile {
+    position: relative;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--bg-card);
+    overflow: hidden;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+
+  .skip-link {
+    position: absolute;
+    top: 12px;
+    left: 12px;
+    z-index: 60;
+    padding: 10px 14px;
+    border-radius: 8px;
+    background: var(--bg-card);
+    translate: 0 -200%;
+  }
+
+  .skip-link:focus {
+    translate: none;
+  }
+
+  /* Page-load sequence: [data-rise] plays once with delay --d. */
+  @keyframes rise {
+    from { opacity: 0; transform: translateY(16px); }
+    to { opacity: 1; transform: none; }
+  }
+  [data-rise] {
+    animation: rise 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+    animation-delay: var(--d, 0ms);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    [data-rise] { animation: none; }
+  }
+</style>
+
+<style>
+  .page {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    overflow-x: clip;
+  }
+
+  .nav {
+    position: sticky;
+    top: 0;
+    z-index: 50;
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    background: color-mix(in srgb, var(--bg) 75%, transparent);
+    border-bottom: 1px solid transparent;
+    transition: border-color 0.3s ease;
+  }
+
+  .nav.is-scrolled {
+    border-bottom-color: var(--border);
+  }
+
+  .nav-inner {
+    max-width: 1240px;
+    margin: 0 auto;
+    padding: 12px 32px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 24px;
+  }
+
+  .nav-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    color: var(--fg);
+    font-size: 16px;
+    font-weight: 600;
+    letter-spacing: -0.03em;
+    line-height: 1;
+  }
+
+  .nav-brand img {
+    width: 24px;
+    height: 24px;
+    flex: none;
+  }
+
+  .nav-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .nav-link {
+    padding: 0 10px;
+    color: var(--fg-muted);
+    font-size: 13px;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
+    transition: color 0.18s ease;
+  }
+
+  .nav-link:hover {
+    color: var(--fg);
+  }
+
+  .nav-stars {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 36px;
+    padding: 0 10px;
+    color: var(--fg-muted);
+    font-size: 13px;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
+    transition: color 0.18s ease;
+  }
+
+  .nav-stars:hover {
+    color: var(--fg);
+  }
+
+  .nav-stars strong {
+    color: var(--fg);
+    font-weight: 600;
+  }
+
+  .nav-stars svg {
+    color: var(--warn);
+    flex-shrink: 0;
+  }
+
+  .main {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .footer {
+    margin-top: auto;
+    border-top: 1px solid var(--border);
+    padding: 40px 0 32px;
+  }
+
+  .footer-inner {
+    max-width: 1240px;
+    margin: 0 auto;
+    padding: 0 32px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 24px;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .footer-brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 13px;
+    color: var(--fg-dim);
+  }
+
+  .footer-brand img {
+    width: 20px;
+    height: 20px;
+    border-radius: 4px;
+  }
+
+  .footer-links {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 20px;
+  }
+
+  .footer-links a {
+    font-size: 13px;
+    color: var(--fg-muted);
+    transition: color 0.2s ease;
+  }
+
+  .footer-links a:hover {
+    color: var(--fg);
+  }
+
+  @media (max-width: 820px) {
+    .nav-inner,
+    .footer-inner {
+      padding-left: 20px;
+      padding-right: 20px;
+    }
+
+    .nav-inner {
+      gap: 8px;
+    }
+
+    .nav-right {
+      gap: 0;
+    }
+
+    .nav-link,
+    .nav-stars {
+      padding: 0 5px;
+      line-height: 34px;
+    }
+
+    .footer {
+      padding-bottom: max(32px, env(safe-area-inset-bottom));
+    }
+
+    .footer-inner {
+      align-items: flex-start;
+      flex-direction: column;
+      gap: 28px;
+    }
+
+    .footer-links {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      width: 100%;
+      gap: 14px 20px;
+      justify-content: initial;
+    }
+  }
+
+  @media (max-width: 600px) {
+    .nav-stars {
+      display: none;
+    }
+  }
+
+  @media (max-width: 420px) {
+    .nav-inner {
+      padding-inline: 12px;
+    }
+
+    .nav-link {
+      font-size: 12px;
+    }
+  }
+
+  @media (max-width: 340px) {
+    .nav-brand span {
+      display: none;
+    }
+  }
+</style>

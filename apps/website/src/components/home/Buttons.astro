@@ -1,0 +1,90 @@
+---
+import { GITHUB_URL } from "@/lib/site";
+import GithubMark from "./GithubMark.astro";
+
+interface Props {
+  placement: string;
+  /** Adds the link to the source code as the last button. */
+  withSource?: boolean;
+}
+
+const { placement, withSource = false } = Astro.props;
+---
+
+<div class="dl">
+  <a class="dl-btn dl-btn--main" href="/installieren" data-track="cta_click" data-placement={placement}>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10.5l5 5 5-5M4 20.5h16" /></svg>
+    OpenFibu installieren
+  </a>
+  <a class="dl-btn" href="/docs">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6.5C10 5 7 4.5 3.5 4.5v14c3.5 0 6.5.5 8.5 2 2-1.5 5-2 8.5-2v-14c-3.5 0-6.5.5-8.5 2ZM12 6.5v14" /></svg>
+    Docs
+  </a>
+  <a class="dl-btn" href="/docs/agent-verbinden">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7l5 5-5 5M12 18h8" /></svg>
+    Agent verbinden
+  </a>
+  {withSource && (
+    <a class="dl-btn dl-btn--source" href={GITHUB_URL} target="_blank" rel="noopener noreferrer" data-track="cta_click" data-placement={placement}>
+      <GithubMark />
+      Klau unseren Code
+    </a>
+  )}
+</div>
+
+<style>
+  .dl {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .dl-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 9px;
+    height: 48px;
+    padding: 0 18px;
+    border-radius: 10px;
+    border: 1px solid var(--border-strong);
+    font-size: 15px;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
+    transition: background 0.16s ease, border-color 0.16s ease;
+  }
+
+  .dl-btn:hover {
+    background: rgba(255, 255, 255, 0.06);
+    border-color: rgba(255, 255, 255, 0.24);
+  }
+
+  .dl-btn--main {
+    background: oklch(0.571 0.21 264);
+    border-color: transparent;
+    color: #fff;
+    font-weight: 600;
+  }
+
+  .dl-btn--main:hover {
+    background: oklch(0.62 0.2 264);
+    border-color: transparent;
+  }
+
+  .dl-btn :global(svg) {
+    width: 16px;
+    height: 16px;
+    flex: none;
+  }
+
+  @media (max-width: 480px) {
+    .dl {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      width: 100%;
+    }
+
+    .dl-btn--main, .dl-btn--source { grid-column: 1 / -1; }
+  }
+</style>

@@ -191,12 +191,15 @@ Einrichtung in [MCP.md](MCP.md). Zugang: API-Token oder verbundene App.
 
 ## Website (`apps/website`, Paket `@openfibu/website`)
 
-Eigenständig, nicht Teil der Root-Gates. Build: `npm run build --workspace apps/website`.
+Eigenständig, nicht Teil der Root-Gates. Build: `npm run build --workspace apps/website`, baut das Handbuch aus `apps/docs` mit.
 
 | Feature | Ort | Zugang | Abnahmekriterium |
 | --- | --- | --- | --- |
-| Landingpage | `/`, `src/app/page.tsx` | offen | Seite lädt; Anker `#monat` und Link auf `/blog` funktionieren |
-| Blog-Liste, Beitrag, RSS | `/blog`, `/blog/[slug]`, `/blog/rss.xml`, `content/blog/` | offen | Liste zeigt Beiträge; Beitrag rendert; RSS liefert gültiges XML |
+| Landingpage | `/`, `src/pages/index.astro` | offen | Seite lädt ohne Konsolenfehler und ohne seitliches Scrollen; der Ablauf „Du schreibst einen Satz“ und die Screens auf den Handys erscheinen beim Scrollen |
+| Installieren | `/installieren` | offen | Fünf Befehle stimmen mit `docs/SELF-HOSTING.md` überein und lassen sich kopieren |
+| Rechtsformen | `/euer-einzelunternehmen-gbr`, `/jahresabschluss-ug-gmbh`, `/buchhaltung-verein`, `src/lib/legal-forms.ts` | offen | Jede Seite lädt und verlinkt die beiden anderen |
+| Blog-Liste, Beitrag, RSS | `/blog`, `/blog/[slug]`, `/blog/rss.xml`, `content/blog/` | offen | Liste zeigt Beiträge; Beitrag rendert; RSS liefert gültiges XML; das Menü nennt den Blog erst ab dem ersten Beitrag |
+| Handbuch | `/docs`, `docs/user/`, `apps/docs` | offen | Jede Seite aus dem Inhaltsverzeichnis lädt; Suche findet „Beleg“; unter `/docs/<seite>.md` liegt der Markdown-Text |
 
 ## Legacy
 

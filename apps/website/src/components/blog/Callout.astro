@@ -1,0 +1,13 @@
+---
+interface Props {
+  title?: string;
+  type?: "note" | "tip" | "warning";
+}
+
+const { title, type = "note" } = Astro.props;
+---
+
+<aside class="vb-callout" data-type={type}>
+  {title && <p class="vb-callout-title">{title}</p>}
+  <slot />
+</aside>

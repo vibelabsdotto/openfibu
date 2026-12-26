@@ -11,7 +11,7 @@
 <p align="center">
   <a href="#installieren"><strong>Installieren</strong></a> ·
   <a href="https://openfibu.io">Website</a> ·
-  <a href="./docs/README.md">Doku</a> ·
+  <a href="https://openfibu.io/docs">Handbuch</a> ·
   <a href="./apps/cli/README.md">CLI</a> ·
   <a href="https://github.com/vibelabsdotto/openfibu/discussions">Diskussionen</a>
 </p>
@@ -34,7 +34,7 @@ Er arbeitet über MCP, die CLI oder die API. Es geht also mit ChatGPT, Claude, C
 - **Belege.** Original hochladen, unverändert archivieren, mit Umsatz und Buchung verknüpfen.
 - **Ein Abruf für alle Konten.** Direkt bei deiner Bank über FinTS oder Vivid, sonst als Kontoauszug. Doppelte Umsätze erkennt OpenFibu.
 - **Richtige Buchführung.** Journal nach SKR04, Anlagen mit Abschreibung, Monatssperre. Korrigiert wird per Storno, nicht durch Überschreiben.
-- **Steuern.** EÜR, Umsatzsteuer-Voranmeldung als ELSTER-XML zum Import und Zusammenfassende Meldung.
+- **Steuern.** EÜR, Umsatzsteuer-Voranmeldung und Zusammenfassende Meldung. Die Voranmeldung gibt es für Sachsen auch als Datei zum Import in ELSTER.
 - **Jahresabschluss.** Schritt für Schritt nach deiner Rechtsform, mit Bilanz und GuV oder EÜR, Unterlagen als PDF und der Datei für die E-Bilanz.
 - **MCP-Server.** Eingebaut unter `/mcp`. Lesen, Entwürfe und Verbindliches sind getrennte Werkzeuge, damit dein Agent vor dem Festschreiben fragt.
 - **Agent-CLI.** Jeder Befehl kann JSON ausgeben. Tokens lassen sich auf Lesen beschränken und laufen ab.
@@ -111,6 +111,7 @@ OpenFibu ersetzt keine Steuerberatung, und von allein reicht es nichts ein. Eine
 
 ## Doku
 
+- [Handbuch](https://openfibu.io/docs): alles für den Alltag
 - [Selbst hosten](docs/SELF-HOSTING.md)
 - [Verwenden und betreiben](docs/USAGE.md)
 - [Bankabruf über FinTS](docs/BANKING-FINTS.md)
@@ -127,7 +128,8 @@ Die ganze Liste steht in [docs/README.md](docs/README.md).
 | `apps/web` | Web-App (TanStack Start, React, Tailwind CSS) |
 | `apps/api` | API (NestJS, PostgreSQL, Drizzle, Better Auth) |
 | `apps/cli` | CLI `openfibu` ohne Abhängigkeiten |
-| `apps/website` | Website und Blog (TanStack Start) |
+| `apps/website` | Website und Blog (Astro) |
+| `apps/docs` | Handbuch auf openfibu.io/docs (Blume), Texte in `docs/user` |
 
 ### Lokal starten
 

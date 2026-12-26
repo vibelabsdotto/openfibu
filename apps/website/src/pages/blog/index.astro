@@ -1,0 +1,37 @@
+---
+import "@/styles/blog.css";
+import Layout from "@/layouts/Layout.astro";
+import { blogDescription, formatDate, getPosts, postPath } from "@/lib/blog";
+
+const posts = await getPosts();
+---
+
+<Layout title="Blog | OpenFibu" socialTitle="Blog" description={blogDescription}>
+  <div class="vb-root vb-index">
+    <header class="vb-header">
+      <h1 class="vb-title">Blog</h1>
+      <p class="vb-description">{blogDescription}</p>
+    </header>
+    {posts.length ? (
+      <ul class="vb-list">
+        {posts.map((post) => (
+          <li class="vb-item">
+            <a href={postPath(post)}>
+              <time datetime={post.data.date}>{formatDate(post.data.date)}</time>
+              <div>
+                <span class="vb-item-title">
+                  {post.data.title}
+                  {post.data.draft && <span class="vb-badge">Entwurf</span>}
+                </span>
+                {post.data.description && <p class="vb-item-desc">{post.data.description}</p>}
+              </div>
+            </a>
+          </li>
+        ))}
+      </ul>
+    ) : (
+      <p class="vb-empty">Noch keine Beiträge.</p>
+    )}
+    <footer class="vb-footer"><a href="/blog/rss.xml">RSS</a></footer>
+  </div>
+</Layout>

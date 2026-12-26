@@ -2,3 +2,4 @@ User-Agent: *
 Allow: /
 
 Sitemap: https://openfibu.io/sitemap.xml
+Sitemap: https://openfibu.io/docs/sitemap.xml
