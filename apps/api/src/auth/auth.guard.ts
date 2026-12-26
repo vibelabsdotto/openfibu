@@ -10,6 +10,7 @@ import { PATH_METADATA } from '@nestjs/common/constants';
 import { assertTenantContext } from '../common/tenant';
 import { IS_PUBLIC_KEY } from './auth.decorator';
 import { AuthService } from './auth.service';
+import { internalCaller } from './internal-call';
 import type { AuthenticatedRequest } from './auth.types';
 import {
   AuthRateLimiter,
@@ -43,20 +44,7 @@ export class AuthGuard implements CanActivate {
 
     const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
 
-    // P2-01: Limiter VOR dem DB-Lookup — Identitäts-Key (SHA-256 des
-    // präsentierten Tokens) plus IP-Flutzähler (fängt Random-Token-Flut).
-    const bearer = String(request.headers?.['authorization'] ?? '').replace(
-      /^Bearer\s+/i,
-      '',
-    );
-    const key = authRateLimitKey(request, {
-      bearer,
-      cookieHeader: String(request.headers?.['cookie'] ?? ''),
-    });
-    const floodKey = authRateLimitIpKey(request);
-    const complete = this.limiter.reserve(key, floodKey);
-    const auth = await this.auth.authenticate(request);
-    complete(Boolean(auth));
+    const auth = internalCaller(request) ?? (await this.authenticate(request));
     if (!auth) throw new UnauthorizedException('unauthorized');
     assertTenantContext(auth);
     const route = Reflect.getMetadata(PATH_METADATA, context.getClass()) as
@@ -81,5 +69,22 @@ export class AuthGuard implements CanActivate {
     }
     request.auth = auth;
     return true;
+  }
+
+  private async authenticate(request: AuthenticatedRequest) {
+    // P2-01: Limiter VOR dem DB-Lookup — Identitäts-Key (SHA-256 des
+    // präsentierten Tokens) plus IP-Flutzähler (fängt Random-Token-Flut).
+    const bearer = String(request.headers?.['authorization'] ?? '').replace(
+      /^Bearer\s+/i,
+      '',
+    );
+    const key = authRateLimitKey(request, {
+      bearer,
+      cookieHeader: String(request.headers?.['cookie'] ?? ''),
+    });
+    const complete = this.limiter.reserve(key, authRateLimitIpKey(request));
+    const auth = await this.auth.authenticate(request);
+    complete(Boolean(auth));
+    return auth;
   }
 }

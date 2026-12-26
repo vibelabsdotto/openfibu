@@ -35,6 +35,7 @@ import { readList, useResourceQuery, type ResourceQuery } from "@/lib/resources"
 import { useSession } from "@/lib/use-session"
 import { readAuthSession } from "@/lib/sign-in"
 import { formatDate, formatDateTime } from "@/lib/format"
+import { DEFAULT_LEVEL, LEVELS, levelOf, type Level } from "@/lib/access-levels"
 
 type TokenMeta = {
   id: string
@@ -47,6 +48,8 @@ type TokenMeta = {
   expired: boolean
   revokedAt: string | null
   lastUsedAt: string | null
+  /** Connected over /mcp by signing in; there is no token to copy. */
+  app: boolean
 }
 
 function validDate(value: unknown): string | null {
@@ -57,19 +60,6 @@ const shortDate = formatDate
 
 const SCOPES = ["read", "write", "admin"] as const
 const SCOPE_LABELS = { read: "Lesen", write: "Schreiben", admin: "Verwalten" }
-
-// The API keeps its scope arrays. The form offers three fixed levels that map onto them.
-const LEVELS = [
-  { value: "read", title: "Nur lesen", description: "Daten abrufen und auswerten, nichts ändern.", scopes: ["read"] },
-  { value: "write", title: "Lesen und buchen", description: "Für Agents: Belege, Rechnungen, Umsätze und Buchungen bearbeiten.", scopes: ["read", "write"] },
-  { value: "admin", title: "Voller Zugriff", description: "Zusätzlich Monate sperren, exportieren sowie Benutzer, Einladungen und Tokens verwalten. Nur für Inhaber.", scopes: ["read", "write", "admin"] },
-] as const
-type Level = (typeof LEVELS)[number]["value"]
-const DEFAULT_LEVEL: Level = "write"
-
-function levelOf(scopes: string[]): (typeof LEVELS)[number] | null {
-  return LEVELS.find((level) => level.scopes.length === scopes.length && level.scopes.every((scope) => scopes.includes(scope))) ?? null
-}
 
 const noSubscription = () => () => {}
 
@@ -94,6 +84,7 @@ function parseTokenSession(value: unknown): TokenSession | null {
 
 function expiryLabel(token: TokenMeta): string {
   if (token.revokedAt) return `widerrufen am ${shortDate(token.revokedAt)}`
+  if (token.app) return "bleibt verbunden"
   if (token.expiresAt === null) return "läuft nicht ab"
   if (token.expiresAt === undefined) return "Ablauf unbekannt"
   const date = shortDate(token.expiresAt)
@@ -121,6 +112,7 @@ function parseTokens(result: unknown, now: number): TokenMeta[] {
       expired: typeof expiresAt === "string" && Date.parse(expiresAt) <= now,
       revokedAt: validDate(entry.revokedAt),
       lastUsedAt: validDate(entry.lastUsedAt),
+      app: entry.app === true,
     })
   }
   return list
@@ -165,8 +157,8 @@ function TokenSection({ action, children, className, ...props }: React.Component
     <section id="api-tokens" aria-labelledby="api-tokens-title" className={cn("flex min-w-0 scroll-mt-6 flex-col gap-4", className)} {...props}>
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 flex-col gap-1">
-          <h2 id="api-tokens-title" className="text-lg font-semibold">API-Tokens</h2>
-          <p className="text-sm text-muted-foreground">Damit melden sich die CLI <code className="font-mono text-xs">openfibu</code> und dein Agent an.</p>
+          <h2 id="api-tokens-title" className="text-lg font-semibold">Agents und API-Tokens</h2>
+          <p className="text-sm text-muted-foreground">Verbinde ChatGPT, Claude oder die CLI <code className="font-mono text-xs">openfibu</code> mit deiner Buchhaltung.</p>
         </div>
         {action}
       </header>
@@ -270,14 +262,14 @@ function TokenSettingsForm({ identity, className, ...props }: React.ComponentPro
         cache: "no-store",
       })
       if (!response.ok) {
-        setRevokeError("Der Token ließ sich nicht widerrufen. Lade die Seite neu und prüfe die Liste.")
+        setRevokeError("Der Zugriff ließ sich nicht beenden. Lade die Seite neu und prüfe die Liste.")
         return
       }
       setConfirm(null)
       setRevision((v) => v + 1)
-      toast.add({ title: `„${token.name}“ widerrufen`, type: "success", timeout: 4000 })
+      toast.add({ title: `„${token.name}“ ${token.app ? "getrennt" : "widerrufen"}`, type: "success", timeout: 4000 })
     } catch {
-      setRevokeError("Der Token ließ sich nicht widerrufen. Prüfe deine Verbindung und versuche es noch einmal.")
+      setRevokeError("Der Zugriff ließ sich nicht beenden. Prüfe deine Verbindung und versuche es noch einmal.")
     } finally {
       setRevoking(false)
     }
@@ -297,6 +289,13 @@ function TokenSettingsForm({ identity, className, ...props }: React.ComponentPro
         </Button>
       }
     >
+      <Field>
+        <FieldLabel htmlFor="mcp-address">MCP-Adresse</FieldLabel>
+        <CopyField id="mcp-address" value={`${origin}/mcp`} label="MCP-Adresse" />
+        <FieldDescription>
+          Trage sie in ChatGPT oder Claude als eigenen Connector ein. Du meldest dich hier an und wählst, was die App darf. Programme ohne Anmeldung nutzen einen Token.
+        </FieldDescription>
+      </Field>
       {loadError && (
         <Alert variant="destructive">
           <AlertDescription className="flex flex-wrap items-center gap-3">
@@ -316,8 +315,8 @@ function TokenSettingsForm({ identity, className, ...props }: React.ComponentPro
           <Empty className="border border-dashed">
             <EmptyHeader>
               <EmptyMedia variant="icon"><KeyRoundIcon /></EmptyMedia>
-              <EmptyTitle>Noch keine Tokens</EmptyTitle>
-              <EmptyDescription>Erstelle einen Token, damit sich dein Agent mit <code className="font-mono">openfibu auth login</code> anmelden kann.</EmptyDescription>
+              <EmptyTitle>Noch nichts verbunden</EmptyTitle>
+              <EmptyDescription>Verbinde eine App über die MCP-Adresse oder erstelle einen Token für <code className="font-mono">openfibu auth login</code>.</EmptyDescription>
             </EmptyHeader>
           </Empty>
         )
@@ -329,15 +328,15 @@ function TokenSettingsForm({ identity, className, ...props }: React.ComponentPro
             <Empty className="border border-dashed">
               <EmptyHeader>
                 <EmptyMedia variant="icon"><KeyRoundIcon /></EmptyMedia>
-                <EmptyTitle>Kein aktiver Token</EmptyTitle>
-                <EmptyDescription>Erstelle einen neuen Token, damit sich dein Agent wieder anmelden kann.</EmptyDescription>
+                <EmptyTitle>Kein aktiver Zugriff</EmptyTitle>
+                <EmptyDescription>Verbinde deine App neu oder erstelle einen neuen Token.</EmptyDescription>
               </EmptyHeader>
             </Empty>
           )}
           {inactive.length > 0 && (
             <Collapsible>
               <CollapsibleTrigger render={<Button variant="ghost" size="sm" className="group/trigger -ml-2.5" />}>
-                {inactive.length === 1 ? "1 abgelaufener oder widerrufener Token" : `${inactive.length} abgelaufene oder widerrufene Tokens`}
+                {inactive.length === 1 ? "1 beendeter Zugriff" : `${inactive.length} beendete Zugriffe`}
                 <ChevronDownIcon data-icon="inline-end" className="transition-transform group-data-[panel-open]/trigger:rotate-180" />
               </CollapsibleTrigger>
               <CollapsibleContent className="pt-2">
@@ -456,9 +455,11 @@ function TokenSettingsForm({ identity, className, ...props }: React.ComponentPro
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>„{confirm?.name}“ widerrufen?</AlertDialogTitle>
+            <AlertDialogTitle>„{confirm?.name}“ {confirm?.app ? "trennen" : "widerrufen"}?</AlertDialogTitle>
             <AlertDialogDescription>
-              Agents und Skripte mit diesem Token verlieren sofort den Zugriff. Das lässt sich nicht rückgängig machen.
+              {confirm?.app
+                ? "Die App verliert sofort den Zugriff. Du kannst sie später neu verbinden."
+                : "Agents und Skripte mit diesem Token verlieren sofort den Zugriff. Das lässt sich nicht rückgängig machen."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           {revokeError && <Alert variant="destructive"><AlertDescription>{revokeError}</AlertDescription></Alert>}
@@ -466,7 +467,7 @@ function TokenSettingsForm({ identity, className, ...props }: React.ComponentPro
             <AlertDialogCancel disabled={revoking}>Abbrechen</AlertDialogCancel>
             <AlertDialogAction variant="destructive" disabled={revoking} onClick={() => { if (confirm) void handleRevoke(confirm) }}>
               {revoking && <Spinner data-icon="inline-start" aria-hidden />}
-              Token widerrufen
+              {confirm?.app ? "App trennen" : "Token widerrufen"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -488,6 +489,7 @@ function TokenList({ tokens, onRevoke }: { tokens: TokenMeta[]; onRevoke: (token
               </ItemTitle>
               <ItemDescription className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <span className="flex flex-wrap gap-1">
+                  {token.app && <Badge variant="outline">App</Badge>}
                   {token.scopes ? (
                     levelOf(token.scopes)
                       ? <Badge variant="secondary">{levelOf(token.scopes)?.title}</Badge>
@@ -502,7 +504,7 @@ function TokenList({ tokens, onRevoke }: { tokens: TokenMeta[]; onRevoke: (token
             {!token.revokedAt && (
               <ItemActions>
                 <Button variant="outline" size="sm" onClick={() => onRevoke(token)}>
-                  Widerrufen
+                  {token.app ? "Trennen" : "Widerrufen"}
                 </Button>
               </ItemActions>
             )}

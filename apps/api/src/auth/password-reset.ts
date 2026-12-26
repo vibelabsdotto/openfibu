@@ -8,6 +8,7 @@ import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { writeAudit } from '../common/audit';
 import { runWithTenant } from '../common/tenant';
 import type { databaseSchema } from '../database/schema';
+import { forgetApps } from './connected-apps';
 
 const PREFIX = 'reset-password:';
 
@@ -96,6 +97,7 @@ export function atomicPasswordReset(
         const revoked = await tx.execute(
           sql`update api_tokens set revoked_at = now() where owner_user_id = ${user.id} and revoked_at is null returning id`,
         );
+        await forgetApps(tx, user.id);
         const tenantId = user.tenant_id;
         const role = user.role;
         if (

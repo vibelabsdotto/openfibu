@@ -2,7 +2,7 @@
  * Gemeinsame Export-Infrastruktur für den GoBD-Z3-Export (`GET /v1/export/z3`):
  * Allowlist der Fach-Tabellen (fail-closed), Migrationsdateien, Originalbelege.
  *
- * Auth-Tabellen (user, session, account, verification, api_tokens) und die
+ * Auth-Tabellen (user, session, account, verification, api_tokens, OAuth) und die
  * Migration-Tracker werden strikt ausgeschlossen.
  */
 import { createHash } from 'node:crypto';
@@ -20,6 +20,17 @@ export const EXCLUDED_TABLES: ReadonlySet<string> = new Set([
   'account',
   'verification',
   'api_tokens',
+  // Keys, app registrations and grants of the OAuth login for /mcp.
+  'jwks',
+  'oauth_client',
+  'oauth_resource',
+  'oauth_client_resource',
+  'oauth_refresh_token',
+  'oauth_access_token',
+  'oauth_consent',
+  'oauth_client_assertion',
+  // Repeat protection of /mcp writes. The written records are exported.
+  'mcp_requests',
   // Encrypted FinTS login/PIN. Never exported; a restore requires re-entry.
   'bank_connection_credentials',
   // Registration admission is auth policy, not financial backup data. Restore

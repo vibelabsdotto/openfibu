@@ -1,4 +1,6 @@
 import express from 'express';
+import { createServer, get } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import supertest from 'supertest';
 import { ConfigService } from '@nestjs/config';
 import { toNodeHandler } from 'better-auth/node';
@@ -6,7 +8,7 @@ import { createAuth } from '../../auth/auth';
 import { AuthRateLimiter } from './auth-rate-limit';
 import { configureHttpSecurity } from './http-security';
 
-function server() {
+function application() {
   const app = express();
   const auth = createAuth(
     {} as never,
@@ -23,7 +25,22 @@ function server() {
     new AuthRateLimiter(),
   );
   app.post('/v1/action', (_req, res) => res.json({ ok: true }));
-  return supertest(app);
+  return app;
+}
+const server = () => supertest(application());
+/** Sends the path as written; other clients resolve "/../" first. */
+async function rawStatus(path: string) {
+  const listening = createServer(application()).listen(0, 'localhost');
+  await new Promise((resolve) => listening.once('listening', resolve));
+  const { port } = listening.address() as AddressInfo;
+  const status = await new Promise((resolve, reject) =>
+    get({ host: 'localhost', port, path, agent: false }, (res) => {
+      res.resume();
+      resolve(res.statusCode);
+    }).on('error', reject),
+  );
+  await new Promise((resolve) => listening.close(resolve));
+  return status;
 }
 describe('production middleware HTTP boundaries', () => {
   it('keeps the /api/auth prefix and security headers on the actual auth handler', async () => {
@@ -32,6 +49,12 @@ describe('production middleware HTTP boundaries', () => {
     expect(res.body).toMatchObject({ ok: true });
     expect(res.headers['x-powered-by']).toBeUndefined();
     expect(res.headers['x-content-type-options']).toBe('nosniff');
+  });
+  it('describes the login for /mcp and opens no other way to the auth handler', async () => {
+    const known = '/.well-known/oauth-protected-resource';
+    expect(await rawStatus(`${known}/mcp`)).toBe(200);
+    expect(await rawStatus(`${known}/../../api/auth/ok`)).toBe(404);
+    expect(await rawStatus(`${known}/%2e%2e/%2e%2e/api/auth/ok`)).toBe(404);
   });
   it('limits all unauthenticated auth-route attempts before the handler, ignoring spoofed XFF', async () => {
     const req = server();

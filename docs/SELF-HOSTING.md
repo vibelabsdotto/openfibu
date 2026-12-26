@@ -55,7 +55,9 @@ Lege zuerst deinen Zugang an. Solange es noch keinen Benutzer gibt, kann jeder, 
 
 Das Zertifikat holt und erneuert [Caddy](https://caddyserver.com) von selbst. Danach gilt nur noch die neue Adresse.
 
-Hast du schon einen eigenen Reverse Proxy, lass `COMPOSE_PROFILES` aus, setze nur `OPENFIBU_URL` und leite auf `127.0.0.1:3080` weiter. Der Proxy muss `X-Forwarded-For` selbst setzen und mitgeschickte Werte verwerfen.
+Hast du schon einen eigenen Reverse Proxy, lass `COMPOSE_PROFILES` aus, setze nur `OPENFIBU_URL` und leite auf `127.0.0.1:3080` weiter. Der Proxy muss `X-Forwarded-For` selbst setzen und mitgeschickte Werte verwerfen. Leite die ganze Adresse weiter, auch `/mcp` und `/.well-known/`, und lass Anfragen bis 15 MB zu.
+
+Mit HTTPS kannst du ChatGPT und Claude direkt verbinden: [Agents über MCP verbinden](MCP.md).
 
 ## Was ohne Zusatzdienste geht
 

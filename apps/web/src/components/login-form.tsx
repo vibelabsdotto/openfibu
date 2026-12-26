@@ -4,6 +4,7 @@ import { useRef, useState, type FormEvent } from "react"
 import Link from "@/lib/navigation"
 import { cn } from "cn"
 import { authClient } from "@/lib/auth-client"
+import { connectRequest } from "@/lib/connect-request"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Spinner } from "@/components/ui/spinner"
 
@@ -22,11 +23,17 @@ import {
 } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 
+function connectBody() {
+  const request = connectRequest(window.location.search)
+  return request ? { oauth_query: request } : {}
+}
+
 export function LoginForm({
   className,
   passwordReset = false,
+  connecting = false,
   ...props
-}: React.ComponentProps<"div"> & { passwordReset?: boolean }) {
+}: React.ComponentProps<"div"> & { passwordReset?: boolean; connecting?: boolean }) {
   const submitting = useRef(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -43,13 +50,21 @@ export function LoginForm({
       const result = await authClient.signIn.email({
         email: String(form.get("email") ?? "").trim(),
         password: String(form.get("password") ?? ""),
+        ...connectBody(),
       })
       if (result.error) {
         setError(result.error.status === 429
           ? "Zu viele Anmeldeversuche. Bitte warte einen Moment."
           : result.error.status >= 500
             ? "Anmeldung ist gerade nicht möglich. Bitte versuche es erneut."
-            : "E-Mail oder Passwort ist nicht korrekt.")
+            : (result.error as { error?: string }).error === "invalid_signature"
+              ? "Die Anfrage der App ist abgelaufen. Starte die Verbindung in der App neu."
+              : "E-Mail oder Passwort ist nicht korrekt.")
+        return
+      }
+      // An app waits for access: the API answers with its consent page.
+      if (result.data?.redirect && result.data.url) {
+        window.location.replace(result.data.url)
         return
       }
       if (!result.data?.user) throw new Error("Missing authenticated user")
@@ -68,7 +83,7 @@ export function LoginForm({
         <CardHeader>
           <CardTitle><h1>Anmelden</h1></CardTitle>
           <CardDescription>
-            Melde dich mit deinem OpenFibu-Konto an.
+            {connecting ? "Melde dich an, um eine App mit deiner Buchhaltung zu verbinden." : "Melde dich mit deinem OpenFibu-Konto an."}
           </CardDescription>
         </CardHeader>
         <CardContent>

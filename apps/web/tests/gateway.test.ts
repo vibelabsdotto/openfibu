@@ -54,6 +54,27 @@ it("does not follow or emit external redirects", async () => {
   const url = await setup((_, res) => res.writeHead(302, { Location: "//example.invalid" }).end())
   expect((await fetch(url + "/api/auth/test", { redirect: "manual" })).status).toBe(502)
 })
+it("lets only the answer to a connecting app leave", async () => {
+  const seen: (string | undefined)[] = []
+  const url = await setup((req, res) => {
+    seen.push(req.url)
+    res.writeHead(302, { Location: req.url!.includes("again") ? "/sign-in?sig=a%2Bb" : "https://app.example/callback?code=1" }).end()
+  })
+  const location = async (path: string) => {
+    const response = await fetch(url + path, { redirect: "manual" })
+    return response.status === 302 ? response.headers.get("location") : response.status
+  }
+  expect(await location("/api/auth/oauth2/authorize?client_id=a")).toBe("https://app.example/callback?code=1")
+  expect(await location("/api/auth/oauth2/authorize?again")).toBe("/sign-in?sig=a%2Bb")
+  expect(await location("/api/auth/oauth2/authorize/x")).toBe(502)
+  expect(await location("/mcp/files/x")).toBe(502)
+  expect(await location("/.well-known/oauth-protected-resource/mcp")).toBe(502)
+  // Everything else under these names belongs to the pages.
+  expect(await location("/mcpx")).toBe(404)
+  expect(await location("/.well-known/security.txt")).toBe(404)
+  expect(await location("/.well-known/oauth-other")).toBe(404)
+  expect(seen).toHaveLength(5)
+})
 it("closes the API stream when the browser cancels", async () => {
   const { promise, resolve } = Promise.withResolvers<void>()
   const url = await setup((_, res) => {

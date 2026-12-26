@@ -102,21 +102,19 @@ export class SkrService {
   async list(query: {
     framework?: string;
     archived?: string;
+    /** Start of the number or part of the name. */
+    search?: string;
   }): Promise<SkrShape[]> {
     const framework = (query.framework ?? '').trim();
     if (framework) assertFramework(framework);
-    const result =
-      framework === ''
-        ? await this.db.execute(
-            sql`select * from chart_of_accounts where tenant_id = ${tenantId()}
-              and ${workflowRecordFilter('skr', sql`chart_of_accounts.id`, query.archived === 'true')}
-              order by framework asc, number asc`,
-          )
-        : await this.db.execute(
-            sql`select * from chart_of_accounts where framework = ${framework} and tenant_id = ${tenantId()}
-              and ${workflowRecordFilter('skr', sql`chart_of_accounts.id`, query.archived === 'true')}
-              order by number asc`,
-          );
+    const search = (query.search ?? '').trim().toLowerCase();
+    const result = await this.db.execute(
+      sql`select * from chart_of_accounts where tenant_id = ${tenantId()}
+        ${framework ? sql`and framework = ${framework}` : sql``}
+        ${search ? sql`and (starts_with(number, ${search}) or strpos(lower(name), ${search}) > 0)` : sql``}
+        and ${workflowRecordFilter('skr', sql`chart_of_accounts.id`, query.archived === 'true')}
+        order by framework asc, number asc`,
+    );
     const rows = result.rows as SkrRow[];
     const removals = await readWorkflowRemovals(
       this.db,

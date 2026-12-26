@@ -20,8 +20,9 @@ export class SkrController {
   list(
     @Query('framework') framework?: string,
     @Query('archived') archived?: string,
+    @Query('search') search?: string,
   ) {
-    return this.skr.list({ framework, archived });
+    return this.skr.list({ framework, archived, search });
   }
 
   @Post()

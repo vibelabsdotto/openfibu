@@ -440,7 +440,11 @@ Die Anwendung benötigt keinen Virenscanner und führt keine automatische Malwar
 
 ### Tabelle `api_tokens`
 
-`id` PK (UUID), `owner_email` NOT NULL, `name` NOT NULL, `token_hash` UNIQUE (SHA-256 hex), `prefix` (erste 12 Zeichen), `created_at`, `last_used_at` NULL.
+`id` PK (UUID), `owner_email` NOT NULL, `name` NOT NULL, `token_hash` UNIQUE (SHA-256 hex), `prefix` (erste 12 Zeichen), `created_at`, `last_used_at` NULL, `oauth_client_id` NULL (gesetzt: Verbindung einer App über OAuth, je Benutzer und App höchstens eine aktive).
+
+### Tabellen für `/mcp`
+
+Migration 0086. `jwks`, `oauth_client`, `oauth_resource`, `oauth_client_resource`, `oauth_client_assertion`, `oauth_consent`, `oauth_refresh_token`, `oauth_access_token` gehören Better Auth. Sie belegen Anmeldung und Zustimmung; was eine App darf, entscheidet allein ihre Zeile in `api_tokens`. `mcp_requests` (`token_id`, `request_id`, `operation`, `input_hash`, `status`, `response`, sieben Tage) hält Wiederholungen fest. Der Z3-Export enthält keine dieser Tabellen.
 
 Migrationen via drizzle-kit, committed unter `apps/api/drizzle/`.
 
@@ -448,7 +452,8 @@ Migrationen via drizzle-kit, committed unter `apps/api/drizzle/`.
 
 ## 3. Auth
 
-Reihenfolge überall: 1. **Better-Auth-Session (Cookie)**, 2. **API-Token** `Authorization: Bearer va_…` (SHA-256 → Lookup, `last_used_at`-Update throttled 60 s).
+Reihenfolge unter `/v1`: 1. **Better-Auth-Session (Cookie)**, 2. **API-Token** `Authorization: Bearer va_…` (SHA-256 → Lookup, `last_used_at`-Update throttled 60 s).
+`/mcp` nimmt nur Bearer an, nie das Cookie: einen API-Token oder den Access-Token einer über OAuth verbundenen App (siehe [MCP](#mcp)).
 Better-Auth-Handler als Express-Middleware unter `/api/auth/*` (VOR dem Nest-Router, dort kein Guard). Login: Email + Password; Google optional via Env (beide gesetzt = aktiv). Kein E-Mail-Verify (persönliches Tool).
 Guard: globaler `APP_GUARD` + `@Public()` für `/health`. Fehler: `401 { error: 'unauthorized' }`.
 `BETTER_AUTH_SECRET` fehlt/Platzhalter → Boot-Fail.
@@ -467,6 +472,8 @@ List-Query: `?page&limit(≤100)&sort&order&search&filters` (`filters` = JSON `[
 | --- | --- | --- |
 | GET | `/health` | `{ ok: true, db: true }`, DB-Check inkl. |
 | GET | `/api/auth/*` | Better Auth (kein Guard) |
+| GET | `/.well-known/oauth-protected-resource*`, `/.well-known/oauth-authorization-server*` | Angaben für MCP-Clients, beantwortet von Better Auth. Nur mit `BETTER_AUTH_URL` über HTTPS oder auf `localhost`, sonst 404 |
+| alle | `/mcp` | MCP-Server mit eigener Anmeldung, siehe [MCP](#mcp) |
 | GET | `/v1/users/status` | `{ firstUserAvailable, registrationOpen, companySignUp, passwordReset }`, nur Booleans. `companySignUp` entspricht `HOSTED_SIGN_UP`. `passwordReset` ist `true`, wenn `SES_ACCESS_KEY_ID`, `SES_SECRET_ACCESS_KEY`, `SES_REGION`, `SES_FROM` und ein http(s)-`BETTER_AUTH_URL` gesetzt sind (dieselbe Funktion `passwordResetConfig` wie der Reset-Handler); nur dann zeigt die Anmeldung „Passwort vergessen?“ |
 | POST | `/v1/users/sign-up` | `{ email, name?, password }` → `{ status: 'created' \| 'confirm_email', email }`. Nur mit `HOSTED_SIGN_UP=true`, sonst 403 `sign_up_disabled`. Ohne Mailversand bei bekannter Adresse 409 `user_exists` |
 | POST | `/v1/users/sign-up/confirm` | `{ token, password }` → `{ status: 'created', email }`; unbekannt, abgelaufen oder benutzt → 400 `invalid_confirmation`; anderes Passwort als bei der Registrierung → 400 `wrong_password`, der Link gilt weiter |
@@ -506,7 +513,7 @@ List-Query: `?page&limit(≤100)&sort&order&search&filters` (`filters` = JSON `[
 | GET | `/v1/documents/:id/file` | Authentifizierter Download des nach Länge und SHA-256 geprüften Originals |
 | GET/POST | `/v1/bank-accounts` | Liste / anlegen → 201 |
 | PUT/DELETE | `/v1/bank-accounts/:id` | Kasse nicht löschbar (409) |
-| GET/POST | `/v1/skr` | `?framework=` / `{framework!, number!, name!}` → 201 (409 Dup) |
+| GET/POST | `/v1/skr` | `?framework=&search=` (`search`: Anfang der Nummer oder Teil des Namens) / `{framework!, number!, name!}` → 201 (409 Dup) |
 | PUT/DELETE | `/v1/skr/:id` | Standard-Flag Logik; 409 bei Verwendung |
 | GET/POST | `/v1/contacts` | `?type=&search=` (+Adressen/Details/Links eingebettet) / `{entity_type!, display_name!, ..., idempotency_key?}` → 201. Ein Mandant hat höchstens ein aktives Firmenprofil (Kontaktart `own`): Anlegen oder nachträgliches Markieren eines zweiten → `409 own_company_exists`; Altbestand mit mehreren bleibt les- und bearbeitbar. Wiederholungsschutz (optional, UUID, je Mandant eindeutig, geprüft unter der Mandantensperre vor allen anderen Regeln): gleicher Schlüssel mit gleichem Inhalt → `200` mit dem zuerst angelegten Kontakt und `replayed: true`; abweichender Inhalt → `409 idempotency_conflict` mit `id`. Wurde der Kontakt zum Schlüssel inzwischen entfernt (archiviert oder endgültig gelöscht, Letzteres erkannt am Vorher-Stand des Audit-Ereignisses `contact.delete`) → `409 idempotency_key_used` mit `id`; es entsteht kein zweiter Kontakt. Ohne Schlüssel unverändert |
 | GET/PUT/DELETE | `/v1/contacts/:id` | volles 3NF-Objekt; Adressen als Nested-Write. PUT nimmt optional `expected_updated_at` (der zuletzt gelesene `updated_at`): Abweichung → `409 stale_record` mit aktuellem `updated_at`, außer der gespeicherte Stand entspricht schon genau der Anfrage (Wiederholung desselben Schreibvorgangs) → `200`, `replayed: true` |
@@ -549,7 +556,7 @@ List-Query: `?page&limit(≤100)&sort&order&search&filters` (`filters` = JSON `[
 | GET | `/v1/reports/trial-balance` | Summen- und Saldenliste zum Stichtag (`?as-of=YYYY-MM-DD&include_drafts=true\|false`). Default unverändert: nur festgeschriebene EUR-Journalzeilen. `include_drafts=true` nutzt dieselbe Entwurfsvorschau wie `/v1/dashboard` (aktive Entwürfe samt schreibfrei geplanter Steuerzeilen, nicht berechenbare Entwürfe in `draft_issues` ausgeschlossen) und ergänzt `includes_drafts: true`, `draft_count`, `draft_issues`. Vorschau, kein offizieller Bericht. `excluded_drafts {count,amount,amount_eur,reasons:[{code,message,count,amount,amount_eur}],items}` nennt immer die Entwürfe bis zum Stichtag, die nicht mitzählen, mit Grund |
 | GET | `/v1/euer` | EÜR-Blöcke (`?year=`): Betriebseinnahmen, Betriebsausgaben, Sonstige + virtuelle 3806/1401/1406. Mit Profil und Gewinnermittlung EÜR zusätzlich: gebuchte Abschreibungen und Umsatzsteuerzahlungen über 3820/3841 zählen mit; Ausgaben gegen ein Einlagekonto (2180 bis 2199, 2580 bis 2599 oder das im Profil gewählte Einlagekonto) zählen als bezahlt, am Buchungsdatum und samt Vorsteuer, die spätere Erstattung als Privatentnahme zählt nicht; `form` (nur 2026, sonst `null`) mit den Zeilen der amtlichen Anlage EÜR, `open` für Konten ohne eindeutige Zeile, `notes` und `source`; `partners` mit den Anteilen am Ergebnis; `ten_day_rule` nennt Umsatzsteuerzahlungen vom 1. bis 10. Januar, die ins Vorjahr gehören können (§ 11 EStG), ohne sie umzubuchen |
 | GET | `/v1/export/z3` | GoBD-Z3-JSON-Bundle (Datenbeschreibung, Stammdaten + Historie, Journal, Beziehungen, Originalbelege, Manifest mit SHA-256) |
-| POST/GET/DELETE | `/v1/tokens` | `{name!, scopes?, expiresInDays?}`→201 `{ id, token, prefix, scopes, expiresAt }` (Token einmalig) / Liste camelCase ohne Hash / `:id` → `{ ok: true }`. POST per Session oder per Inhaber-Token mit `write` und `admin`. Per Token gilt: Scopes nur aus den eigenen (sonst 403 `token_scope_exceeded`), Ablauf nicht später als der eigene und nie unbefristet aus befristet (sonst 403 `token_expiry_exceeded` mit `max_expires_in_days`); `expiresInDays` innerhalb der aufgerundeten Resttage wird auf den eigenen Ablauf gekappt. Audit `token.create`/`token.revoke` nennt `token_id`. Passwort und Sitzungen bleiben Web-only |
+| POST/GET/DELETE | `/v1/tokens` | `{name!, scopes?, expiresInDays?}`→201 `{ id, token, prefix, scopes, expiresAt }` (Token einmalig) / Liste camelCase ohne Hash, `app: true` bei einer verbundenen App / `:id` → `{ ok: true }`. POST per Session oder per Inhaber-Token mit `write` und `admin`. Per Token gilt: Scopes nur aus den eigenen (sonst 403 `token_scope_exceeded`), Ablauf nicht später als der eigene und nie unbefristet aus befristet (sonst 403 `token_expiry_exceeded` mit `max_expires_in_days`); `expiresInDays` innerhalb der aufgerundeten Resttage wird auf den eigenen Ablauf gekappt. Audit `token.create`/`token.revoke` nennt `token_id`. Passwort und Sitzungen bleiben Web-only |
 
 Das Bank-Lesemodell trennt tatsächliche Ledgerwirkung `ledger_allocated` von noch nicht materialisierter Entwurfssteuer `reserved_tax`. `allocated` und `remainder` berücksichtigen beide. Dieselbe Reservierung zählt für `allocation_status` (SQL `booking_bank_lifecycle`, Bankliste, Filter `allocation`, Buchungskontrollen und Periodensperre `bank_allocation_incomplete`): Ein Bankkopf, dessen Entwurfs-Nettoquellen samt geplanter bankwirksamer Steuerzeilen den Bankbetrag exakt decken, ist `complete`, `journal_status` bleibt bis zur Festschreibung `unposted`. Ein Entwurf mit blockiertem Steuerplan (auch Bruttoimport) reserviert keine Steuer; diese Blocker meldet weiterhin die Festschreibungsvorschau. Nach Festschreibung ersetzen tatsächliche technische Steuerzeilen die Reservierung, ohne doppelte Steuerwirkung. Der Gesamtstatus `journal_status` berücksichtigt zusätzlich den Originalnachweis der Bankquelle und ersetzt deshalb nicht das exakte Rücklesen der Zahlungs-/Journal-IDs. Der Kontierungs-Readback verwendet Journal-Details, weil der ältere Booking-Reader ein fehlendes Steuerdatum durch das Buchungsdatum ersetzt.
 
@@ -593,11 +600,24 @@ Der gemeinsame Fachvertrag ist [im Glossar](GLOSSARY.md#löschung-und-aufbewahru
 
 Es gilt der Abschnitt „Verbindliche fachliche Korrekturen“: Bruttoforderung gegen Nettoerlös und Umsatzsteuer bei Rechnungsstellung, Zahlung als Bank gegen Forderung. Die früheren Wartekonten 4340, 4345 und 4405 gehören nicht mehr zum Startbestand. Bücher, die sie noch enthalten, werden weiter ausgewertet; EÜR und Bilanz behandeln sie erfolgsneutral.
 
+### MCP
+
+`/mcp` ist ein MCP-Server (Streamable HTTP, zustandslos, Protokoll 2026-07-28 und ältere Clients). Einrichtung für Benutzer: [MCP.md](MCP.md).
+
+- **Ein Fachvertrag:** Jeder Werkzeugaufruf läuft als Anfrage im selben Prozess durch dieselbe HTTP-Kette wie Web und CLI: Guard, Rechte, Validierung, Audit, Fehlercodes. `/mcp` enthält keine Buchhaltungsregeln.
+- **Werkzeuge:** `overview`, `search_functions`, `describe_function`, `read`, `write`, `commit`, `upload_file`, `download_file`. `read` ist als lesend gekennzeichnet, `commit` als nicht umkehrbar (`destructiveHint`).
+- **Katalog:** `apps/api/src/mcp/operations.ts` ordnet jede Route einer Wirkung zu (`read`, `write`, `commit`) oder sperrt sie mit Grund. Die Angaben je Funktion stammen aus den DTOs. Eine neue Route ohne Eintrag lässt `operations.spec.ts` fehlschlagen.
+- **Gesperrt:** Benutzer, Einladungen, Tokens, Bankzugänge samt PIN und TAN, Rücknahme von Bankimporten, Senden mit ELSTER-Zertifikat, einzelnes Festschreiben und Periodensperre ohne Vorschau (dafür `periods.check_lock` und `periods.lock`).
+- **Anmeldung:** `Authorization: Bearer va_…` oder OAuth 2.1 mit PKCE über Better Auth; Client-Anmeldung per Metadaten-Dokument (CIMD) oder dynamischer Registrierung. Die Zustimmung auf `/connect` legt die Rechte fest (`read`, `write`, `admin`, höchstens die der Rolle). Jeder Aufruf liest die Zeile in `api_tokens`, Trennen und Kontosperrung wirken deshalb sofort. Ohne Anmeldung 401 mit `WWW-Authenticate`.
+- **Wiederholung:** `write`, `commit` und `upload_file` verlangen `request_id` (UUID). Gleiche ID und gleicher Inhalt → erstes Ergebnis mit `replayed: true`; anderer Inhalt → `request_id_used`; unterbrochener Aufruf mit unklarem Ausgang → `request_outcome_unknown`. Hat die Route ein Feld `idempotency_key`, bekommt sie die `request_id` als Schlüssel.
+- **Dateien:** `GET /mcp/files/:link` und `PUT /mcp/uploads/:link`. Die Adresse ist signiert, gilt zehn Minuten für genau einen Aufruf mit festen Angaben und nur, solange der Token gilt.
+- **Grenzen:** Nachricht 15 MB, Datei 10 MB, Antwort rund 60.000 Zeichen (Listen werden gekürzt und nennen Gesamtzahl und Rest in `_shortened`).
+
 ## 5. Web (TanStack Start mit Vite, Port lokal `3020`)
 
 Die Routen und Abnahmekriterien stehen in [feature-map.md](feature-map.md).
 
-- Routes: `/` (Dashboard + EÜR), `/bookings` (Bank+Entry merged, Filter, Suggest-Button 🪄, Split-Editor), `/documents` (Belege), `/invoices` + `/invoices/:id` (Positionen, PDF/XRechnung/Send-Buttons, Zahlungen, Status-Flow), `/quotes` + `/quotes/:id`, `/reminders` (Ampel-Farbcodierung, Fälligkeitsvorschau), `/assets` + `/assets/:id` (AfA-Live-Vorschau, Schedule), `/contacts`, `/masterdata` (SKR, Bankkonten, Artikel, Nummernkreise, Kategorien), `/export` (GoBD-Z3), `/settings/users` (Benutzer, Einladungen, API-Tokens; `/settings/tokens` leitet um), `/settings/company` (Firmenprofil), `/settings/profile`, `/sign-in`, `/sign-up`.
+- Routes: `/` (Dashboard + EÜR), `/bookings` (Bank+Entry merged, Filter, Suggest-Button 🪄, Split-Editor), `/documents` (Belege), `/invoices` + `/invoices/:id` (Positionen, PDF/XRechnung/Send-Buttons, Zahlungen, Status-Flow), `/quotes` + `/quotes/:id`, `/reminders` (Ampel-Farbcodierung, Fälligkeitsvorschau), `/assets` + `/assets/:id` (AfA-Live-Vorschau, Schedule), `/contacts`, `/masterdata` (SKR, Bankkonten, Artikel, Nummernkreise, Kategorien), `/export` (GoBD-Z3), `/settings/users` (Benutzer, Einladungen, API-Tokens; `/settings/tokens` leitet um), `/settings/company` (Firmenprofil), `/settings/profile`, `/sign-in`, `/sign-up`, `/connect` (Zustimmung für Apps über OAuth).
 - Shell: Sidebar + sticky Header + mobile Bottom-Nav. Sidebar-Badges: offene Bankbuchungen, überfällige Rechnungen.
 - Tabellen: Sekundärspalten `hidden sm/md/lg:table-cell` + Card-Grid-Fallback + `overflow-x-auto`. Beträge immer mit 2 Dezimalen + EUR.
 - AfA-Rechner + EÜR als Client-Komponenten mit Live-Recalc (Debounce), Server als Source of Truth.
@@ -633,5 +653,5 @@ Die Routen und Abnahmekriterien stehen in [feature-map.md](feature-map.md).
 - Postgres mit eigener Datenbank und getrennten Owner-/Runtime-Rollen. API-Env: `DATABASE_URL`.
 - API-Env: `PORT=3100, DATABASE_URL, WEB_BASE_URL, CORS_ORIGIN=https://buchhaltung.example.com, BETTER_AUTH_SECRET, SES_ACCESS_KEY_ID, SES_SECRET_ACCESS_KEY, SES_REGION, SES_FROM, GOOGLE_* (optional)`. SES-Zugang ausschließlich serverseitig zur Laufzeit, niemals im Web-Build. `SES_FROM` muss zur verifizierten SES-Versanddomain gehören. Die Zugangsdaten werden ausschließlich aus den `SES_*`-Variablen gelesen, nicht aus der AWS-Default-Credential-Chain. Fehlende Versandkonfiguration sperrt den Versand mit `email_not_configured`; kein Fallback. Uploads verwenden die separat konfigurierte private Dokumentablage.
 - Web-Dockerfile: `/apps/web/Dockerfile`, Build-Kontext Repository-Root. Start im Image: `node dist/http.mjs`, `PORT=3000`, `HOSTNAME=0.0.0.0`. Externe Deploypfade bleiben unverändert.
-- Web-Build-Args: `API_URL` als interner HTTP(S)-API-Ursprung, `NEXT_PUBLIC_API_URL=https://buchhaltung.example.com, NEXT_PUBLIC_WEB_URL=https://buchhaltung.example.com`. `/api/auth/*` und `/v1/*` bleiben Same-origin-Proxys. Der Web-Server liest `API_URL` zur Laufzeit für Proxy und Sitzungsprüfung. Der Build-Wert ist der Standard im Image.
+- Web-Build-Args: `API_URL` als interner HTTP(S)-API-Ursprung, `NEXT_PUBLIC_API_URL=https://buchhaltung.example.com, NEXT_PUBLIC_WEB_URL=https://buchhaltung.example.com`. `/api/auth/*`, `/v1/*`, `/mcp` und `/.well-known/oauth-*` bleiben Same-origin-Proxys. Der Web-Server liest `API_URL` zur Laufzeit für Proxy und Sitzungsprüfung. Der Build-Wert ist der Standard im Image.
 - Root-Gates führen `typecheck`, `lint`, `test` und `build` ausdrücklich für `apps/api`, `apps/cli` und `apps/web` aus, ohne fehlende Scripts zu überspringen. Ausgeführte Fälle, Skips und blockierte Integrationsprüfungen getrennt ausweisen. Keine Testbuchungen oder synthetischen Schreib-Smokes in Produktion. Produktive Vorgänge benötigen einen eigenen beleggestützten Auftrag.

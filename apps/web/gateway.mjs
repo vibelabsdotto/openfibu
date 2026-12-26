@@ -55,6 +55,9 @@ function proxy(req, res, origin) {
     headers["x-forwarded-for"] = [headers["x-forwarded-for"], ip].filter(Boolean).join(", ")
     headers["x-real-ip"] ??= ip
   }
+  // The only way out of here: a connected app gets its answer at the address
+  // it registered. The API has checked that address.
+  const connectsApp = req.url.split("?")[0] === "/api/auth/oauth2/authorize"
   // The target socket is fixed. Never resolve a supplied path as an origin or follow redirects.
   const transport = target.protocol === "https:" ? https : http
   const upstream = transport.request(target, { method: req.method, headers, path: req.url }, (response) => {
@@ -63,8 +66,9 @@ function proxy(req, res, origin) {
       try {
         const destination = new URL(outgoing.location, origin + req.url)
         const local = destination.host === req.headers.host && ["https:", "http:"].includes(destination.protocol)
-        if ((destination.origin !== origin && !local) || destination.pathname.startsWith("//")) throw Error()
-        outgoing.location = destination.pathname + destination.search + destination.hash
+        const own = destination.origin === origin || local
+        if (own ? destination.pathname.startsWith("//") : !connectsApp) throw Error()
+        if (own) outgoing.location = destination.pathname + destination.search + destination.hash
       } catch {
         response.destroy()
         res.writeHead(502).end()
@@ -108,7 +112,7 @@ export function gateway(origin = apiOrigin()) {
         .catch(fail)
       return
     }
-    if (/^\/api\/auth(\/|$)/.test(path)) return proxy(req, res, origin)
+    if (/^\/(api\/auth|mcp)(\/|$)/.test(path) || /^\/\.well-known\/oauth-(protected-resource|authorization-server)(\/|$)/.test(path)) return proxy(req, res, origin)
     // Lists shrink to about a tenth. Files stay as they are, their type decides.
     if (/^\/v1(\/|$)/.test(path)) return compress(req, res, () => proxy(req, res, origin))
     compress(req, res, next)

@@ -10,6 +10,7 @@ import { hashPassword } from '@better-auth/utils/password';
 import { sql } from 'drizzle-orm';
 import { isUUID } from 'class-validator';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { forgetApps } from '../auth/connected-apps';
 import { writeAudit, type DbExecutor } from '../common/audit';
 import {
   runWithTenant,
@@ -513,6 +514,7 @@ export class UsersService {
           await tx.execute(
             sql`update api_tokens set revoked_at = now() where owner_user_id = ${id} and tenant_id = ${auth.tenantId} and revoked_at is null`,
           );
+          await forgetApps(tx, id);
         }
         await writeAudit(tx, {
           actor: auth.email,

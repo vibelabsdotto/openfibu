@@ -6,14 +6,14 @@ This contract describes the current server controls. Local tests do not establis
 
 - Better Auth owns `/api/auth/*`, mounted before JSON parsing without removing the path prefix. Password registration is disabled. Google signup and implicit signup are disabled when that provider is configured. Automatic account linking is disabled.
 - Bootstrap is operator-only while the instance has users. On a fresh instance with zero users, `POST /v1/users/bootstrap` (below) is the public one-time path; it is closed permanently by the first user. `OPERATOR.md` documents the stdin command for an operator alternative. Its `mode: 'invitation'` input contains only `mode`, `databaseUrl`, `tenantId`, `email`, `name` and `reason`. It issues a first-owner invitation for an existing tenant with no users, without a password, Auth secret, environment fallback or temporary user. The original untagged stdin mode still creates the first active owner, credential account and audit event directly in one transaction.
-- Business requests first use Better Auth's signed session verifier, then an exact `Bearer va_<48 lowercase hexadecimal characters>` credential. Raw `session.token` database values do not authenticate cookies.
+- Business requests first use Better Auth's signed session verifier, then an exact `Bearer va_<48 lowercase hexadecimal characters>` credential. Raw `session.token` database values do not authenticate cookies. `/mcp` accepts bearer credentials only, see [Apps connected over OAuth](#apps-connected-over-oauth).
 - The verified user ID resolves the current database tenant, role and disabled state. No environment email override, session-email lookup or default-tenant fallback grants access.
 - Sessions and their persistent cookies last 365 days, refresh on eligible requests after one hour and do not use a cookie cache. Sign-out and account invalidation remain effective. Existing sessions acquire the longer lifetime on their next successful refresh; expired sessions require login again. Cookies are host-only, HttpOnly and SameSite=Lax. The browser uses the web application's `/api/auth/*` and `/v1/*` rewrites. SSR forwards the cookie to the configured API.
 - Production must use HTTPS and a public Better Auth URL consistent with the web BFF, especially for provider callbacks. Actual deployed cookie attributes, proxy/CORS configuration and OAuth callbacks are an operator acceptance gate. Local password-flow evidence is not an OAuth-provider test.
 
 ## Application authorization
 
-The real AppModule registers AuthGuard globally before the business throttler. Only `/health`, `GET /v1/users/status`, `POST /v1/users/bootstrap`, `POST /v1/users/register`, `POST /v1/users/sign-up`, `POST /v1/users/sign-up/confirm` and `POST /v1/users/accept-invitation` are public Nest routes. Better Auth endpoints use their own verifier and the shared raw-handler security middleware.
+The real AppModule registers AuthGuard globally before the business throttler. Only `/health`, `GET /v1/users/status`, `POST /v1/users/bootstrap`, `POST /v1/users/register`, `POST /v1/users/sign-up`, `POST /v1/users/sign-up/confirm` and `POST /v1/users/accept-invitation` are public Nest routes. `/mcp`, `/mcp/files/:link` and `/mcp/uploads/:link` skip the guard and authenticate themselves; every business call they make passes the guard again. Better Auth endpoints use their own verifier and the shared raw-handler security middleware.
 
 | Operation | Session | API token |
 | --- | --- | --- |
@@ -63,6 +63,15 @@ Migration `0031_non_expiring_tokens.sql` drops only the token expiry NOT NULL co
 The create response includes `id`, plaintext `token`, `prefix`, `scopes` and `expiresAt`. Plaintext is returned once. Storage contains its SHA-256 digest, exact user and tenant binding, scopes, expiry and terminal revocation metadata. List responses never include token plaintext or its hash. Authentication rechecks expiry, revocation and current account state.
 
 Migration `0016_auth_controls.sql` contains legacy credentials without deleting their evidence. Applying it and replacing credentials in production remains an operator responsibility. Do not edit a migration already applied to a database.
+
+## Apps connected over OAuth
+
+- The OAuth provider of Better Auth (`mcp`, `cimd`, `jwt` plugins) is active only when `BETTER_AUTH_URL` is https or http on loopback. Without it `/mcp` still accepts API tokens.
+- A client may register itself. That grants nothing: access starts when a signed-in user consents on `/connect` and picks the scopes. Members never get `admin`.
+- An access token is a signed JWT for the resource `<origin>/mcp` and is accepted at `/mcp` only, never under `/v1`. It carries no authority of its own: every call maps user and client to one row in `api_tokens` (`oauth_client_id`), and `AuthService` rechecks scopes, role, revocation and account state there.
+- Revoking that row, a password reset, a role change or disabling the account deletes consent and refresh tokens of the app as well, so it cannot renew itself.
+- Calls from `/mcp` into the API run in the same process. The caller is attached to the in-memory socket (`internal-call.ts`), not to a header, so nothing sent over the network can claim it.
+- File addresses are signed with `BETTER_AUTH_SECRET`, expire after ten minutes, name the connection and one prepared call, and recheck the connection on use.
 
 ## Request and logging controls
 
