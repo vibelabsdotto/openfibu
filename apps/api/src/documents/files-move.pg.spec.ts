@@ -17,10 +17,11 @@ run('files that move from the database into the document storage', () => {
   let dir: string;
   const tenant = randomUUID();
   const [booking, document, evidence] = [1, 2, 3].map(() => randomUUID());
-  const [invoice, damaged] = [1, 2].map(() => randomUUID());
+  const [invoice, damaged, shared] = [1, 2, 3].map(() => randomUUID());
   const [copied, mismatched] = [1, 2].map(() => randomUUID());
   const receipt = Buffer.from('receipt');
   const pdf = Buffer.from('%PDF-1.7 invoice');
+  const both = Buffer.from('%PDF-1.7 issued and uploaded');
   const xml = Buffer.from('<Rechnung>Übung</Rechnung>');
 
   const query = async <T>(text: string, values: unknown[] = []) =>
@@ -87,6 +88,22 @@ run('files that move from the database into the document storage', () => {
           hash(xml),
         ],
       );
+    // The same file was uploaded as a document as well.
+    await query(
+      `insert into invoices(id,tenant_id,number,seller_snapshot,buyer_snapshot,finalized_pdf_b64,pdf_sha256)
+       values($1,$2,'RE-3','{}','{}',$3,$4)`,
+      [shared, tenant, both.toString('base64'), hash(both)],
+    );
+    await query(
+      `insert into documents(id,tenant_id,number,date,path,content_sha256,bytes) values($1,$2,'B2','2026-01-15',$3,$4,$5)`,
+      [
+        randomUUID(),
+        tenant,
+        await putDocumentOriginal(both, tenant),
+        hash(both),
+        both.length,
+      ],
+    );
     const image = (content: Buffer) => ({
       id: evidence,
       note: 'stays',
@@ -127,8 +144,8 @@ run('files that move from the database into the document storage', () => {
       bytes: receipt.length,
     });
     expect(report.uploaded).toEqual({
-      files: 2,
-      bytes: pdf.length + xml.length,
+      files: 3,
+      bytes: pdf.length + xml.length + both.length,
     });
   });
 
@@ -175,7 +192,7 @@ run('files that move from the database into the document storage', () => {
     ).toEqual([
       'audit_events:1',
       'booking_evidence.content_base64:1',
-      'invoices.finalized_pdf_b64:1',
+      'invoices.finalized_pdf_b64:2',
       'invoices.finalized_xml:2',
     ]);
 
@@ -195,6 +212,9 @@ run('files that move from the database into the document storage', () => {
     await expect(
       openIssuedFile(db.db, 'invoice_xml', invoice, undefined, tenant),
     ).resolves.toEqual(xml);
+    await expect(
+      openIssuedFile(db.db, 'invoice_pdf', shared, undefined, tenant),
+    ).resolves.toEqual(both);
     const [{ path }] = await query<{ path: string }>(
       'select path from stored_files where sha256=$1',
       [hash(pdf)],

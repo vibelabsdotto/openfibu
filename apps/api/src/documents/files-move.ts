@@ -1,7 +1,12 @@
 import { sql, type SQL } from 'drizzle-orm';
 import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseService } from '../database/database.service';
-import { putDocumentOriginal, readDocumentOriginal } from './document-storage';
+import {
+  isMissingOriginal,
+  probeDocumentStorage,
+  putDocumentOriginal,
+  readDocumentOriginal,
+} from './document-storage';
 import { MAX_FILE_BYTES } from './stored-files';
 
 type Db = DatabaseService['db'];
@@ -17,6 +22,9 @@ interface FileColumn {
   hash: string;
   bytes: SQL;
   mediaType: string;
+  /** Delivered from `stored_files` only, so an uploaded document with the same
+   * content does not replace its own entry there. */
+  issued?: true;
 }
 const base64 = (column: string) =>
   sql`decode(t.${sql.identifier(column)},'base64')`;
@@ -38,6 +46,7 @@ const pdf = (table: string, column: string): FileColumn => ({
   hash: 'pdf_sha256',
   bytes: base64(column),
   mediaType: 'application/pdf',
+  issued: true,
 });
 const xml = (table: string): FileColumn => ({
   table,
@@ -46,6 +55,7 @@ const xml = (table: string): FileColumn => ({
   hash: 'xml_sha256',
   bytes: text('finalized_xml'),
   mediaType: 'application/xml',
+  issued: true,
 });
 const COLUMNS: readonly FileColumn[] = [
   upload('booking_evidence', 'document_sha256'),
@@ -100,6 +110,7 @@ interface Candidate {
   valid: boolean;
   load: SQL;
   mediaType: string;
+  issued?: true;
 }
 
 const sha256 = (bytes: Buffer) =>
@@ -123,6 +134,8 @@ export async function moveFiles(
     problems: [],
     frozen_snapshots: { rows: 0, bytes: 0 },
   };
+  // A dry run would otherwise promise uploads to a storage nobody can reach.
+  await probeDocumentStorage();
   const tenants = await db.execute(sql`select id from tenants order by id`);
   for (const { id } of tenants.rows as { id: string }[])
     await moveTenant(db, id, dryRun, report);
@@ -153,13 +166,14 @@ async function moveTenant(
   dryRun: boolean,
   report: MoveReport,
 ): Promise<void> {
-  /** Files read back from the storage in this run, by hash. */
+  /** Files read back from the storage in this run, by use and hash. */
   const confirmed = new Map<string, boolean>();
   const inStorage = async (file: Candidate & { hash: string }) => {
-    const known = confirmed.get(file.hash);
+    const key = `${file.issued ? 'issued' : 'copy'}:${file.hash}`;
+    const known = confirmed.get(key);
     if (known !== undefined) return known;
     const ok = await confirmFile(db, tenant, file, dryRun, report);
-    confirmed.set(file.hash, ok);
+    confirmed.set(key, ok);
     return ok;
   };
   const problem = (table: string, id: string, reason: MoveProblem['reason']) =>
@@ -189,10 +203,14 @@ async function moveTenant(
       from ${table} t where t.tenant_id=${tenant} and t.${column} is not null
       order by 1`);
     const ready: Candidate[] = [];
-    for (const row of found.rows as Omit<Candidate, 'load' | 'mediaType'>[]) {
+    for (const row of found.rows as Omit<
+      Candidate,
+      'load' | 'mediaType' | 'issued'
+    >[]) {
       const file = {
         ...row,
         mediaType: source.mediaType,
+        issued: source.issued,
         load: sql`select ${source.bytes} as content from ${table} t
           where t.tenant_id=${tenant} and ${source.key}=${row.id}`,
       };
@@ -298,7 +316,8 @@ async function confirmFile(
   const known = await db.execute(sql`
     select path from stored_files where tenant_id=${tenant} and sha256=${file.hash}
     union all
-    select path from documents where tenant_id=${tenant} and content_sha256=${file.hash} and path<>''`);
+    select path from documents where not ${file.issued === true}
+      and tenant_id=${tenant} and content_sha256=${file.hash} and path<>''`);
   for (const { path } of known.rows as { path: string }[])
     if (await holds(path, tenant, file.hash)) return true;
   // A registered file that does not read back must not be covered by a second
@@ -324,7 +343,14 @@ async function confirmFile(
 }
 
 async function holds(path: string, tenant: string, hash: string) {
-  const content = await readDocumentOriginal(path, tenant).catch(() => null);
+  // Only a file that is not there counts as absent. A storage that does not
+  // answer ends the run, which can be repeated.
+  const content = await readDocumentOriginal(path, tenant).catch(
+    (error: unknown) => {
+      if (isMissingOriginal(error)) return null;
+      throw error;
+    },
+  );
   return content !== null && sha256(content) === hash;
 }
 

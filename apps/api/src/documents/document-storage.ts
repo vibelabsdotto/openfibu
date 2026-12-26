@@ -146,6 +146,32 @@ export async function putDocumentOriginal(
   return path;
 }
 
+/** The storage answered that it has no such file, or the reference can never
+ * name one. Everything else, such as a refused login, is a failure. */
+export function isMissingOriginal(error: unknown): boolean {
+  const { code, $metadata } = error as {
+    code?: unknown;
+    $metadata?: { httpStatusCode?: number };
+  };
+  if ($metadata) return $metadata.httpStatusCode === 404;
+  if (code !== undefined) return code === 'ENOENT' || code === 'ELOOP';
+  return error instanceof Error && !/timeout/i.test(error.name);
+}
+
+/** Asks the object storage for a file that cannot exist. Throws unless it
+ * answers; a local directory needs no question. */
+export async function probeDocumentStorage(): Promise<void> {
+  if (validateDocumentStorageConfig().mode === 'local') return;
+  const { client, bucket } = r2();
+  try {
+    await client.send(
+      new GetObjectCommand({ Bucket: bucket, Key: `probe/${randomUUID()}` }),
+    );
+  } catch (error) {
+    if (!isMissingOriginal(error)) throw error;
+  }
+}
+
 /** Buffered, bounded original reads. No R2 reference ever falls back to disk. */
 export async function readDocumentOriginal(
   path: string,
