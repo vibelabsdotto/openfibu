@@ -63,7 +63,7 @@ import type { Sphere } from '../nonprofit/rules';
 import { writeInitialSphere } from '../nonprofit/sphere-write';
 import { caseIssue } from '../common/capital-cases';
 import {
-  bookingDuplicates,
+  bookingHints,
   duplicateIndex,
   type DuplicateIndex,
   type DuplicateIssue,
@@ -418,7 +418,7 @@ function kontierungDuplicates(
   { draft, accounts, bank_id }: KontierungPreview,
 ): DuplicateIssue[] {
   if (draft.posting_kind !== 'manual' || draft.amount === 0) return [];
-  return bookingDuplicates(index, {
+  return bookingHints(index, {
     id: null,
     date: draft.booking_date,
     tax_date: draft.tax_date ?? draft.booking_date,
@@ -1281,7 +1281,7 @@ export class BookingsService {
   ): Promise<DuplicateIssue[]> {
     const index = await duplicateIndex(tx, tenantId());
     const own = index.bookings.find((row) => row.id === id);
-    return own ? bookingDuplicates(index, own) : [];
+    return own ? bookingHints(index, own) : [];
   }
 
   /** A written draft with what still keeps it out of the books. */

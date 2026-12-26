@@ -6,7 +6,7 @@ import {
   bookingDuplicates,
   duplicateIndex,
   type DuplicateIssue,
-  invoiceDraftFacts,
+  invoiceDraftIssue,
   invoiceDuplicates,
 } from '../common/duplicates';
 import { workflowRecordFilter } from '../common/workflow-removal';
@@ -16,6 +16,7 @@ import {
 } from '../common/booking-evidence';
 import { bankLifecycleSql } from '../bookings/booking-states';
 import { roundingResidues } from '../bookings/cents';
+import { formatDe } from '../money';
 import {
   finishPostingTaxComponents,
   inspectPosting,
@@ -125,7 +126,7 @@ async function duplicateIssues(
         .filter((issue) => !reported.has(issue.related.id))
         .map((issue) => ({ id: booking.id!, ...issue }));
     });
-  for (const invoice of await invoiceDraftFacts(tx, tenant))
+  for (const invoice of index.invoices)
     for (const booking of invoiceDuplicates(index, invoice))
       if (
         [booking.date, invoice.issue_date, invoice.service_date].some((date) =>
@@ -134,9 +135,7 @@ async function duplicateIssues(
       )
         issues.push({
           id: booking.id!,
-          code: 'invoice_draft_maybe_booked',
-          message: `Es gibt einen Rechnungsentwurf über denselben Betrag. Der Erlös vom ${booking.date.split('-').reverse().join('.')} ist schon gebucht. Lösche den Entwurf oder die Buchung, wenn beide dasselbe meinen.`,
-          related: { type: 'invoice', id: invoice.id },
+          ...invoiceDraftIssue(booking, invoice),
         });
   return issues;
 }
@@ -197,17 +196,26 @@ export async function inspectPeriodLock(
   // by this lock when a valid bank original is linked; otherwise the head
   // blocks the lock exactly as booking controls report it.
   const banks = await tx.execute(
-    sql`select l.id,l.evidence_status,l.allocation_status from ${bankLifecycleSql(
-      tenant,
-      sql`select b.id from bookings b where b.tenant_id=${tenant} and b.type='bank'
+    sql`select l.id,l.evidence_status,l.allocation_status,b.booking_date::text as day,b.amount::text as amount,b.currency
+      from ${bankLifecycleSql(
+        tenant,
+        sql`select b.id from bookings b where b.tenant_id=${tenant} and b.type='bank'
         and ${workflowRecordFilter('booking', sql`b.id`)} and to_char(b.booking_date,'YYYY-MM')=${period}`,
-    )} l where l.evidence_status='missing' or l.allocation_status<>'complete' order by l.id`,
+      )} l join bookings b on b.tenant_id=${tenant} and b.id=l.id
+    where l.evidence_status='missing' or l.allocation_status<>'complete' order by b.booking_date,l.id`,
   );
   const bankRows = banks.rows as Array<{
     id: string;
     evidence_status: string;
     allocation_status: string;
+    day: string;
+    amount: string;
+    currency: string;
   }>;
+  const bankName = (id: string) => {
+    const row = bankRows.find((bank) => bank.id === id)!;
+    return `Der Bankumsatz vom ${row.day.split('-').reverse().join('.')} über ${formatDe(BigInt(row.amount))} ${row.currency}`;
+  };
   const bankIds = bankRows
     .filter((row) => row.evidence_status === 'missing')
     .map((row) => row.id);
@@ -219,8 +227,7 @@ export async function inspectPeriodLock(
     blocking_issues.push({
       id,
       code: 'booking_evidence_required',
-      message:
-        'Der Bankumsatz hat kein gültiges verknüpftes Bankoriginal (Datei fehlt, Hash/Größe weicht ab oder mehrdeutig).',
+      message: `${bankName(id)} hat kein gültiges verknüpftes Bankoriginal (Datei fehlt, Hash/Größe weicht ab oder mehrdeutig).`,
     });
   // Same allocation state booking controls report as bank_allocation_incomplete:
   // an unassigned or partial bank head could not be booked after the lock.
@@ -230,8 +237,7 @@ export async function inspectPeriodLock(
     blocking_issues.push({
       id: row.id,
       code: 'bank_allocation_incomplete',
-      message:
-        'Der Bankumsatz ist nicht vollständig zugeordnet und könnte nach der Sperre nicht mehr gebucht werden.',
+      message: `${bankName(row.id)} ist noch nicht vollständig zugeordnet. Kontiere ihn, nach dem Sperren geht das nicht mehr.`,
     });
   const residue = await residueIssue(tx, tenant, period);
   if (residue?.last) blocking_issues.push(residue.issue);

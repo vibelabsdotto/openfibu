@@ -239,6 +239,7 @@ function bookingTwin(
 export interface DuplicateIndex {
   documents: Map<string, DocumentFacts>;
   bookings: BookingFacts[];
+  invoices: InvoiceDraftFacts[];
 }
 
 export async function duplicateIndex(
@@ -248,6 +249,7 @@ export async function duplicateIndex(
   return {
     documents: await documentFacts(tx, tenant),
     bookings: await bookingFacts(tx, tenant),
+    invoices: await invoiceDraftFacts(tx, tenant),
   };
 }
 
@@ -320,6 +322,31 @@ export function invoiceDuplicates(
     ? found
     : found.filter((b) => dates.some((d) => d === b.date || d === b.tax_date));
 }
+
+export const invoiceDraftIssue = (
+  booking: BookingFacts,
+  invoice: InvoiceDraftFacts,
+): DuplicateIssue => ({
+  code: 'invoice_draft_maybe_booked',
+  message: `Es gibt einen Rechnungsentwurf über denselben Betrag. Der Erlös vom ${day(booking.date)} ist schon gebucht. Lösche den Entwurf oder die Buchung, wenn beide dasselbe meinen.`,
+  related: { type: 'invoice', id: invoice.id },
+});
+
+/** Everything to look at before this booking is kept. */
+export const bookingHints = (
+  index: DuplicateIndex,
+  own: BookingFacts,
+): DuplicateIssue[] => {
+  const bookings = [...index.bookings.filter(({ id }) => id !== own.id), own];
+  return [
+    ...bookingDuplicates(index, own),
+    ...index.invoices
+      .filter((invoice) =>
+        invoiceDuplicates({ bookings }, invoice).includes(own),
+      )
+      .map((invoice) => invoiceDraftIssue(own, invoice)),
+  ];
+};
 
 export const invoiceDuplicateIssue = (
   booking: BookingFacts,
