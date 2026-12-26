@@ -7,6 +7,7 @@ import { BOOKING_TAX_FLAGS, bookingTaxLines, copyBookingTax, taxCasesText, valid
 import { INVOICE_TEMPLATE_ROUTES, runInvoiceTemplate } from './invoice-template-commands.mjs';
 import { MONTHLY_SERVICE_ROUTES, runMonthlyService } from './invoice-monthly-commands.mjs';
 import { removeWorkflowRecord } from './workflow-removal.mjs';
+import { BOOKING_ROUTES, runBooking } from './booking-commands.mjs';
 import { SETTLE_ROUTES, runSettle } from './settle-commands.mjs';
 import { TAX_SUPPLEMENT_BATCH_ROUTES, runTaxSupplementBatch } from './tax-supplement-commands.mjs';
 import { REMINDER_ROUTES, runReminder } from './reminder-commands.mjs';
@@ -26,6 +27,7 @@ export const EXTRA_ROUTES = {
   ...INVOICE_TEMPLATE_ROUTES,
   ...MONTHLY_SERVICE_ROUTES,
   ...SETTLE_ROUTES,
+  ...BOOKING_ROUTES,
   ...TAX_SUPPLEMENT_BATCH_ROUTES,
   ...REMINDER_ROUTES,
   ...OVERVIEW_ROUTES,
@@ -70,7 +72,7 @@ export const EXTRA_ROUTES = {
   'reminder update': { method: 'PUT', path: '/v1/reminders/:id', fields: ['level', 'sent-at', 'notes'], integers: ['level'] },
   'reminder rm': { method: 'DELETE', path: '/v1/reminders/:id' },
   'document download': { path: '/v1/documents/:id/file', download: true },
-  'booking entry add': { method: 'POST', path: '/v1/bookings/:id/entries', fields: ['amount', 'date', 'tax-date', 'coa', 'counter-coa', 'tax-amount', ...BOOKING_TAX_FLAGS, 'status', 'currency', 'contact', 'category', 'doc-number', 'iban', 'notes', 'rationale', 'document-id', 'sphere'], required: ['amount'], map: { amount: 'amount_eur', date: 'booking_date', coa: 'coa_id', 'counter-coa': 'counter_coa_id', 'tax-amount': 'tax_amount_eur', contact: 'contact_id', category: 'category_id', 'doc-number': 'document_number', iban: 'foreign_iban' } },
+  'booking entry add': { method: 'POST', path: '/v1/bookings/:id/entries', fields: ['amount', 'date', 'tax-date', 'coa', 'counter-coa', 'tax-amount', ...BOOKING_TAX_FLAGS, 'status', 'currency', 'contact', 'category', 'document-number', 'doc-number', 'iban', 'notes', 'rationale', 'document-id', 'sphere'], required: ['amount'], map: { amount: 'amount_eur', date: 'booking_date', coa: 'coa_id', 'counter-coa': 'counter_coa_id', 'tax-amount': 'tax_amount_eur', contact: 'contact_id', category: 'category_id', 'document-number': 'document_number', 'doc-number': 'document_number', iban: 'foreign_iban' } },
   'invoice convert': { method: 'POST', path: '/v1/invoices/:id/convert' },
   'invoice payment matches': { path: '/v1/invoices/payment-matches', query: ['bank-id'] },
   'invoice payment apply-match': { method: 'POST', path: '/v1/invoices/payment-matches/apply', fields: ['bank-id'], required: ['bank-id'] },
@@ -106,6 +108,7 @@ export async function runExtra(command, args, ctx) {
   if (Object.hasOwn(INVOICE_TEMPLATE_ROUTES, command)) return runInvoiceTemplate(command, args);
   if (Object.hasOwn(MONTHLY_SERVICE_ROUTES, command)) return runMonthlyService(command, args);
   if (Object.hasOwn(SETTLE_ROUTES, command)) return runSettle(command, args);
+  if (Object.hasOwn(BOOKING_ROUTES, command)) return runBooking(command, args, ctx);
   if (Object.hasOwn(TAX_SUPPLEMENT_BATCH_ROUTES, command)) return runTaxSupplementBatch(command, args);
   if (Object.hasOwn(REMINDER_ROUTES, command)) return runReminder(command, args);
   if (Object.hasOwn(ANNUAL_CLOSING_ROUTES, command)) return runAnnualClosing(command, args, ctx);
@@ -177,6 +180,10 @@ export async function runExtra(command, args, ctx) {
   if (['closing add', 'closing package', 'closing event add', 'closing show', 'closing get'].includes(command) && !ctx.json) {
     process.stdout.write(`${closingText(data)}\n`);
     return;
+  }
+  if (command === 'report trial-balance' && data?.excluded_drafts?.count) {
+    const left = data.excluded_drafts;
+    process.stderr.write(`Hinweis: ${left.count} ${left.count === 1 ? 'Entwurf zählt' : 'Entwürfe zählen'} nicht mit, zusammen ${left.amount_eur} EUR. Alle stehen in excluded_drafts.\n${left.reasons.map((reason) => `  ${reason.count}x ${reason.message}`).join('\n')}\n`);
   }
   // JSON keeps every producer field; readable nested JSON is the human fallback.
   if (command === 'booking entry add' && !ctx.json) process.stdout.write(`Split angelegt und zurückgelesen\n${bookingTaxLines(data?.booking ?? data)}\n`);

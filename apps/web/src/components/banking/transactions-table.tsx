@@ -30,10 +30,15 @@ import { formatMoney } from "@/lib/invoices"
 import { BookkeepingSelect } from "@/components/bookkeeping/bookkeeping-shared"
 import { bookkeepingError, type BookkeepingOwner } from "@/lib/bookkeeping-api"
 
+import { Checkbox } from "@/components/ui/checkbox"
+import { BULK_MAX, bulkSelectable } from "@/lib/bulk-kontierung"
+import { OverlaySuspense } from "@/components/overlay-suspense"
+import { onDemand } from "@/lib/on-demand"
 import { BankingRowMenu } from "./banking-row-menu"
 import { hasPendingInvoiceAssignment } from "./invoice-assign-form"
 import { hasPendingBankCommand } from "./transaction-commands"
 
+const BulkKontierungDrawer = onDemand(() => import("./bulk-kontierung-drawer").then((module) => module.BulkKontierungDrawer))
 const initialFilters = allTransactions
 
 function formatAmount(row: { amount: number; currency: string }) {
@@ -73,6 +78,16 @@ export function TransactionsTable({ today, owner, onOpenDetail, revision: extern
     const id = row.dataset.transactionId!
     preload(client, transactionQuery(owner, id), suggestionQuery(owner, id))
   })
+  // The choice survives pages and filters; the bar always says how many it holds.
+  const [picked, setPicked] = useState<ReadonlyMap<string, number>>(() => new Map())
+  const [bulk, setBulk] = useState<{ ids: string[]; opener: HTMLElement } | null>(null)
+  const open = rows.filter(bulkSelectable)
+  const pickedHere = open.filter((row) => picked.has(row.id)).length
+  function pick(items: typeof rows, on: boolean) {
+    const next = new Map(picked)
+    for (const row of items) { if (!on) next.delete(row.id); else if (next.size < BULK_MAX) next.set(row.id, row.remainder) }
+    setPicked(next)
+  }
   const pages = data ? Math.max(1, Math.ceil(data.total / data.page_size)) : 1
   const hasFilters = Object.values(filters).some((value, index) => value !== Object.values(initialFilters)[index])
 
@@ -154,7 +169,8 @@ export function TransactionsTable({ today, owner, onOpenDetail, revision: extern
       <div className="min-w-0 overflow-hidden rounded-xl border bg-background">
           <Table aria-label="Erfasste Umsätze" aria-busy={current.refreshing} className={cn("table-fixed", previous && "opacity-60")}>
             <TableHeader><TableRow>
-              <TableHead className="pl-4">Umsatz</TableHead>
+              <TableHead className="w-10 pl-4"><Checkbox aria-label="Alle offenen Umsätze dieser Seite auswählen" disabled={!open.length} checked={open.length > 0 && pickedHere === open.length} indeterminate={pickedHere > 0 && pickedHere < open.length} onCheckedChange={(on) => pick(open, on)} /></TableHead>
+              <TableHead>Umsatz</TableHead>
               <TableHead className="hidden w-28 lg:table-cell" aria-sort={sorting.column === "booking_date" ? sorting.direction === "asc" ? "ascending" : "descending" : undefined}>{sortHeader("booking_date", "Datum")}</TableHead>
               <TableHead className="w-28 pr-3 text-right sm:w-32" aria-sort={sorting.column === "amount" ? sorting.direction === "asc" ? "ascending" : "descending" : undefined}>{sortHeader("amount", "Betrag")}</TableHead>
               <TableHead className="hidden w-44 md:table-cell">Beleg</TableHead>
@@ -176,7 +192,8 @@ export function TransactionsTable({ today, owner, onOpenDetail, revision: extern
               const opener = event.currentTarget.querySelector<HTMLButtonElement>("[data-transaction-open]")
               if (opener) onOpenDetail(row.id, opener)
             }}>
-              <TableCell className="min-w-0 whitespace-normal py-3 pl-4">
+              <TableCell className="py-3 pl-4 align-top" data-no-row-open>{bulkSelectable(row) && <Checkbox className="mt-0.5" aria-label={`${name || "Umsatz"}, ${formatDate(row.booking_date)}, auswählen`} checked={picked.has(row.id)} disabled={!picked.has(row.id) && picked.size >= BULK_MAX} onCheckedChange={(on) => pick([row], on)} />}</TableCell>
+              <TableCell className="min-w-0 whitespace-normal py-3">
                 <div className="flex min-w-0 flex-col items-start gap-1">
                 <Button variant="link" id={`transaction-open-${row.id}`} data-transaction-open className="h-auto max-w-full justify-start whitespace-normal p-0 text-left font-medium [overflow-wrap:anywhere]" aria-label={`${name || "Umsatz"}, ${formatDate(row.booking_date)}, Details anzeigen`} onClick={(event) => onOpenDetail(row.id, event.currentTarget)}>{name || "Ohne Gegenpartei"}</Button>
                 <span className="line-clamp-2 max-w-full text-xs text-muted-foreground [overflow-wrap:anywhere]" title={purpose || undefined}>{purpose || "Ohne Verwendungszweck"}</span>
@@ -209,6 +226,12 @@ export function TransactionsTable({ today, owner, onOpenDetail, revision: extern
           </Table>
       </div>
     )}
+    {picked.size > 0 && <section aria-label="Auswahl" className="sticky bottom-4 z-10 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border bg-popover p-3 text-popover-foreground shadow-md">
+      <p role="status" className="mr-auto text-sm"><span className="font-medium tabular-nums">{picked.size === 1 ? "1 Umsatz" : `${picked.size} Umsätze`}</span> ausgewählt, offen <span className="font-medium tabular-nums">{formatMoney([...picked.values()].reduce((sum, value) => sum + value, 0), "EUR")}</span>{picked.size >= BULK_MAX && ". Mehr gehen nicht auf einmal."}</p>
+      <Button variant="ghost" size="sm" onClick={() => setPicked(new Map())}>Auswahl aufheben</Button>
+      <Button size="sm" onClick={(event) => setBulk({ ids: [...picked.keys()], opener: event.currentTarget })}>Gemeinsam kontieren</Button>
+    </section>}
+    {bulk && <OverlaySuspense><BulkKontierungDrawer owner={owner} bankIds={bulk.ids} opener={bulk.opener} onClosed={() => setBulk(null)} onSaved={() => { setPicked(new Map()); setRevision((value) => value + 1) }} /></OverlaySuspense>}
     {data && <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <p role="status" className="text-sm text-muted-foreground">{rows.length ? (data.page - 1) * data.page_size + 1 : 0}–{Math.min(data.page * data.page_size, data.total)} von {data.total} Umsätzen</p>
       <Pagination aria-label="Seiten der Umsatzliste" className="mx-0 w-auto justify-start"><PaginationContent>

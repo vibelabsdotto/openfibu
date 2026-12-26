@@ -115,7 +115,7 @@ export function TransactionDocumentLink({ owner, row, opener, finalFocus, onSave
       if (controller.signal.aborted) return
       done()
       setPending({ value: null, error: null })
-      toast.add({ title: message(saved), type: "success", timeout: 5000 })
+      toast.add({ title: message(saved), ...(saved.duplicates?.length ? { description: saved.duplicates[0].message, type: "warning", timeout: 12000 } : { type: "success", timeout: 5000 }) })
       onSaved()
     }).catch((cause) => {
       failed(documentError(cause))

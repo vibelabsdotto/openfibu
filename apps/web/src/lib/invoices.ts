@@ -1,3 +1,4 @@
+import type { RelatedIssue } from "@/lib/bookkeeping-api"
 import type { TaxFields } from "@/lib/tax-model"
 
 // Building a format costs more than using it, and a list formats every cell.
@@ -153,6 +154,8 @@ export type Invoice = ArchiveMetadata & {
   pdf_recipient_consent?: boolean
   /** Drafts only: details letters of this legal form need (GmbHG, HGB, AktG). */
   letterhead_missing?: { field: string; message: string }[]
+  /** Drafts only: this revenue may already be booked. */
+  warning_issues?: RelatedIssue[]
   pending_tax?: {
     mode?: "owner_force"
     override_reason_code?: "missing_seller_tax_id"

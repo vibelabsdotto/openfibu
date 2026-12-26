@@ -1,7 +1,7 @@
-import { bookkeepingId, bookkeepingRequest, BookkeepingUiError, currentBookkeepingOwner, ownerKey, sameIds, validJournal, type BookkeepingOwner, type JournalRow } from "./bookkeeping-api"
+import { bookkeepingId, bookkeepingRequest, BookkeepingUiError, currentBookkeepingOwner, ownerKey, sameIds, validJournal, type BookkeepingOwner, type JournalRow, type RelatedIssue } from "./bookkeeping-api"
 import { parsePeriod, PERIOD_RE, type Period } from "./periods"
 
-export type LockIssue = { id: string; code: string; message: string }
+export type LockIssue = RelatedIssue & { id: string }
 export type LockPreview = { version: "period-lock-v1"; period: string; period_state: Period; fingerprint: string; ids: string[]; can_lock: boolean; items: JournalRow[]; blocking_issues: LockIssue[]; warning_issues: LockIssue[]; unlock_mode: "additions_only" }
 export type LockIntent = { owner: BookkeepingOwner; period: string; payload: { version: "period-lock-v1"; expected_fingerprint: string; idempotency_key: string; note: string }; ids: string[]; items: JournalRow[] }
 export type LockResult = { version: "period-lock-v1"; period: string; ids: string[]; committed: true; replayed: boolean; locked: boolean; period_state: Period; unlock_mode: "additions_only" }

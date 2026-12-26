@@ -131,8 +131,10 @@ function RemovalDialog({ resource, owner, record, label, description, command, o
 
 /** Endgültige Löschung für nie festgeschriebene Entwürfe. Die Freigabe
  * entscheidet allein der Server; ein blockierter Versuch schaltet nichts frei. */
-export function RemovalDeleteAction({ resource, owner, record, label, disabled, onDeleted, finalFocus, actionLabel = "Löschen", renderTrigger }: SharedProps & {
+export function RemovalDeleteAction({ resource, owner, record, label, disabled, onRunning, onDeleted, finalFocus, actionLabel = "Löschen", renderTrigger }: SharedProps & {
   record: { id: string }; label: string; disabled?: boolean; onDeleted: (id: string) => void
+  /** A view that reads the record itself keeps showing it while this is true: the server already answers 404. */
+  onRunning?: (running: boolean) => void
   actionLabel?: string; renderTrigger?: (open: () => void, disabled: boolean, dialogOpen: boolean) => ReactNode
 }) {
   const [open, setOpen] = useState(false)
@@ -147,6 +149,7 @@ export function RemovalDeleteAction({ resource, owner, record, label, disabled, 
     request.current = controller
     setBusy(true)
     setError(null)
+    onRunning?.(true)
     try {
       await deleteRecord(resource, record.id, owner, controller.signal)
       if (controller.signal.aborted || request.current !== controller) return
@@ -156,6 +159,7 @@ export function RemovalDeleteAction({ resource, owner, record, label, disabled, 
     } catch (error) {
       if (controller.signal.aborted || request.current !== controller) return
       setError(removalError(error))
+      onRunning?.(false)
     } finally {
       if (!controller.signal.aborted && request.current === controller) { request.current = null; setBusy(false) }
     }

@@ -575,6 +575,13 @@
       "when": 1798227544696,
       "tag": "0081_gross_tax_rounded_once",
       "breakpoints": true
+    },
+    {
+      "idx": 82,
+      "version": "7",
+      "when": 1798240666613,
+      "tag": "0082_whole_cents",
+      "breakpoints": true
     }
   ]
 }

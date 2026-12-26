@@ -82,7 +82,9 @@ const messages: Record<string, string> = {
   invalid_non_taxable_capital: "Kapitalentstehung und Einzahlung benötigen den bestätigten Unterfall, nicht anwendbaren Steuersatz und Vorsteuerabzug sowie das passende SKR04-Kontenpaar.",
   invalid_exchange_difference: "Eine realisierte Kursdifferenz braucht eine manuelle EUR-Buchung im SKR04: Verlust Soll 6880 oder Gewinn Haben 4840 gegen Bank, Geldtransit, Verrechnung, Personenkonto oder 3300, ohne Umsatzsteuer.",
   exchange_difference_reversal_reference_required: "Eine negative Kursdifferenz braucht den belegten Stornobezug. Ein Nullbetrag ist keine Kursdifferenz.",
-  invalid_shareholder_clearing: "Die Gesellschafter-Verrechnung braucht eine manuelle EUR-Buchung im SKR04 zwischen 3510 und 1307, ohne Umsatzsteuer. Bankzahlungen an oder vom Gesellschafter sind reine Zahlungen.",
+  invalid_shareholder_clearing: "Die Gesellschafter-Verrechnung braucht eine manuelle EUR-Buchung im SKR04 ohne Umsatzsteuer: zwischen zwei Gesellschafterkonten (3510 bis 3518, 1307 bis 1309) oder zwischen einem davon und 3300 oder einem Kreditor. Bankzahlungen sind reine Zahlungen.",
+  invalid_rounding_difference: "Eine Rundungsdifferenz ist höchstens 5,00 € groß und bucht 6300 oder 4830 gegen ein Bestandskonto, ohne Umsatzsteuer. Bank und Kasse sind ausgeschlossen, dort gilt der Kontoauszug.",
+  rounding_difference_reversal_reference_required: "Eine negative Rundungsdifferenz braucht den belegten Stornobezug. Ein Nullbetrag ist keine Differenz.",
   shareholder_clearing_reversal_reference_required: "Eine negative Gesellschafter-Verrechnung braucht den belegten Stornobezug. Ein Nullbetrag ist keine Verrechnung.",
   invalid_other_non_exchange: "Ein sonstiger nicht steuerbarer Vorgang braucht eine manuelle EUR-Buchung im SKR04: Bank, Geldtransit, Verrechnung oder Personenkonto an 4830, 4835, 4837, 4839 oder 4970, beziehungsweise 6300 an eines dieser Konten, ohne Umsatzsteuer. Umsatzerlöskonten sind ausgeschlossen.",
   other_non_exchange_reason_required: "Bitte begründen, warum kein Leistungsaustausch vorliegt (mindestens 10 Zeichen), etwa Testüberweisung zur Kontoprüfung.",
@@ -110,7 +112,7 @@ const messages: Record<string, string> = {
   tax_amount_inconsistent: "Steuerbetrag, Betrag oder Buchungsrichtung widersprechen sich. Im Ursprungsablauf prüfen.",
   unexpected_tax_on_exempt_supply: "Diese Steuerkategorie erlaubt keinen Steuerbetrag.",
 }
-export function bookkeepingIssue(code: string) { return messages[code] ?? "Dieser Vorgang benötigt eine fachliche Prüfung anhand der Buchung und ihrer Originalnachweise." }
+export function bookkeepingIssue(code: string, message?: string) { return messages[code] ?? message ?? "Dieser Vorgang benötigt eine fachliche Prüfung anhand der Buchung und ihrer Originalnachweise." }
 export function bookkeepingError(error: unknown) {
   if (error instanceof BookkeepingUiError) return error.message
   if (error instanceof BookkeepingApiError) return messages[error.code] ?? error.detail ?? (error.status === 401 ? "Die Sitzung ist abgelaufen. Bitte erneut anmelden."
@@ -172,7 +174,9 @@ export type JournalRow = TaxFields & JournalGeneration & {
   debit_account: BookkeepingAccount | null; credit_account: BookkeepingAccount | null; contact: { id: string; name: string } | null;
   sources: BookkeepingSource[]; documents: BookkeepingDocumentRef[];
 }
-export type JournalDetail = JournalRow & { history: { id: string; action: string; actor: string; created_at: string; reason: string }[]; issues: { code: string; message: string }[]; reversal_draft_id?: string | null }
+export type JournalDetail = JournalRow & { history: { id: string; action: string; actor: string; created_at: string; reason: string }[]; issues: { code: string; message: string }[]; warning_issues?: RelatedIssue[]; reversal_draft_id?: string | null }
+/** `related` is the other record of a possible duplicate. */
+export type RelatedIssue = { code: string; message: string; related?: { type: "document" | "booking" | "invoice"; id: string } }
 export type JournalList = { items: JournalRow[]; total: number; page: number; page_size: number; years: number[] }
 export type PostingPreview = { ids: string[]; fingerprint: string; can_post: boolean; items: JournalRow[]; blocking_issues: { id: string; code: string; message: string }[]; warning_issues: { id: string; code: string; message: string }[] }
 export type PostingIntent = { ids: string[]; expected_fingerprint: string; idempotency_key: string; items: JournalRow[] }

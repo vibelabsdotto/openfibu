@@ -42,7 +42,15 @@ import {
   type FieldIssue,
 } from './required-fields/errors';
 import { DatabaseService } from '../database/database.service';
+import { assertWholeCents } from '../common/cents';
 import { writeAudit, type DbExecutor } from '../common/audit';
+import {
+  bookingFacts,
+  type DuplicateIssue,
+  invoiceDraftFacts,
+  invoiceDuplicateIssue,
+  invoiceDuplicates,
+} from '../common/duplicates';
 import { assertPeriodOpen } from '../common/periods';
 import {
   EU_B2B_SERVICE_REVENUE,
@@ -310,6 +318,8 @@ export interface InvoiceShape extends Partial<
   draft_version?: number;
   /** Drafts: details the legal form needs on letters and the profile lacks. */
   letterhead_missing?: { field: string; message: string }[];
+  /** Drafts: revenue that may already be in the books. */
+  warning_issues?: DuplicateIssue[];
   required_field_issues?: FieldIssue[];
   /** Write-free: what a finalize with `monthly_services` would reject (discounts). */
   monthly_service_issues?: FieldIssue[];
@@ -390,6 +400,8 @@ interface InvoiceRow {
   draft_version?: number;
   /** Drafts: details the legal form needs on letters and the profile lacks. */
   letterhead_missing?: { field: string; message: string }[];
+  /** Drafts: revenue that may already be in the books. */
+  warning_issues?: DuplicateIssue[];
   required_field_issues?: FieldIssue[];
   /** Write-free: what a finalize with `monthly_services` would reject (discounts). */
   monthly_service_issues?: FieldIssue[];
@@ -960,6 +972,16 @@ export class InvoicesService {
             exec,
           )
         )?.missing ?? [];
+    if (shape.status === 'draft' && shape.document_type === 'invoice') {
+      const tenant = tenantId();
+      const [facts] = await invoiceDraftFacts(exec, tenant, id);
+      shape.warning_issues = facts
+        ? invoiceDuplicates(
+            { bookings: await bookingFacts(exec, tenant) },
+            facts,
+          ).map(invoiceDuplicateIssue)
+        : [];
+    }
     return shape;
   }
 
@@ -1998,6 +2020,7 @@ export class InvoicesService {
           )
         )
           throw new BadRequestException({ error: 'invalid_amount' });
+        dto.allocations.forEach((a) => assertWholeCents(a.gross, 'amount'));
         const amount = Number(
           dto.allocations.reduce((n, a) => n + BigInt(a.gross), 0n),
         );
@@ -2053,6 +2076,7 @@ export class InvoicesService {
         : parseEuroInput(dto.amount_eur, 'amount');
     if (!Number.isSafeInteger(amount) || amount <= 0)
       throw new BadRequestException({ error: 'invalid_amount' });
+    assertWholeCents(amount, 'amount');
     const paidAt = dto.paid_at ?? todayIso();
     assertDate(paidAt, 'paid_at');
     if (paidAt > todayIso())
@@ -3684,7 +3708,10 @@ export class InvoicesService {
   }
 
   async addRefund(id: string, dto: RefundDto, actor: string) {
-    const amount = parseEuroInput(dto.amount_eur, 'amount');
+    const amount = assertWholeCents(
+      parseEuroInput(dto.amount_eur, 'amount'),
+      'amount',
+    );
     assertDate(dto.refunded_at, 'refunded_at');
     if (
       amount <= 0 ||

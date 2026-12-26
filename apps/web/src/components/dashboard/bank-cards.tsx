@@ -42,6 +42,7 @@ type TrialBalance = {
   includes_drafts?: boolean
   draft_count?: number
   draft_issues?: { booking_id: string }[]
+  excluded_drafts?: { count: number; amount: number; reasons: { code: string; message: string; count: number }[] }
 }
 type Connections = {
   items: {
@@ -226,11 +227,20 @@ export function BankOverview({
                       })}
                     </ItemGroup>
                     {excludedDrafts > 0 && (
-                      <p className="text-xs text-muted-foreground">
-                        {excludedDrafts === 1
-                          ? "1 Entwurf ließ sich nicht berechnen und fehlt im Buchsaldo."
-                          : `${excludedDrafts} Entwürfe ließen sich nicht berechnen und fehlen im Buchsaldo.`}
-                      </p>
+                      <div className="text-xs text-muted-foreground">
+                        <p>
+                          <Link href={MONTHS_HREF} className="underline-offset-4 hover:text-foreground hover:underline">
+                            {draftsLabel(excludedDrafts)}
+                          </Link>
+                          {excludedDrafts === 1 ? " fehlt" : " fehlen"} im Buchsaldo
+                          {report.excluded_drafts ? `, zusammen ${formatMinor(report.excluded_drafts.amount)}:` : "."}
+                        </p>
+                        <ul className="list-disc pl-4">
+                          {report.excluded_drafts?.reasons.map((reason) => (
+                            <li key={reason.code}>{reason.count} × {reason.message}</li>
+                          ))}
+                        </ul>
+                      </div>
                     )}
                     {report.skipped_foreign > 0 && (
                       <p className="text-xs text-muted-foreground">

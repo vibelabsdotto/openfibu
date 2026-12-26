@@ -352,18 +352,30 @@ describe('Other non-exchange receipt on PostgreSQL', () => {
     expect(after.rows[0].n).toBe(before.rows[0].n + 1);
   });
 
-  it('blocks a revenue account in the posting and period preview', async () => {
+  it('refuses a revenue account and blocks a stored one in the previews', async () => {
     const bank = await bankHead();
     const entry = (
       await api('post', `/v1/bookings/${bank.id}/entries`)
         .send({
           amount_eur: '0.16',
           coa_id: accounts['1800'],
-          counter_coa_id: accounts['4400'],
+          counter_coa_id: accounts['4830'],
           ...otherNonExchange(REASON),
         })
         .expect(201)
     ).body as { id: string };
+    const revenue = { counter_coa_id: accounts['4400'] };
+    const refused = await api('put', `/v1/bookings/${entry.id}`)
+      .send(revenue)
+      .expect(422);
+    expect((refused.body as { error: string }).error).toBe(
+      'invalid_other_non_exchange',
+    );
+    // A draft stored before this check.
+    await db.pool.query('update bookings set counter_coa_id=$2 where id=$1', [
+      entry.id,
+      accounts['4400'],
+    ]);
     const posting = (
       await api('post', '/v1/bookings/posting-preview')
         .send({ ids: [entry.id] })

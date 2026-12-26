@@ -1,6 +1,6 @@
 "use client"
 
-import { useId } from "react"
+import { useId, type ReactNode } from "react"
 import { BookkeepingSelect } from "@/components/bookkeeping/bookkeeping-shared"
 import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
@@ -83,14 +83,15 @@ function decimal(value: string, label: string, max?: number): { value?: number; 
 }
 
 /** Only an SKR04 bank account against bank, transit, capital, payables, a
- * five-digit personal account or a settlement account (shareholder 1307/3510,
+ * five-digit personal account or a settlement account (shareholder 1307 to
+ * 1309 and 3510 to 3518, other debts 3500/3700, provisions 3070 to 3099,
  * loans, dividends and settlements with owners 2020–2029, 2070–2079, 3519,
  * 3635, 3645, 3650, 3760, payroll 3720/3730/3740, VAT prepayment 3820, income
  * taxes 1435/1450/3035/3040) is a pure payment (server rule
  * paymentPair). */
 export function isPaymentPair(debit: string, credit: string): boolean {
   const bank = (number: string) => /^18\d{2}$/.test(number)
-  const counterpart = (number: string) => /^[1-9]\d{4}$/.test(number) || bank(number) || ["1298", "1360", "1460", "3300", "1307", "3510", "3720", "3730", "3740", "3820", "1435", "1450", "3035", "3040", "3519", "3635", "3645", "3650", "3760"].includes(number) || /^20[27]\d$/.test(number)
+  const counterpart = (number: string) => /^[1-9]\d{4}$/.test(number) || bank(number) || ["1298", "1360", "1460", "3300", "3500", "3700", "3720", "3730", "3740", "3820", "1435", "1450", "3035", "3040", "3519", "3635", "3645", "3650", "3760"].includes(number) || /^(?:20[27]\d|130[789]|351[0-8]|30[7-9]\d)$/.test(number)
   return debit !== credit && ((bank(debit) && counterpart(credit)) || (bank(credit) && counterpart(debit)))
 }
 
@@ -215,8 +216,9 @@ function Choice({ label, options, value, disabled, onChange, description }: { la
   </Field>
 }
 
-export function KontierungTaxFields({ value, derived, catalog, postingKind, disabled, onChange }: {
+export function KontierungTaxFields({ value, derived, catalog, postingKind, disabled, onChange, taxDateField }: {
   value: TaxInput; derived: DerivedTax; catalog: TaxCaseCatalog | null; postingKind: "manual" | "payment"; disabled: boolean; onChange: (patch: Partial<TaxInput>) => void
+  /** Replaces the date input where one form covers several days. */ taxDateField?: ReactNode
 }) {
   const id = useId()
   if (postingKind === "payment") return <FieldSet className="min-w-0">
@@ -251,8 +253,8 @@ export function KontierungTaxFields({ value, derived, catalog, postingKind, disa
         <Field className="@md/field-group:col-span-2"><FieldLabel htmlFor={`${id}-basis`}>Grundlage der Aufteilung</FieldLabel><Input id={`${id}-basis`} disabled={disabled} placeholder="z. B. Flächenschlüssel laut Mietvertrag" value={value.deductionBasis} onChange={(event) => onChange({ deductionBasis: event.target.value })} /></Field>
         <Field className="@md/field-group:col-span-2"><FieldLabel htmlFor={`${id}-reason`}>Begründung der Aufteilung</FieldLabel><Input id={`${id}-reason`} disabled={disabled} value={value.deductionReason} onChange={(event) => onChange({ deductionReason: event.target.value })} /></Field>
       </>}
-      {selected && <Field><FieldLabel htmlFor={`${id}-tax-date`}>Steuerdatum</FieldLabel><Input id={`${id}-tax-date`} type="date" disabled={disabled} value={value.taxDate} onChange={(event) => onChange({ taxDate: event.target.value })} />
-        <FieldDescription>{derived.taxDateRequired ? "Für diesen Steuerfall erforderlich, meist das Leistungsdatum." : "Leer heißt: wie Buchungsdatum."}</FieldDescription></Field>}
+      {selected && (taxDateField ?? <Field><FieldLabel htmlFor={`${id}-tax-date`}>Steuerdatum</FieldLabel><Input id={`${id}-tax-date`} type="date" disabled={disabled} value={value.taxDate} onChange={(event) => onChange({ taxDate: event.target.value })} />
+        <FieldDescription>{derived.taxDateRequired ? "Für diesen Steuerfall erforderlich, meist das Leistungsdatum." : "Leer heißt: wie Buchungsdatum."}</FieldDescription></Field>)}
       {derived.contextKeys.map((key) => {
         const kind = CONTEXT[key]
         const raw = value.context[key] ?? ""

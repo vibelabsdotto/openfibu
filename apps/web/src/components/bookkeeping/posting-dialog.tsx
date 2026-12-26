@@ -125,7 +125,7 @@ export function PostingDialog({ owner, ids, opener, onClosed, onSaved }: { owner
             {months.map((month) => <Badge key={month} variant={lockedMonths?.has(month) ? "destructive" : "outline"}>{periodLabel(month)}{lockedMonths === null ? "" : lockedMonths.has(month) ? ", gesperrt" : ", offen"}</Badge>)}
             {preview && (preview.blocking_issues.length ? <Badge variant="destructive">{preview.blocking_issues.length} Blocker</Badge> : <Badge variant="secondary">Bereit</Badge>)}
           </div>
-          {preview && <BookingIssues blocking={preview.blocking_issues} warnings={preview.warning_issues} items={preview.items} fallback="Buchung" />}
+          {preview && <BookingIssues blocking={preview.blocking_issues} warnings={preview.warning_issues} items={preview.items} fallback="Buchung" owner={owner} />}
           <BookingItemsTable label="Festzuschreibende Buchungen" items={items} issues={preview ? [...preview.blocking_issues, ...preview.warning_issues] : []} catalog={catalog.data} />
         </>}
         {!pending && preview?.can_post && !preview.blocking_issues.length && <Field orientation="horizontal"><Checkbox id="posting-reviewed" checked={reviewed} disabled={busy} onCheckedChange={setReviewed} /><FieldLabel htmlFor="posting-reviewed">{items.length === 1 ? "Ich habe die Buchung geprüft. Sie wird unveränderbar festgeschrieben." : `Ich habe alle ${items.length} Buchungen geprüft. Sie werden unveränderbar festgeschrieben.`}</FieldLabel></Field>}

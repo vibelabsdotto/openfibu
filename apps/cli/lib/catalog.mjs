@@ -1,12 +1,13 @@
 import fs from 'node:fs';
 import { PERIOD_HELP } from './period-commands.mjs';
+import { BOOKING_ROUTES, BULK_HELP, CENTS_HELP } from './booking-commands.mjs';
 import { SETTLE_HELP } from './settle-commands.mjs';
 import { TAX_SUPPLEMENT_BATCH_HELP } from './tax-supplement-commands.mjs';
 import { REMINDER_HELP } from './reminder-commands.mjs';
 import { ANNUAL_CLOSING_HELP, ANNUAL_CLOSING_ROUTES } from './annual-closing-commands.mjs';
 import { OVERVIEW_HELP, PREVIEW_HELP } from './overview-commands.mjs';
 import { COMPANY_TAX_HELP, COMPANY_TAX_ROUTES } from './company-tax-commands.mjs';
-import { ARTICLE_ADD_HELP, BOOKING_STATUS_HELP, COMMAND_FLAGS, CONTACT_DETAILS_HELP } from './commands.mjs';
+import { ARTICLE_ADD_HELP, BOOKING_STATUS_HELP, BOOKINGS_LIST_HELP, COMMAND_FLAGS, CONTACT_DETAILS_HELP } from './commands.mjs';
 import { EXTRA_ROUTES, extraFlags } from './extra-commands.mjs';
 import { BOOLEAN_FLAGS } from './args.mjs';
 import { BOOKING_TAX_HELP, BOOKING_LIFECYCLES, TAX_RATE_STATUSES, INPUT_TAX_DEDUCTIONS } from './booking-tax.mjs';
@@ -180,7 +181,7 @@ const NOTES = {
   'filing add': 'POST /v1/filings legt die Abgabeakte aus dem aktuellen UStVA-Stand an (Status prepared, snapshot_hash). Keine Übermittlung. Danach die Übermittlung in Mein ELSTER selbst vornehmen und mit filing event add --type submitted samt Beleg, Referenz und Notiz erfassen. Weicht der Journalstand zwischen Akte und Ereignis ab, antwortet die API 409 filing_stale; dann neue Akte anlegen statt das Ereignis an die alte zu hängen. Optional --expected-snapshot-hash mit snapshot_hash aus der geprüften ustva preview --json (64 kleine Hexzeichen): Weicht der aktuelle Stand davon ab, legt die API keine Akte an und antwortet 409 filing_stale. Dann Vorschau neu lesen und prüfen. Nur Inhaber, Token-Scopes write und admin.',
   'filing event add': 'POST /v1/filings/:id/events erfasst submitted, accepted oder rejected mit Pflichtangaben --document-id (Nachweis), --reference und --note. Keine Übermittlung durch OpenFibu. 409 filing_stale heißt: Zahlen der Akte passen nicht mehr zum Journal, Ereignis nicht erfassen, neue Akte anlegen. Optional --expected-snapshot-hash mit dem snapshot_hash des tatsächlich gemeldeten Stands (64 kleine Hexzeichen, siehe filing show): Weicht er vom snapshot_hash der Akte ab, antwortet die API 409 filing_stale und erfasst nichts. Nur Inhaber, Token-Scopes write und admin.',
   dashboard: 'GET /v1/dashboard, lesend. --basis journal (Standard, festgeschriebene EUR-GuV) oder bank (Bankzufluss nach Bankdatum, kein Gewinn). --include-drafts ergänzt bei basis journal aktive Entwürfe als Vorschau (draft_count, draft_issues). Token-Scope read.',
-  'report trial-balance': 'GET /v1/reports/trial-balance, lesend. Standard: nur festgeschriebene EUR-Journalzeilen. --include-drafts nimmt aktive Entwürfe als Vorschau auf (includes_drafts, draft_count, draft_issues); das ist kein offizieller Bericht.',
+  'report trial-balance': 'GET /v1/reports/trial-balance, lesend. Standard: nur festgeschriebene EUR-Journalzeilen. --include-drafts nimmt aktive Entwürfe als Vorschau auf (includes_drafts, draft_count, draft_issues); das ist kein offizieller Bericht. excluded_drafts nennt immer die Entwürfe, die nicht mitzählen: Anzahl, Summe, Gründe mit Text und jede Buchung. Sind welche dabei, steht ein Hinweis auf stderr.',
   'document update': 'Ändert nur --info, --counterparty, --amount und --currency. Belegnummer und Belegdatum sind nach dem Upload gesperrt (API 409 document_locked); die CLI lehnt --number und --date vorab ab. Bankquellen-Belege nehmen keine strukturierten Felder an (409 document_bank_source).',
   'period unlock': 'Entsperrt nur für Ergänzungen mit ausdrücklichem --reason. Bestehende Journalzeilen bleiben unverändert. Neue Sperre verlangt neue Vorschau und neuen Schlüssel.',
   'contact add': CONTACT_DETAILS_HELP,
@@ -207,7 +208,7 @@ const NOTES = {
   'filing show': 'GET /v1/filings/:id, ausschließlich lesend. Gespeicherter Snapshot unverändert, official_form wird beim Lesen aus dem Snapshot abgeleitet und ist für Snapshots ohne Schema 2026 null.',
   'booking controls': BOOKING_CONTROLS_HELP,
   'booking evidence add': 'Verknüpft einen Originalnachweis oder ergänzt eine ausdrücklich gewählte historische Erklärung. capture_review ist freiwillig, keine Pflicht für Routinevorgänge und keine Journalfreigabe. internal_exception bleibt eine begründete Owner-Ausnahme ohne Vorsteuer. Vorhandene Nachweise und Historie bleiben unverändert.',
-  bookings: `${BOOKING_STATUS_HELP}\n${BOOKING_TAX_HELP}`,
+  bookings: `${BOOKINGS_LIST_HELP}\n${BOOKING_STATUS_HELP}\n${BOOKING_TAX_HELP}`,
   'booking show': `${BOOKING_STATUS_HELP}\n${BOOKING_TAX_HELP}`,
   'booking tax-cases': `GET /v1/bookings/tax-cases, ausschließlich lesend. Fall-IDs, Unterfälle, allowed_rates, input_tax_deductions und required_fields vom Server, kein zweiter Client-Katalog. Support capture/posting/correction/ustva/datev und blocking_reason getrennt anzeigen. --json erhält sämtliche API-Felder unverändert. Ein Katalogeintrag allein gibt keinen Vorgang frei.`,
   'booking journal': `GET /v1/bookings/journal, nur Journal-Entries, keine Bankköpfe und keine zusätzliche Steuerberechnung. Stabile serverseitige Pagination und originale Kontenwirkung, Rohdaten inklusive aller Steuerfelder, Kontext, Rolle, Modell-/Regelversionen und null. lifecycle ausschließlich draft|posted|reversed. --direction statt --order.`,
@@ -226,11 +227,11 @@ const NOTES = {
   'booking add': `Immer Entwurf bis zur Periodensperre, auch mit beiden Konten.\n${BOOKING_TAX_HELP}`,
   'booking update': `Ändert nur Entwürfe. Ausgelassene Felder bleiben unverändert; die API prüft den vollständigen Entwurf.\n${BOOKING_TAX_HELP}`,
   'booking entry add': `Erstellt standardmäßig eine Entry-Kontierung als Entwurf am angegebenen Bankkopf. Die API prüft denselben Steuerfallvertrag wie bei booking add. Rücklesung prüft die konkrete Kind-ID und parent_booking_id.\n${BOOKING_TAX_HELP}`,
-  'booking rm': 'Nur löschbare Entwürfe. Festgeschriebene Buchungen mit booking reverse korrigieren.',
-  'booking reverse': 'Erzeugt Gegenbuchung, löscht keine Buchungshistorie.',
+  'booking rm': 'Nur löschbare Entwürfe. Festgeschriebene Buchungen mit booking reverse korrigieren. Ein Storno-Entwurf wird mit allen seinen Zeilen gelöscht, die ursprüngliche Buchung bleibt gebucht.',
+  'booking reverse': 'Erzeugt die Gegenbuchung als Entwurf, löscht keine Buchungshistorie. --reason ist Pflicht (mindestens 10 Zeichen). --date YYYY-MM-DD wählt den Tag. Ohne --date: der Tag der Buchung, solange ihr Monat offen ist, sonst der erste Tag des ersten offenen Monats danach. Die Antwort nennt den Tag in reversal {date, basis, message}. Vor der Buchung (reversal_before_original) oder in einem gesperrten Monat (period_locked mit first_open_date) lehnt die API ab. Vor der Periodensperre nimmt booking rm den Storno-Entwurf zurück.',
   'invoice finalize': `${INVOICE_PDF_HELP}\n\n${MONTHLY_SERVICE_HELP}`,
   'invoices': INVOICE_TRACKING_HELP,
-  'invoice show': `${INVOICE_REQUIRED_FIELDS_HELP}\n\n${INVOICE_TRACKING_HELP}`,
+  'invoice show': `Ein Entwurf nennt in warning_issues, wenn der Erlös vermutlich schon gebucht ist (revenue_maybe_booked, related ist die Buchung). Dann den Entwurf nicht finalisieren.\n${INVOICE_REQUIRED_FIELDS_HELP}\n\n${INVOICE_TRACKING_HELP}`,
   'invoice tax-supplement list': 'Liest das vollständige Array, leer ohne Ergänzung. Token-Scope read. Keine automatische Anlage oder Mail.',
   'invoice tax-supplement show': 'Liest die vollständige Ergänzung mit Originalreferenz, Hashes, voluntary, delivery_status und send_attempts. Token-Scope read. Provider-Annahme ist kein Zustellnachweis.',
   'invoice tax-supplement add': TAX_SUPPLEMENT_HELP,
@@ -261,12 +262,13 @@ const NOTES = {
   'context remove': 'Entfernt nur Kontext und dessen aktive Auswahl im gewählten Scope, niemals Token.',
 };
 for (const command of [...Object.keys(COMMAND_FLAGS), ...Object.keys(EXTRA_ROUTES)]) {
-  if (command.endsWith(' rm')) NOTES[command] = WORKFLOW_REMOVAL_HELP;
+  if (command.endsWith(' rm')) NOTES[command] = command === 'booking rm' ? `${NOTES[command]}\n${WORKFLOW_REMOVAL_HELP}` : WORKFLOW_REMOVAL_HELP;
 }
 for (const command of Object.keys(ANNUAL_CLOSING_ROUTES)) {
   NOTES[command] = ANNUAL_CLOSING_HELP;
 }
 for (const command of Object.keys(COMPANY_TAX_ROUTES)) NOTES[command] = COMPANY_TAX_HELP;
+for (const command of Object.keys(BOOKING_ROUTES)) NOTES[command] = command.startsWith('booking bulk ') ? BULK_HELP : CENTS_HELP;
 for (const command of Object.keys(BANK_ROUTES)) {
   NOTES[command] = BANK_HELP;
 }

@@ -631,7 +631,7 @@ export class AppropriationsService {
       }[];
       const current = fiscalYearAt(await this.legalForms.profiles(tx), today());
       const dayOf = (date: string) =>
-        current && date < current.from ? date : today();
+        (current && date < current.from) || date > today() ? date : today();
       const locked = await this.lockedMonths(
         tx,
         linked
@@ -675,7 +675,7 @@ export class AppropriationsService {
         await this.link(
           tx,
           reversal,
-          reversed,
+          reversed.id,
           booking.partner_id,
           booking.purpose,
         );

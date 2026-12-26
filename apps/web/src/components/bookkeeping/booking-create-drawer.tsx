@@ -130,7 +130,7 @@ export function BookingCreateDrawer({ owner, receipt, opener, onSaved, onClosed 
     if (detail) client.setQueryData(bookkeepingQuery(owner, journalEntryPath(id)).queryKey, detail)
     // A freshly linked original is checked when the month is locked; that is no task for the user.
     const issue = detail?.issues.find((item) => item.code !== "booking_evidence_review_required")
-    onSaved({ id, hint: issue ? issueText(issue.message) : null })
+    onSaved({ id, hint: detail?.warning_issues?.[0]?.message ?? (issue ? issueText(issue.message) : null) })
   }
   function save() {
     if (attempt || missing.length || problem || !debit || !credit || !gross) return

@@ -20,6 +20,7 @@ import { Separator } from "@/components/ui/separator";
 import { Spinner } from "@/components/ui/spinner";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useCompanyVat } from "@/lib/use-company-vat";
+import { RelatedHints } from "@/components/bookkeeping/related-hints";
 import { PillTabsContent } from "@/components/ui/pill-tabs";
 import { InvoiceItemsFields } from "./invoice-fields";
 import { contactRecipient, InvoiceRecipientFields } from "./invoice-recipient-fields";
@@ -442,6 +443,7 @@ function InvoiceForm({
               </AlertDescription>
             </Alert>
           )}
+          <RelatedHints owner={owner} issues={initial?.warning_issues} title="Vielleicht schon gebucht" />
           {!!initial?.letterhead_missing?.length && (
             <Alert role="note">
               <AlertTitle>Angaben für die Fußzeile fehlen</AlertTitle>

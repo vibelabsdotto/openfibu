@@ -66,10 +66,96 @@ type CoaRow = {
 interface DraftIssue {
   booking_id: string;
   reason: string;
+  message: string;
+  booking_date: string;
+  amount: number;
+  currency: string;
+  notes: string;
 }
 
 const uuidList = (ids: readonly string[]) =>
   sql`${`{${ids.join(',')}}`}::uuid[]`;
+
+/** Drafts a balance leaves out, so that nothing is missing silently. */
+export interface ExcludedDrafts {
+  count: number;
+  /** Sum of the EUR drafts; other currencies only count. */
+  amount: number;
+  amount_eur: string;
+  reasons: Array<{
+    code: string;
+    message: string;
+    count: number;
+    amount: number;
+    amount_eur: string;
+  }>;
+  items: Array<{
+    booking_id: string;
+    booking_date: string;
+    amount: number;
+    currency: string;
+    notes: string;
+    reasons: string[];
+  }>;
+}
+
+const DRAFT_REASONS: Record<string, string> = {
+  foreign_currency_without_eur_basis:
+    'Fremdwährung ohne Betrag in Euro. Buche den Betrag in Euro.',
+  unsafe_money_amount: 'Der Betrag ist zu groß.',
+  draft_accounts_required: 'Soll- oder Habenkonto fehlt.',
+  draft_amount_required: 'Der Betrag ist null.',
+  draft_tax_components_mismatch:
+    'Die Steuerzeilen passen nicht zur Buchung. Lege den Entwurf neu an.',
+  draft_tax_source_unavailable: 'Die Buchung zu dieser Steuerzeile fehlt.',
+  not_posted:
+    'Entwurf, noch nicht festgeschrieben. Zählt erst nach dem Sperren des Monats.',
+};
+
+const excludedDrafts = (issues: DraftIssue[]): ExcludedDrafts => {
+  const items = new Map<string, ExcludedDrafts['items'][number]>();
+  const reasons = new Map<string, ExcludedDrafts['reasons'][number]>();
+  const eur = (issue: DraftIssue) =>
+    issue.currency === 'EUR' && Number.isSafeInteger(issue.amount)
+      ? Math.abs(issue.amount)
+      : 0;
+  let amount = 0;
+  for (const issue of issues) {
+    const item = items.get(issue.booking_id);
+    if (item) item.reasons.push(issue.reason);
+    else {
+      items.set(issue.booking_id, {
+        booking_id: issue.booking_id,
+        booking_date: issue.booking_date,
+        amount: issue.amount,
+        currency: issue.currency,
+        notes: issue.notes,
+        reasons: [issue.reason],
+      });
+      amount += eur(issue);
+    }
+    const reason = reasons.get(issue.reason) ?? {
+      code: issue.reason,
+      message: issue.message,
+      count: 0,
+      amount: 0,
+      amount_eur: '',
+    };
+    reason.count += 1;
+    reason.amount += eur(issue);
+    reasons.set(issue.reason, reason);
+  }
+  return {
+    count: items.size,
+    amount,
+    amount_eur: toEur(amount),
+    reasons: [...reasons.values()].map((reason) => ({
+      ...reason,
+      amount_eur: toEur(reason.amount),
+    })),
+    items: [...items.values()],
+  };
+};
 
 const POSTED = new Set(['posted', 'reversed']);
 
@@ -240,7 +326,20 @@ export class BilanzService {
       : [];
     const addIssues = (row: LegRow, reasons: string[]) => {
       for (const reason of new Set(reasons))
-        issues.push({ booking_id: str(row.id), reason });
+        issues.push({
+          booking_id: str(row.id),
+          reason,
+          message: DRAFT_REASONS[reason] ?? messages.get(reason) ?? reason,
+          booking_date: isoDay(row.booking_date),
+          amount: Number(row.amount),
+          currency: str(row.currency),
+          notes: str(row.notes),
+        });
+    };
+    const messages = new Map<string, string>();
+    const code = (issue: { code: string; message: string }) => {
+      messages.set(issue.code, issue.message);
+      return issue.code;
     };
     const plans = await inspectActiveTaxComponents(
       this.db,
@@ -273,9 +372,7 @@ export class BilanzService {
         addIssues(row, ['unsafe_money_amount']);
         continue;
       }
-      const reasons = taxCaseIssues(readTaxSource(row), 'posting').map(
-        (issue) => issue.code,
-      );
+      const reasons = taxCaseIssues(readTaxSource(row), 'posting').map(code);
       if (
         !row.coa_number ||
         !row.counter_coa_number ||
@@ -287,7 +384,7 @@ export class BilanzService {
         components: [],
         blocking_issues: [],
       };
-      reasons.push(...plan.blocking_issues.map((issue) => issue.code));
+      reasons.push(...plan.blocking_issues.map(code));
       const components = storedComponents.filter(
         (component) => component.tax_source_booking_id === row.id,
       );
@@ -529,6 +626,44 @@ export class BilanzService {
       { soll: 0, haben: 0 },
     );
     return { as_of: asOf, accounts, totals, skipped_foreign: skippedForeign };
+  }
+
+  /** The balance somebody reads, with every draft it leaves out. */
+  async trialBalanceReport(asOf: string, includeDrafts: boolean) {
+    const preview = await this.trialBalance(asOf, true);
+    const issues = preview.draft_issues ?? [];
+    if (includeDrafts)
+      return { ...preview, excluded_drafts: excludedDrafts(issues) };
+    const known = new Set(issues.map((issue) => issue.booking_id));
+    const drafts = await this.db.execute<{
+      id: string;
+      booking_date: unknown;
+      amount: string;
+      currency: string;
+      notes: string;
+    }>(sql`select b.id, b.booking_date, b.amount, b.currency, b.notes
+      from bookings b where b.tenant_id=${tenantId()} and b.type='entry'
+        and b.status='draft' and b.tax_source_booking_id is null
+        and b.posting_kind <> 'manual-tax' and b.booking_date <= ${asOf}
+        and ${workflowRecordFilter('booking', sql`b.id`)}
+      order by b.booking_date, b.created_at, b.id`);
+    return {
+      ...(await this.trialBalance(asOf)),
+      excluded_drafts: excludedDrafts([
+        ...issues,
+        ...drafts.rows
+          .filter((row) => !known.has(row.id))
+          .map((row) => ({
+            booking_id: row.id,
+            reason: 'not_posted',
+            message: DRAFT_REASONS.not_posted,
+            booking_date: isoDay(row.booking_date),
+            amount: Number(row.amount),
+            currency: row.currency,
+            notes: row.notes,
+          })),
+      ]),
+    };
   }
 
   /** SuSa including active drafts (preview, not an official report). */
