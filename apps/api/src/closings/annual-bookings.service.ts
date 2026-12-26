@@ -82,6 +82,8 @@ export class AnnualBookingsService {
   async bookAll(
     year: ClosingKey,
     reason: string,
+    /** Refuses if something else would be booked than what was confirmed. */
+    expected?: readonly string[],
   ): Promise<{ booked: BookedProposal[]; months: string[] }> {
     return this.write(async (tx, files) => {
       const actor = currentTenant().email;
@@ -101,6 +103,19 @@ export class AnnualBookingsService {
             error: 'closing_draft_differs',
             message: `${wrong.title}: ${wrong.note}`,
             booking_id: wrong.booking_id,
+          });
+        if (
+          round === 0 &&
+          expected &&
+          ready
+            .map((p) => `${p.key}:${p.amount}`)
+            .sort()
+            .join() !== [...expected].sort().join()
+        )
+          throw new ConflictException({
+            error: 'closing_proposals_changed',
+            message:
+              'Die Abschlussbuchungen haben sich inzwischen geändert. Es ist nichts gebucht. Bitte die neuen Beträge prüfen und noch einmal bestätigen.',
           });
         if (!ready.length) break;
         const touched = [...new Set(ready.map((p) => p.date.slice(0, 7)))];

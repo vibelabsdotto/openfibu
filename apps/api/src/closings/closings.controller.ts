@@ -86,6 +86,7 @@ export class ClosingsController {
     const { booked, months } = await this.bookings.bookAll(
       key,
       dto.reason?.trim() ?? '',
+      dto.expected,
     );
     return { ...(await this.service.year(key)), booked, locked_months: months };
   }

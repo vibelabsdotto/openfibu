@@ -6,6 +6,7 @@ import { EBilanzDrawer } from "@/components/bookkeeping/ebilanz-drawer"
 import { ClosingsSection } from "@/components/bookkeeping/closings-section"
 import { BookkeepingSelect, ResourceState } from "@/components/bookkeeping/bookkeeping-shared"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
@@ -208,12 +209,14 @@ function GuidedClosing({ data, owner, onChanged }: { data: AnnualYear; owner: Bo
 /** Costs, taxes and reserve depend on each other, so one step books them all. */
 function BookAll({ data, busy, run, problem }: Pick<RowProps, "data" | "busy" | "run" | "problem">) {
   const [reason, setReason] = useState<string | null>(null)
+  const [confirming, setConfirming] = useState(false)
   const proposals = data.proposals ?? []
   const ready = proposals.filter(bookable)
   const locked = [...new Set(ready.flatMap((proposal) => proposal.locked_period ?? []))]
+  const months = [...new Set(ready.map((proposal) => proposal.date.slice(0, 7)))].sort()
   const wrong = proposals.find((proposal) => proposal.differs)
   const before = data.items.filter((item) => item.before_taxes && item.status === "open").map((item) => item.title)
-  const book = (why?: string) => run("book-all", () => bookAllProposals(keyOf(data), why), "Abschlussbuchungen gebucht")
+  const book = (why?: string) => run("book-all", () => bookAllProposals(keyOf(data), ready, why), "Abschlussbuchungen gebucht")
   return <section aria-label="Abschlussbuchungen" className="flex min-w-0 flex-col gap-3 rounded-xl border bg-background p-4">
     <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <div className="min-w-0">
@@ -224,13 +227,18 @@ function BookAll({ data, busy, run, problem }: Pick<RowProps, "data" | "busy" | 
           : before.length ? `Vorher noch erledigen: ${before.join(", ")}.`
           : "Erst die offenen Punkte erledigen, dann lassen sich die Abschlussbuchungen buchen."}</p>
       </div>
-      {reason === null && ready.length > 0 && <Button className="shrink-0" disabled={busy !== null} onClick={() => locked.length ? setReason(`Abschlussbuchungen ${data.year}`) : book()}>{busy === "book-all" && <Spinner data-icon="inline-start" aria-hidden />}Alles buchen</Button>}
+      {reason === null && ready.length > 0 && <Button className="shrink-0" disabled={busy !== null} onClick={() => locked.length ? setReason(`Abschlussbuchungen ${data.year}`) : setConfirming(true)}>{busy === "book-all" && <Spinner data-icon="inline-start" aria-hidden />}Alles buchen</Button>}
     </div>
     {reason !== null && <form className="flex max-w-xl flex-col gap-3" onSubmit={(event) => { event.preventDefault(); if (reason.trim()) { book(reason.trim()); setReason(null) } }}>
       <Field><FieldLabel htmlFor="book-all-reason">Warum wird {locked.map(formatMonth).join(", ")} noch einmal geöffnet?</FieldLabel><Input id="book-all-reason" autoFocus maxLength={2000} value={reason} onChange={(event) => setReason(event.target.value)} /></Field>
       <div className="flex gap-2"><Button type="submit" size="sm" disabled={!reason.trim()}>Buchen</Button><Button type="button" size="sm" variant="ghost" onClick={() => setReason(null)}>Abbrechen</Button></div>
     </form>}
     {problem("book-all")}
+    <AlertDialog open={confirming} onOpenChange={setConfirming}><AlertDialogContent>
+      <AlertDialogHeader><AlertDialogTitle>Abschlussbuchungen buchen?</AlertDialogTitle><AlertDialogDescription>Danach {months.length > 1 ? "sind" : "ist"} {months.map(formatMonth).join(", ")} gesperrt.</AlertDialogDescription></AlertDialogHeader>
+      <dl className="flex min-w-0 flex-col gap-1 text-sm">{ready.map((proposal) => <div key={proposal.key} className="flex min-w-0 justify-between gap-4"><dt className="min-w-0 break-words text-muted-foreground">{proposal.title}</dt><dd className="shrink-0 tabular-nums">{formatMinor(proposal.amount)}</dd></div>)}</dl>
+      <AlertDialogFooter><AlertDialogCancel>Abbrechen</AlertDialogCancel><AlertDialogAction onClick={() => { setConfirming(false); book() }}>Buchen und sperren</AlertDialogAction></AlertDialogFooter>
+    </AlertDialogContent></AlertDialog>
   </section>
 }
 

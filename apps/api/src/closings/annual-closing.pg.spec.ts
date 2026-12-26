@@ -333,7 +333,19 @@ describe('annual closing on PostgreSQL', () => {
       });
       expect(await count()).toEqual(before);
 
-      const { booked, months } = await entries.bookAll(year, 'Abschluss');
+      const shown = (await state()).proposals!.map(
+        (p) => `${p.key}:${p.amount}`,
+      );
+      expect(
+        await failure(entries.bookAll(year, 'Abschluss', ['costs:1'])),
+      ).toMatchObject({ error: 'closing_proposals_changed' });
+      expect(await count()).toEqual(before);
+
+      const { booked, months } = await entries.bookAll(
+        year,
+        'Abschluss',
+        shown.slice(0, 1),
+      );
       expect(months).toEqual(['2026-11']);
       expect(booked.map((b) => `${b.debit}/${b.credit}`)).toEqual([
         '6827/3095',
@@ -444,6 +456,27 @@ describe('annual closing on PostgreSQL', () => {
         packages.map((p) => [p.key, []]),
       );
       expect(signed.submission_ready).toBe(true);
+      // Nothing is sent once the books no longer say what was signed.
+      const send = () =>
+        db.db.transaction((tx) =>
+          closings.assertSubmittable(tx, frozen.id, packages[0].key),
+        );
+      await send();
+      const [entry] = (
+        await db.pool.query<{ id: string; path: string }>(
+          `SELECT id, path FROM documents WHERE id=$1`,
+          [rows[0].id],
+        )
+      ).rows;
+      await db.pool.query(`UPDATE documents SET path='' WHERE id=$1`, [
+        entry.id,
+      ]);
+      expect(await failure(send())).toMatchObject({ error: 'closing_stale' });
+      await db.pool.query(`UPDATE documents SET path=$2 WHERE id=$1`, [
+        entry.id,
+        entry.path,
+      ]);
+      await send();
       for (const pack of packages) {
         await closings.submit(frozen.id, {
           package: pack.key,

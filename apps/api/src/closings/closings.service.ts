@@ -697,8 +697,9 @@ export class ClosingsService {
         'closing_not_signed',
         `Zuerst: ${signature(annual)?.title ?? 'Stand neu festhalten'}.`,
       );
-    // A signature was only possible on a complete, unchanged version.
-    if (!arrived && signature(annual) === null)
+    // A signature was only possible on a complete, unchanged version. What is
+    // about to be sent must still match the books today.
+    if (!arrived && (sending || signature(annual) === null))
       await this.assertCurrent(tx, closing);
     if (!pack.ready)
       refuse(

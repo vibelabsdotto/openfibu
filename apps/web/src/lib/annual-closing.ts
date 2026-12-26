@@ -199,8 +199,8 @@ export const saveAnnualItem = (year: YearKey, item: { key: string; status: ItemS
 export const bookProposal = (year: YearKey, key: string) =>
   closingRequest<AnnualYear>(yearPath(year, `/proposals/${encodeURIComponent(key)}`), "POST")
 /** Vouchers, entries and the lock of their months in one step. */
-export const bookAllProposals = (year: YearKey, reason?: string) =>
-  closingRequest<AnnualYear>(yearPath(year, "/proposals"), "POST", { ...(reason ? { reason } : {}) }, 120_000)
+export const bookAllProposals = (year: YearKey, shown: readonly AnnualProposal[], reason?: string) =>
+  closingRequest<AnnualYear>(yearPath(year, "/proposals"), "POST", { expected: shown.map((proposal) => `${proposal.key}:${proposal.amount}`), ...(reason ? { reason } : {}) }, 120_000)
 /** What the one step books now; the rest follows from it or waits. */
 export const bookable = (proposal: AnnualProposal) =>
   proposal.status === "open" || (proposal.status === "waiting" && !!proposal.locked_period) || (proposal.status === "draft" && !proposal.differs)

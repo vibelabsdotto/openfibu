@@ -113,6 +113,13 @@ export class BookClosingDto {
   @IsString()
   @MaxLength(2000)
   reason?: string;
+  /** What the person confirmed, `key:amount` of each entry booked first. */
+  @ValidateIf((_object, value: unknown) => value !== undefined)
+  @IsArray()
+  @ArrayMaxSize(200)
+  @IsString({ each: true })
+  @MaxLength(200, { each: true })
+  expected?: string[];
 }
 export class ClosingFileDto extends ClosingIdDto {
   @Matches(/^[\w.-]{1,120}$/) name!: string;
