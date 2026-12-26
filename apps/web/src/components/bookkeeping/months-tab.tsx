@@ -2,7 +2,7 @@
 
 import { useState } from "react"
 import Link from "@/lib/navigation"
-import { CheckIcon, LockIcon, LockOpenIcon } from "lucide-react"
+import { CheckIcon, CircleAlertIcon, LockIcon, LockOpenIcon } from "lucide-react"
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -23,7 +23,7 @@ import { useBookkeepingResource } from "./use-bookkeeping-resource"
 
 const bookings = (row: PeriodOverview) => row.draft_count + row.posted_count + row.reversed_count
 const drafts = (count: number) => count === 1 ? "1 Entwurf" : `${count} Entwürfe`
-const emptyMonth = (period: string): PeriodOverview => ({ period, locked: false, locked_at: null, locked_by: null, note: "", draft_count: 0, posted_count: 0, reversed_count: 0, foreign_count: 0, draft_amount: 0, total_amount: 0, history: [] })
+const emptyMonth = (period: string): PeriodOverview => ({ period, locked: false, locked_at: null, locked_by: null, note: "", draft_count: 0, posted_count: 0, reversed_count: 0, foreign_count: 0, draft_amount: 0, total_amount: 0, history: [], vat_todo: null })
 
 function StateBadge({ locked }: { locked: boolean }) {
   return <Badge variant={locked ? "secondary" : "outline"}>{locked ? <LockIcon data-icon="inline-start" /> : <LockOpenIcon data-icon="inline-start" />}{locked ? "Gesperrt" : "Offen"}</Badge>
@@ -43,6 +43,7 @@ function reported(filings: Filing[] | null, month: string) {
 function MonthRow({ owner, row, revision, filings, onOpen }: { owner: BookkeepingOwner; row: PeriodOverview; revision: number; filings: Filing[] | null; onOpen: (period: string, opener: HTMLElement) => void }) {
   const hasBookings = bookings(row) > 0
   const filing = reported(filings, row.period)
+  const todo = row.vat_todo
   const { tax, loading } = useMonthTax(owner, hasBookings ? row.period : null, revision)
   const preview = useBookkeepingResource<LockPreview>(owner, !row.locked && row.draft_count > 0 ? lockPreviewPath(row.period) : null, revision)
   const blockers = Array.isArray(preview.data?.blocking_issues) ? preview.data.blocking_issues.length : null
@@ -61,6 +62,8 @@ function MonthRow({ owner, row, revision, filings, onOpen }: { owner: Bookkeepin
         {row.locked && row.locked_at && <span className="text-xs text-muted-foreground tabular-nums">Gesperrt am {formatDateTime(row.locked_at)}</span>}
         {remark && <span className="line-clamp-2 text-xs text-muted-foreground">{remark}</span>}
         {filing && <Link href={`/reports?tab=ustva&period=${filing.period}`} className="inline-flex items-center gap-1 text-xs text-muted-foreground underline-offset-4 hover:underline"><CheckIcon aria-hidden className="size-3" />UStVA gemeldet am {formatDate(filing.at)}</Link>}
+        {todo?.step === "lock_months" && !row.locked && <button type="button" title={todo.hint} className="inline-flex items-center gap-1 text-left text-xs text-destructive underline-offset-4 hover:underline" onClick={(event) => onOpen(row.period, event.currentTarget)}><CircleAlertIcon aria-hidden className="size-3 shrink-0" />UStVA übermittelt, Monat noch offen</button>}
+        {todo?.step === "record_submission" && <Link href={`/reports?tab=ustva&period=${todo.period}`} title={todo.hint} className="inline-flex items-center gap-1 text-xs text-destructive underline-offset-4 hover:underline"><CircleAlertIcon aria-hidden className="size-3 shrink-0" />UStVA noch nicht als übermittelt erfasst</Link>}
       </div>
     </TableCell>
     <TableCell className="hidden sm:table-cell"><StateBadge locked={row.locked} /></TableCell>

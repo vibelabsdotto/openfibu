@@ -13,8 +13,8 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { RefreshButton } from "@/components/refresh-button"
-import { formatDate, formatMinor } from "@/lib/format"
-import { filingState, filingSubmittedAt, kz83, type TaxMethod } from "@/lib/ustva"
+import { formatDate, formatMinor, formatMonth } from "@/lib/format"
+import { filingState, filingSubmittedAt, kz83, periodMonths, type TaxMethod } from "@/lib/ustva"
 import { periodEnd, vatMethodLabels, vatPeriodLabels } from "@/lib/company-tax"
 import { reportsOf, useCompanyForm } from "@/lib/company-form"
 import { useCompanyProfile } from "@/lib/company-setup"
@@ -87,6 +87,11 @@ export function TaxesPage({ userId, initialYear, initialTab, initialPeriod, toda
   const submittedPeriods = new Set((filings.filings ?? []).filter((filing) => filing.method === method && filingSubmittedAt(filing)).map((filing) => filing.period))
   const state = report ? filingState(filings.filings, report) : { kind: "none" as const }
   const value = report ? kz83(report) : null
+  // Submitting and locking belong together: say what is missing of the two.
+  const openMonths = filings.locked ? periodMonths(period).filter((month) => !filings.locked!.has(month)) : []
+  const done = submittedPeriods.has(period)
+  const missing = comparison || !filings.locked || !filings.filings || periodEnd(period) >= today ? null
+    : done && openMonths.length ? "lock" : !done && !openMonths.length && !noReturn ? "record" : null
 
   function navigate(nextTab: ReportTab, nextPeriod = period) {
     urlFilters.replace({tab:nextTab,period:nextTab==="ustva"?nextPeriod:null})
@@ -185,6 +190,14 @@ export function TaxesPage({ userId, initialYear, initialTab, initialPeriod, toda
                   </CardAction>
                 </CardHeader>
               </Card>
+              {missing === "lock" && <Alert><AlertCircleIcon /><AlertTitle>Übermittelt, aber noch nicht gesperrt</AlertTitle><AlertDescription>
+                <p>Sperre {openMonths.length === 1 ? "den Monat" : "die Monate"}, damit die gemeldeten Zahlen gleich bleiben.</p>
+                <div className="flex flex-wrap gap-2 pt-1">{openMonths.map((month) => <Link key={month} href={`/bookkeeping?tab=months&month=${month}`} className={cn(buttonVariants({ variant: "outline", size: "sm" }), "text-foreground no-underline!")}>{formatMonth(month)}</Link>)}</div>
+              </AlertDescription></Alert>}
+              {missing === "record" && <Alert><AlertCircleIcon /><AlertTitle>Gesperrt, aber keine Übermittlung erfasst</AlertTitle><AlertDescription>
+                <p>Alle Monate sind gesperrt. Übermittle die Voranmeldung und erfasse danach das Protokoll.</p>
+                <Button variant="outline" size="sm" className="mt-1 w-fit" disabled={!report} onClick={(event) => openReview(event.currentTarget)}>Abgabe und Formular</Button>
+              </AlertDescription></Alert>}
               {resource.error ? <Alert variant="destructive"><AlertCircleIcon /><AlertTitle>Berechnung nicht verfügbar</AlertTitle><AlertDescription>{resource.error}<Button variant="outline" className="mt-2 w-fit" onClick={() => setRevision((current) => current + 1)}>Erneut versuchen</Button></AlertDescription></Alert>
                 : !report ? <div role="status" aria-label="Umsatzsteuer wird berechnet" className="flex flex-col gap-3 rounded-xl border p-4"><Skeleton className="h-10 w-full" />{Array.from({ length: 8 }, (_, index) => <Skeleton key={index} className="h-12 w-full" />)}</div>
                   : <>

@@ -15,8 +15,22 @@ import {
   type PeriodLockInput,
 } from './period-lock';
 import { workflowRecordFilter } from '../common/workflow-removal';
+import { monthName } from '../common/periods';
+import { computeDeadlines } from '../deadlines/rules';
+import { LegalFormsService, today } from '../legal-forms/legal-forms.service';
+import { addDays } from '../legal-forms/profile';
 
 export const PERIOD_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+/** Months of `2026-Q3` or `2026-07`; empty for a year. */
+function monthsOf(period: string): string[] {
+  const quarter = /^(\d{4})-Q([1-4])$/.exec(period);
+  if (!quarter) return PERIOD_RE.test(period) ? [period] : [];
+  const first = (Number(quarter[2]) - 1) * 3 + 1;
+  return [0, 1, 2].map(
+    (i) => `${quarter[1]}-${String(first + i).padStart(2, '0')}`,
+  );
+}
 
 export function assertPeriodFormat(period: string): void {
   if (!PERIOD_RE.test(period)) {
@@ -56,6 +70,17 @@ export interface PeriodOverviewShape extends PeriodShape {
   draft_amount: number;
   total_amount: number;
   history: PeriodEventShape[];
+  /** VAT return this month belongs to, with what is still to do. */
+  vat_return: VatReturnShape | null;
+}
+
+export interface VatReturnShape {
+  period: string;
+  submitted_on: string | null;
+  /** The return is submitted and a month of it is open, or all months are
+   * locked and no submission is recorded. */
+  open_step: 'lock_months' | 'record_submission' | null;
+  hint: string | null;
 }
 
 function mapPeriod(r: PeriodRow): PeriodShape {
@@ -88,6 +113,69 @@ export class PeriodsService {
         from accounting_periods where tenant_id = ${tenantId()} order by period desc`,
     );
     return (result.rows as PeriodRow[]).map((r) => mapPeriod(r));
+  }
+
+  /** Submitted and expected VAT returns by month. */
+  private async vatReturns(
+    months: ReadonlyMap<string, boolean>,
+  ): Promise<Map<string, VatReturnShape>> {
+    const found = new Map<string, VatReturnShape>();
+    const first = [...months.keys()].sort()[0];
+    if (!first) return found;
+    const day = today();
+    const filed = await this.db.execute(
+      sql`select r.period, max((e.created_at at time zone 'Europe/Berlin')::date)::text as day
+        from filing_records r
+        join filing_events e on e.filing_id=r.id and e.tenant_id=r.tenant_id
+        where r.tenant_id=${tenantId()} and r.kind='ustva'
+          and e.type in ('submitted','accepted')
+          and ${workflowRecordFilter('filing', sql`r.id`)}
+        group by r.period`,
+    );
+    const submitted = new Map(
+      (filed.rows as Array<{ period: string; day: string }>).map((r) => [
+        r.period,
+        r.day,
+      ]),
+    );
+    const profiles = await new LegalFormsService(
+      this.databaseService,
+    ).profiles();
+    const due = computeDeadlines(
+      {
+        today: day,
+        profiles,
+        state: null,
+        recapitulative_quarters: [],
+        distributions: [],
+      },
+      `${first}-01`,
+      addDays(day, 75),
+    )
+      .filter((d) => d.key === 'vat_return')
+      .map((d) => d.period);
+    for (const period of new Set([...due, ...submitted.keys()])) {
+      const own = monthsOf(period);
+      if (!own.length || own[own.length - 1] >= day.slice(0, 7)) continue;
+      const submitted_on = submitted.get(period) ?? null;
+      const open = own.filter((m) => !months.get(m));
+      const step = submitted_on
+        ? open.length
+          ? 'lock_months'
+          : null
+        : open.length
+          ? null
+          : 'record_submission';
+      const hint =
+        step === 'lock_months'
+          ? `Die Umsatzsteuer-Voranmeldung ${period} ist übermittelt, aber noch offen: ${open.map(monthName).join(', ')}. Sperre ${open.length === 1 ? 'den Monat' : 'die Monate'}, damit die gemeldeten Zahlen gleich bleiben.`
+          : step === 'record_submission'
+            ? `Alle Monate von ${period} sind gesperrt, aber die Übermittlung der Umsatzsteuer-Voranmeldung ist noch nicht erfasst.`
+            : null;
+      for (const month of own)
+        found.set(month, { period, submitted_on, open_step: step, hint });
+    }
+    return found;
   }
 
   /**
@@ -148,7 +236,12 @@ export class PeriodsService {
       });
       history.set(period, list);
     }
-    return (result.rows as Array<Record<string, unknown>>).map((row) => ({
+    const rows = result.rows as Array<Record<string, unknown>>;
+    const returns = await this.vatReturns(
+      new Map(rows.map((r) => [text(r.period), r.locked === true])),
+    );
+    return rows.map((row) => ({
+      vat_return: returns.get(text(row.period)) ?? null,
       period: text(row.period),
       locked: row.locked === true,
       locked_at: iso(row.locked_at),

@@ -40,6 +40,8 @@ export type PeriodOverview = Period & {
   draft_amount: number
   total_amount: number
   history: PeriodEvent[]
+  /** What is still to do for the VAT return of this month. */
+  vat_todo: { period: string; step: "lock_months" | "record_submission"; hint: string } | null
 }
 
 /** Read-only month overview from `GET /v1/periods/overview`, newest month first. */
@@ -57,7 +59,8 @@ export function parsePeriodOverview(value: unknown): PeriodOverview[] {
       if (!isRecord(event) || (event.action !== "lock" && event.action !== "unlock")) return []
       return [{ action: event.action, actor: typeof event.actor === "string" ? event.actor : "", at: typeof event.at === "string" ? event.at : null, reason: typeof event.reason === "string" ? event.reason : "" }]
     }) : []
-    return { ...base, draft_count: integer("draft_count", 0), posted_count: integer("posted_count", 0), reversed_count: integer("reversed_count", 0), foreign_count: integer("foreign_count", 0), draft_amount: integer("draft_amount"), total_amount: integer("total_amount"), history }
+    const vat = isRecord(record.vat_return) ? record.vat_return : {}
+    return { ...base, vat_todo: typeof vat.period === "string" && typeof vat.hint === "string" && (vat.open_step === "lock_months" || vat.open_step === "record_submission") ? { period: vat.period, step: vat.open_step, hint: vat.hint } : null, draft_count: integer("draft_count", 0), posted_count: integer("posted_count", 0), reversed_count: integer("reversed_count", 0), foreign_count: integer("foreign_count", 0), draft_amount: integer("draft_amount"), total_amount: integer("total_amount"), history }
   })
   if (new Set(rows.map((row) => row.period)).size !== rows.length) throw new Error("Die Monatsübersicht enthält doppelte Monate.")
   return rows

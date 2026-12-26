@@ -6,7 +6,7 @@ import { invoiceItems } from './commands.mjs';
 // Lesende Übersichten und schreibfreie PDF-Vorschauen, derselbe Vertrag wie im Web.
 // Vorschauen sind POST-Anfragen: Der API-Guard verlangt dafür Token-Scope write,
 // obwohl nichts gespeichert wird.
-export const OVERVIEW_HELP = `period overview liest die Monatsübersicht (GET /v1/periods/overview): je Monat offen oder gesperrt, Anzahl Entwürfe und festgeschriebener Buchungen, Buchungsvolumen, Sperrnotiz und Sperr-/Entsperrverlauf. Gruppiert nach Buchungsdatum; den genauen Sperrumfang (auch Steuerdatum) liefert period preview. Nur Inhaber, Token-Scopes read und admin.
+export const OVERVIEW_HELP = `period overview liest die Monatsübersicht (GET /v1/periods/overview): je Monat offen oder gesperrt, Anzahl Entwürfe und festgeschriebener Buchungen, Buchungsvolumen, Sperrnotiz und Sperr-/Entsperrverlauf. vat_return sagt je Monat, ob die Umsatzsteuer-Voranmeldung übermittelt ist und was noch fehlt: open_step lock_months (übermittelt, Monat offen) oder record_submission (gesperrt, Übermittlung nicht erfasst), hint in Worten. Gruppiert nach Buchungsdatum; den genauen Sperrumfang (auch Steuerdatum) liefert period preview. Nur Inhaber, Token-Scopes read und admin.
 dashboard worklist liest den Arbeitsvorrat der Übersicht (GET /v1/dashboard/worklist): offene und teilweise zugeordnete Umsätze, abgelaufene offene Monate mit Entwürfen, fällige UStVA-Zeiträume ohne erfasste Übermittlung, Einrichtungsschritte. Token-Scope read.
 Beide Befehle schreiben nichts.`;
 
