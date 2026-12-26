@@ -41,7 +41,15 @@ export function taxInput(
       throw new BadRequestException({ error: 'invalid_tax_rate' });
     input.tax_rate = Number(input.tax_rate.replace(',', '.'));
   }
-  return normalizeTaxFields(input, previous, taxDate);
+  const fields = normalizeTaxFields(input, previous, taxDate);
+  const { deduction_rounding, ...context } = fields.tax_context;
+  void deduction_rounding;
+  const share = fields.input_tax_deduction_percent;
+  fields.tax_context =
+    share !== null && share > 0 && share < 100
+      ? { ...context, deduction_rounding: 'cent' }
+      : context;
+  return fields;
 }
 
 export function taxAssignments(fields: TaxFields) {

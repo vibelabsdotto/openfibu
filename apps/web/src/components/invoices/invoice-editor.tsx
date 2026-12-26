@@ -18,9 +18,12 @@ import { DrawerFooter } from "@/components/ui/drawer";
 import { FieldGroup, FieldSet } from "@/components/ui/field";
 import { Separator } from "@/components/ui/separator";
 import { Spinner } from "@/components/ui/spinner";
+import { Skeleton } from "@/components/ui/skeleton";
+import { useCompanyVat } from "@/lib/use-company-vat";
+import { RelatedHints } from "@/components/bookkeeping/related-hints";
 import { PillTabsContent } from "@/components/ui/pill-tabs";
 import { InvoiceItemsFields } from "./invoice-fields";
-import { InvoiceRecipientFields } from "./invoice-recipient-fields";
+import { contactRecipient, InvoiceRecipientFields } from "./invoice-recipient-fields";
 import { InvoiceAttachments } from "./invoice-attachments";
 import {
   InvoiceDocumentOptions,
@@ -29,10 +32,13 @@ import {
   InvoiceInformationFields,
 } from "./invoice-document-fields";
 import {
+  changeTaxRegime,
   draftForm,
   draftPayload,
+  isZeroTaxRegime,
   InvoiceFieldError,
   minorInput,
+  duePreview,
   previewTotals,
   type DraftForm,
   type ItemForm,
@@ -46,17 +52,29 @@ import {
   InvoiceApiError,
   invoiceError,
   invoiceRequest,
-  loadContacts,
-  loadIssuedInvoices,
   readAttempt,
   readConfirmedDraft,
   type DraftAttempt,
   type InvoiceOwner,
 } from "@/lib/invoice-api";
 
-export type EditorGuard = { dirty: boolean; locked: boolean };
+import { contactsQuery, invoiceList, invoicesPath } from "@/lib/queries";
+import { useResourceQuery } from "@/lib/resources";
+import { invoiceDraftAhead, useAhead } from "@/lib/ahead";
+import { claim, inOrder } from "@/lib/in-order";
+
+/** `aside`: the draft is being saved and already shows in the list. */
+export type EditorGuard = { dirty: boolean; locked: boolean; aside?: boolean };
 export type InvoiceEditorView = "data" | "preview";
-export function InvoiceEditor({
+/** A new invoice starts with the VAT rule of the company; saved ones keep theirs. */
+export function InvoiceEditor(props: Omit<Parameters<typeof InvoiceForm>[0], "smallBusiness">) {
+  const { loading, smallBusiness } = useCompanyVat();
+  if (!props.initial && loading)
+    return <div role="status" aria-label="Rechnung wird vorbereitet" className="flex flex-col gap-4 p-4 sm:p-6"><Skeleton className="h-10 w-full" /><Skeleton className="h-40 w-full" /></div>;
+  return <InvoiceForm {...props} smallBusiness={smallBusiness} />;
+}
+
+function InvoiceForm({
   initial,
   userId,
   owner,
@@ -69,13 +87,15 @@ export function InvoiceEditor({
   onViewChange,
   footerActions,
   onSendRequested,
+  smallBusiness,
 }: {
+  smallBusiness: boolean;
   initial?: Invoice;
   userId: string;
   owner: InvoiceOwner;
   onGuard: (guard: EditorGuard) => void;
   onClose: () => void;
-  onSaved: (invoice: Invoice) => void;
+  onSaved: (invoice: Invoice, stepped: boolean) => void;
   view?: InvoiceEditorView;
   onViewChange?: (view: InvoiceEditorView) => void;
   renderPreview?: (form: DraftForm, contacts: InvoiceContact[]) => ReactNode;
@@ -96,7 +116,8 @@ export function InvoiceEditor({
       return { attempt: null, error: invoiceError(error) };
     }
   });
-  const [original] = useState(() => draftForm(initial));
+  const [original] = useState(() =>
+    !initial && smallBusiness ? changeTaxRegime(draftForm(), "small_business") : draftForm(initial));
   const [form, setForm] = useState(recovery.attempt?.form ?? original);
   const [attempt, setAttempt] = useState(recovery.attempt);
   const [error, setError] = useState<string | null>(recovery.error);
@@ -109,11 +130,13 @@ export function InvoiceEditor({
     attachmentLock.current = value;
     setAttachmentsBusy(value);
   }, []);
-  const [contacts, setContacts] = useState<InvoiceContact[] | null>(null);
-  const [contactsError, setContactsError] = useState<string | null>(null);
-  const [revision, setRevision] = useState(0);
+  const contactList = useResourceQuery(contactsQuery(owner), invoiceError);
+  const { data: contacts, error: contactsError } = contactList;
   // Newest issued invoice of the chosen customer, for "Positionen übernehmen".
-  const [previous, setPrevious] = useState<{ contactId: string; invoice: Invoice | null } | null>(null);
+  const issued = useResourceQuery(invoiceList(invoicesPath("invoice"), owner), invoiceError, {
+    enabled: !!form.contact_id && (!initial?.status || initial.status === "draft"),
+  });
+  const { aside, start, done, failed, active, gone } = useAhead();
   const lock = useRef(false);
   const feedback = useRef<HTMLDivElement>(null);
   const dirty = JSON.stringify(form) !== JSON.stringify(original);
@@ -150,14 +173,14 @@ export function InvoiceEditor({
     : form;
   const seller = sellers.find((contact) => contact.id === effectiveForm.seller_contact_id);
   const profileGaps = sellerProfileGaps(seller, sellers.length);
-  const lastInvoice =
-    form.contact_id && previous?.contactId === form.contact_id ? previous.invoice : null;
+  // Only a suggestion; without it the editor works as before.
+  const lastInvoice = issued.data?.find((row) => row.contact_id === form.contact_id && row.status !== "draft") ?? null;
   const showLastInvoice =
     !!lastInvoice && !disabled && form.items.every(isUntouchedItem);
 
   useEffect(() => {
-    onGuard({ dirty, locked: busy || uncertain || attachmentsBusy });
-  }, [dirty, busy, uncertain, attachmentsBusy, onGuard]);
+    onGuard({ dirty, locked: busy || uncertain || attachmentsBusy, aside });
+  }, [dirty, busy, uncertain, attachmentsBusy, aside, onGuard]);
   useEffect(() => {
     if (!dirty && !uncertain && !busy && !attachmentsBusy) return;
     const prevent = (event: BeforeUnloadEvent) => {
@@ -168,41 +191,8 @@ export function InvoiceEditor({
     return () => window.removeEventListener("beforeunload", prevent);
   }, [dirty, uncertain, busy, attachmentsBusy]);
   useEffect(() => {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 15000);
-    let active = true;
-    loadContacts(controller.signal)
-      .then((value) => {
-        if (active) {
-          setContacts(value);
-          setContactsError(null);
-        }
-      })
-      .catch((error) => {
-        if (active) setContactsError(invoiceError(error));
-      })
-      .finally(() => clearTimeout(timeout));
-    return () => {
-      active = false;
-      clearTimeout(timeout);
-      controller.abort();
-    };
-  }, [revision]);
-  useEffect(() => {
     if (error) feedback.current?.focus();
   }, [error]);
-  useEffect(() => {
-    const contactId = form.contact_id;
-    if (!contactId || initial?.status && initial.status !== "draft") return;
-    const controller = new AbortController();
-    loadIssuedInvoices(contactId, controller.signal)
-      .then((rows) => setPrevious({ contactId, invoice: rows[0] ?? null }))
-      .catch(() => {
-        // Only a suggestion; without it the editor works as before.
-        if (!controller.signal.aborted) setPrevious({ contactId, invoice: null });
-      });
-    return () => controller.abort();
-  }, [form.contact_id, initial?.status]);
 
   function remember(value: DraftAttempt | null) {
     if (value) sessionStorage.setItem(key, JSON.stringify(value));
@@ -211,13 +201,25 @@ export function InvoiceEditor({
   }
   async function confirm(value: DraftAttempt) {
     const saved = await readConfirmedDraft(value, userId);
+    const stepped = active();
+    done();
     remember(null);
     if (sendAfterSave.current && onSendRequested) {
       sendAfterSave.current = false;
       onSendRequested(saved);
       return;
     }
-    onSaved(saved);
+    onSaved(saved, stepped && !gone());
+  }
+  /** The row of the list with what is typed. */
+  function draftRow(): Partial<Invoice> {
+    const buyer = contacts?.find((contact) => contact.id === effectiveForm.contact_id);
+    return {
+      contact_id: effectiveForm.contact_id || null, recipient: effectiveForm.recipient, document_settings: settings,
+      ...(buyer ? { buyer_name: buyer.display_name } : {}),
+      issue_date: effectiveForm.issue_date || null, due_date: duePreview(effectiveForm), notes: effectiveForm.notes,
+      ...(totals ? { net_total: Number(totals.net), tax_total: Number(totals.tax), gross_total: Number(totals.gross), remaining: Number(totals.gross) } : {}),
+    };
   }
   async function save(retry = false, repeatUpdate = false) {
     if (
@@ -233,6 +235,9 @@ export function InvoiceEditor({
     setBusy(true);
     setError(null);
     setIssues([]);
+    await inOrder(key, () => write(retry, repeatUpdate));
+  }
+  async function write(retry: boolean, repeatUpdate: boolean) {
     let sent = false,
       responded = false;
     try {
@@ -246,6 +251,13 @@ export function InvoiceEditor({
         )
           throw new Error(
             "Aktuelle Entwurfsversion fehlt. Bitte den Drawer schließen und die Rechnung neu öffnen.",
+          );
+        // The list shows the draft with the click; whatever fails from here on takes it back.
+        if (!sendAfterSave.current)
+          start(new AbortController(), [invoiceDraftAhead(owner, draftRow(), initial?.id)]);
+        if (sessionStorage.getItem(key) !== null)
+          throw new Error(
+            "Der vorige Entwurf ist noch nicht bestätigt. Bitte schließen, neu öffnen und ihn zuerst prüfen.",
           );
         await currentInvoiceOwner(userId, owner);
         value = {
@@ -264,6 +276,7 @@ export function InvoiceEditor({
           },
         };
         remember(value);
+        claim(key);
       }
       await currentInvoiceOwner(userId, value.owner);
       if (retry && value.id && !repeatUpdate) {
@@ -299,6 +312,7 @@ export function InvoiceEditor({
       remember(value);
       await confirm(value);
     } catch (error) {
+      failed(invoiceError(error));
       sendAfterSave.current = false;
       onViewChange?.("data");
       onShowData?.();
@@ -316,7 +330,8 @@ export function InvoiceEditor({
       ) {
         try {
           await currentInvoiceOwner(userId, owner);
-          remember(null);
+          // Without the form nobody could correct the input, so the request stays for the next opening.
+          if (!gone()) remember(null);
         } catch {
           /* Keep the original account-bound request for recovery. */
         }
@@ -405,7 +420,7 @@ export function InvoiceEditor({
                   type="button"
                   variant="outline"
                   size="sm"
-                  onClick={() => setRevision((value) => value + 1)}
+                  onClick={contactList.reload}
                 >
                   Erneut laden
                 </Button>
@@ -428,6 +443,18 @@ export function InvoiceEditor({
               </AlertDescription>
             </Alert>
           )}
+          <RelatedHints owner={owner} issues={initial?.warning_issues} title="Vielleicht schon gebucht" />
+          {!!initial?.letterhead_missing?.length && (
+            <Alert role="note">
+              <AlertTitle>Angaben für die Fußzeile fehlen</AlertTitle>
+              <AlertDescription>
+                <ul>{initial.letterhead_missing.map((entry) => <li key={entry.field}>{entry.message}</li>)}</ul>
+                <Link href="/settings/company" className="underline underline-offset-4">
+                  Unternehmen ergänzen
+                </Link>
+              </AlertDescription>
+            </Alert>
+          )}
           <PillTabsContent value="data" keepMounted hidden={view === "preview"}>
             <FieldSet
               disabled={disabled || attachmentsBusy}
@@ -440,6 +467,7 @@ export function InvoiceEditor({
                 issues={issues}
                 disabled={disabled}
                 loading={!contacts}
+                homeCountry={contactRecipient(seller).country}
               />
               {showLastInvoice && lastInvoice && (
                 <Alert role="note">
@@ -466,7 +494,10 @@ export function InvoiceEditor({
                       onClick={() =>
                         setForm((current) => ({
                           ...current,
-                          items: lastInvoice.items.map(copyItem),
+                          items: lastInvoice.items.map((item) => ({
+                            ...copyItem(item),
+                            ...(isZeroTaxRegime(current.document_settings) ? { tax_rate: "0" } : {}),
+                          })),
                           // Same totals as the last invoice: its total discount comes along.
                           document_settings: lastInvoice.document_settings?.discount
                             ? { ...current.document_settings, discount: structuredClone(lastInvoice.document_settings.discount) }
@@ -574,6 +605,7 @@ export function InvoiceEditor({
                 disabled={disabled}
                 sellers={sellers}
                 loading={!contacts}
+                buyerCountry={(form.recipient ?? contactRecipient(buyers.find((buyer) => buyer.id === form.contact_id))).country}
               />
               <Separator />
               <InvoiceAttachments

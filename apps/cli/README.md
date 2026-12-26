@@ -190,6 +190,23 @@ Firma und Person werden bei `contact add` und `contact update` verschachtelt ges
 
 Achtung bei anderen `contact update`-Aufträgen: Mit einem Firmenfeld wird `company_details` vollständig ersetzt; mit einem Personenfeld wird `person_details` vollständig ersetzt. Ausgelassene Detailwerte werden gelöscht bzw. auf Standardwerte zurückgesetzt. Alle zu erhaltenden Steuer-, Bank- und übrigen Detailwerte ausdrücklich mitsenden. Ein bereits gespeichertes Logo erhält die API bei Firmenupdates ohne `logo_path`. Ohne Details-Flags bleibt das jeweilige Objekt unverändert. Vorher `contact show '<kontakt-id>' --json` prüfen und nachher erneut rücklesen; parallele Änderungen vermeiden. Die CLI führt kein automatisches GET/Merge/PUT aus.
 
+### Unternehmensform und Beteiligte
+
+```sh
+openfibu legal-forms --json
+openfibu company profile --json
+# Vorschau, schreibt nichts:
+openfibu company profile set --valid-from 2026-01-01 --legal-form ug --share-capital 1000 --dry-run
+# Danach denselben Befehl ohne --dry-run. Eine einzelne Angabe im heutigen Stand ändern:
+openfibu company profile set --manager "Beispiel Person, Geschäftsführerin"
+# Beteiligte einzeln:
+openfibu company partner add --role shareholder --name "Beispiel Person" --contribution 1000
+# Leeres Unternehmen in einem Schritt:
+openfibu company setup --file einrichtung.json
+```
+
+Regeln, Vorschläge und nötige Konten kommen aus der API. Ein Wechsel der Form ist ein neuer Stand mit neuem `--valid-from`.
+
 ### Firmenlogo hochladen
 
 ```sh
@@ -209,7 +226,7 @@ Neue Rechnungsentwürfe mit diesem Verkäufer übernehmen das Logo für ihre PDF
 
 Adress-Flags ersetzen die vollständige Adressliste durch genau eine Adresse. Für mehrere Adressen oder bewusstes Leeren dienen `--addresses '<JSON-Array>'`, `--types '<JSON-Array>'`, `--roles '<JSON-Array>'`. `[]` leert die jeweilige Liste. JSON-Listen dürfen nicht mit deren einzelnen Flags kombiniert werden.
 
-Anlagekonten und rechtliche Eignung sind explizite Eingaben für `asset add`: `--movable-asset true|false`, `--fixed-asset-coa-id`, `--depreciation-coa-id`, optional `--independently-usable`, `--declining-rate`. `asset depreciate --id <id> --year <jahr>` ruft die periodische AfA-Buchung auf.
+Anlagekonten und rechtliche Eignung sind explizite Eingaben für `asset add`: `--movable-asset true|false`, `--fixed-asset-coa-id`, `--depreciation-coa-id`, optional `--independently-usable`, `--declining-rate`. Die Beträge der Buchungen müssen `--cost` ergeben. Stehen Preis und Versand in zwei Buchungen, nennt `--booking-id` den Kauf und `--extra-booking-ids` die übrigen, mit Komma getrennt. `asset depreciate --id <id> --year <jahr>` ruft die periodische AfA-Buchung auf.
 
 ## Buchungen, Originale und Berichte
 
@@ -218,6 +235,8 @@ Anlagekonten und rechtliche Eignung sind explizite Eingaben für `asset add`: `-
 - `document add <datei> --date YYYY-MM-DD` lädt Originalbytes hoch. Ohne Datum verwendet die CLI das lokale heutige Datum. `document download --id <id> --out <datei>` verwendet `/:id/file`, nicht die Metadatenroute.
 - `invoice update` und `quote update` unterstützen Positionen, Snapshots, Lieferdatum, Käuferreferenz und Status. EUR-Werte und Positionsmengen bleiben Dezimalstrings. Finalisierung, Zahlung, Versand und Original-PDF/XML sind eigene Befehle.
 - `report` deckt SuSa, Kontenblatt, Bilanz, GuV, gesetzliche Rücklage, Kontennachweis und Anlagenverzeichnis ab. `report account-statement --format csv` verlangt `--out`. EÜR, Dashboard, offene Posten und UStVA-Vorschau bleiben separate Berichte.
+- `report statements --year YYYY` liest Bilanz und GuV in der Gliederung der Rechtsform, `report capital-accounts --year YYYY [--format csv --out <datei>]` die Kapitalkonten je Person.
+- `appropriation preview --year YYYY` prüft die Ergebnisverwendung ohne zu schreiben. `appropriation add` bucht dieselben Angaben mit `--expected-fingerprint` und `--idempotency-key`, `appropriation reverse <id> --reason` nimmt alles zurück. `appropriations --year YYYY` listet sie.
 - `export z3` speichert das vollständige GoBD-JSON-Bundle samt Manifest und Teilen.
 
 `commands --json` zeigt den CLI-Befehlskatalog. Listen reichen `--page`, `--limit`, `--sort`, `--order`, `--search`, `--filters` weiter. Ob die API diese Optionen ausführt, muss am jeweiligen Endpunkt geprüft werden. Die CLI erfindet keine Paging-Ergebnisse und lädt nicht implizit alle Seiten.
@@ -331,6 +350,31 @@ openfibu booking entry add --id '<bankkopf-id>' --amount '<belegte-differenz-eur
 
 Ein Kursgewinn bucht Soll Bank an Haben 4840. Ein Bank-Split muss dieselbe Richtung wie die Kontobewegung haben (`bank_direction_mismatch`). Ein Gewinn bei einer ausgehenden Zahlung oder ein Verlust bei einem Zahlungseingang wird deshalb ohne Bankkopf gegen das Personen- oder Verbindlichkeitskonto gebucht, zum Beispiel Soll 3300 an Haben 4840. Gegenkonto darf Bank (18xx), Geldtransit 1360, Verrechnung 1460, Verbindlichkeiten 3300 oder ein Personenkonto sein. Die Kursdifferenz erscheint nicht in der UStVA. Andere Steuerfälle auf 4840/6880 werden mit `exchange_difference_account_reserved` abgelehnt.
 
+### Verein, Stiftung, Genossenschaft, WEG und öffentliche Hand
+
+Welche Befehle etwas liefern, entscheidet das Unternehmensprofil. Ohne passende Rechtsform antwortet der Server mit 409.
+
+```sh
+openfibu sphere bookings --sphere unassigned            # Buchungen ohne Bereich, mit Vorschlag
+openfibu sphere assign --booking-ids '<id>,<id>' --sphere purpose
+openfibu sphere report --year 2026 --format pdf --out ./kassenbericht.pdf
+openfibu reserve add --year 2026 --kind free --amount 1200
+openfibu donation candidates --year 2026
+openfibu donation add --file ./spende.json              # Entwurf
+openfibu donation issue --id '<id>'                     # Nummer, Inhalt und PDF stehen fest
+openfibu fee add --kind membership --from 2026-01-01 --to 2026-12-31 --due-on 2026-01-31
+openfibu fee post --id '<id>'
+openfibu fee pay --id '<id>' --item-ids '<id>' --coa-id '<bankkonto-id>' --paid-on 2026-02-01
+openfibu plan proposal --kind budget --year 2027
+openfibu plan add --kind budget --year 2027 --file ./plan.json
+openfibu plan resolve --id '<id>' --resolved-on 2026-11-20
+openfibu public-business --year 2026
+```
+
+Vereine und Stiftungen ohne Gemeinnützigkeit haben ohne Bilanz drei Bereiche: `ideal`, `assets` und `business`. Zinsen gehören dort auf 7100, Miete auf 4860, einbehaltene Steuer auf 7630 und 7633. Fehlt sie, schlägt `openfibu closing proposals` sie vor, `openfibu closing book` bucht sie. Der Abschluss läuft wie bei allen über `openfibu closing year`.
+
+Beiträge, Spenden, Zuschüsse und Hausgeld ohne Gegenleistung haben den Unterfall `member-contribution` (Haben 4090 bis 4095, Steuer 0). `--sphere` setzt den Bereich schon bei `booking add` und `booking entry add`.
+
 ### Sonstige nicht steuerbare Vorgänge
 
 Geld ohne Leistungsaustausch, etwa eine Testüberweisung zur Kontoverifizierung, echter Schadensersatz oder eine Erstattung ohne Leistungsbezug, ist `non-taxable-outside-exchange` mit `tax_subcase: 'other-non-exchange'`. Pflicht ist `tax_context.reason`, eine Begründung von mindestens 10 Zeichen, warum kein Leistungsaustausch vorliegt. Ohne sie lehnt die API das Schreiben mit 422 `other_non_exchange_reason_required` ab. Platzhalter, kein Auftrag für Testbuchungen oder Produktion:
@@ -384,7 +428,43 @@ Nach Commit liest die CLI `GET /v1/periods/:period/lock-commands/:key`, prüft V
 
 Alle neuen Journalbuchungen aus Rechnungen, Zahlungen, Korrekturen, Erstattungen, Monatsleistungen, Anlagen und Gegenbuchungen bleiben bis zur Periodensperre Entwürfe. Generierte Quellbuchungen bleiben geschützt, nicht frei editierbar. Historische Antworten und Versionen bleiben unverändert; aus einer erfolgreichen Quelloperation folgt keine Festschreibung. Periodensperre ist kein Jahresabschluss, keine Einreichung oder Bestätigung rechtlicher Vollständigkeit.
 
+## Jahresabschluss
+
+Mit Bilanz und ohne (EÜR, Vereine, Eigentümergemeinschaft). Enden im selben Jahr mehrere Geschäftsjahre, wählt `--ends-on YYYY-MM-DD` eines über seinen letzten Tag. `next` nennt immer den nächsten Schritt, `signature` was zu unterschreiben ist (`null`: nichts).
+
+```sh
+openfibu closing year --year 2026 --json
+# Konten ohne Platz in der E-Bilanz: wenige passende Vorschläge, hier die ganze Liste
+openfibu closing year --year 2026 --all-positions
+# Nur Fragen, Antworten und was noch offen ist
+openfibu closing questions --year 2026
+openfibu closing answer --year 2026 --answers '{"employees":0,"gifts":false}'
+openfibu closing input --year 2026 --kind deferrals --data '{"items":[]}'
+openfibu closing item --year 2026 --key bank --status done --fingerprint <aus closing year>
+openfibu closing proposals --year 2026
+openfibu closing book --year 2026 --reason "Abschlussbuchungen 2026"
+openfibu closing add --year 2026 --reason "Jahresabschluss"
+openfibu closing ebilanz --year 2026
+openfibu closing ebilanz check --year 2026
+openfibu closing file --year 2026 --name openfibu-ebilanz-2026.xbrl --out ebilanz.xbrl
+openfibu closing file <id> --name jahresabschluss.pdf --out jahresabschluss.pdf
+openfibu closing event add <id> --type approved_preparation --document-id <unterschriebenes-pdf> --reference "JA 2026" --note "Unterschrieben"
+openfibu closing submit <id> --package corporate_tax --submitted-on 2027-03-12 --document-id <protokoll>
+openfibu closing submissions --year 2026
+```
+
+Ohne Bilanz (`"kind":"cash"`) gibt es keine Vorschläge und keine Abschlussbuchungen, dafür Angaben ohne Zahlung und die Verteilung:
+
+```sh
+openfibu closing input --year 2026 --kind euer_lines --data '{"items":[{"key":"home_office_days","amount":600}]}'
+openfibu closing input --year 2026 --kind partner_amounts --data '{"items":[{"partner_id":"<uuid>","prior":6000,"special":0,"share":null}]}'
+```
+
+`closing book` bucht alle Abschlussbuchungen in einem Schritt, alles oder nichts: Eigenbelege, fehlende Konten, Rückstellung, Steuern und Rücklage. Ein gesperrter Monat wird dafür geöffnet und gleich wieder gesperrt, dann ist `--reason` Pflicht. Danach ist der Monat in jedem Fall gesperrt. Andere Entwürfe des Jahres müssen vorher festgeschrieben sein. Mit `--key <vorschlag>` entsteht nur ein Entwurf. Beträge in `--answers` und `--data` sind EUR, Beträge in der Ausgabe Minor-Units. Eine leere Liste heißt: es gibt keine. Vor `submission_ready: true` ist nichts zum Einreichen bereit. Eine Korrektur ist ein neuer Stand mit `--replaces-id`; danach alle nötigen Mappen erneut festhalten. Die CLI sendet nichts an Behörden. `closing ebilanz` zeigt die E-Bilanz mit Konten, Fehlern und früheren Sendungen (`--report opening` für die Eröffnungsbilanz), `closing ebilanz check` prüft sie mit ERiC, ohne zu senden. Ohne `ERIC_HOME` und `ELSTER_MANUFACTURER_ID` auf dem Server laufen nur die eigenen Prüfungen: `valid` ist dann `null` und `missing` nennt, was fehlt. Senden kann nur der Inhaber im Browser mit Zertifikat und PIN; ein Token bekommt `403 session_required`. `closing --help` erklärt jeden Schritt.
+
 ## Abschlussvorbereitung
+
+Ohne geführten Abschluss, zum Beispiel ohne Unternehmensprofil:
 
 ```sh
 openfibu closecalc --year 2025 --json
@@ -396,7 +476,7 @@ openfibu closing original <paket-uuid> --document-id <original-uuid> --out origi
 
 `closecalc`, auch `closing calculate`, liest die tatsächlichen API-Berichte für Eröffnungs-SuSa zum Vorjahresende, End-SuSa, Bilanz, GuV, Rücklage und Anlagenverzeichnis. Es gibt keinen separaten Preview-Endpunkt im Abschlussvertrag. Die CLI sammelt deshalb sechs GET-Antworten unverändert unter `reports`. Das Ergebnis ist ausdrücklich `atomic_snapshot: false`, `completed_hgb: false`, `submission_ready: false`. Es erzeugt kein Paket, keine Buchung und keine Freigabe. Wenn eine Abfrage scheitert, bleibt stdout leer. Für den unveränderlichen, transaktional erfassten Paketstand dient `closing add`.
 
-`closing package` ist ein Alias für `closing add`; `closing list` für `closings`; `closing get` für `closing show`. Die Liste unterstützt nur `--year`, `--page` und `--limit`. Abruf und Erstellung geben das vollständige API-Objekt einschließlich Entscheidungen, Ereignissen, Hashes, Originalmanifest und Blockern aus.
+`closing package` ist ein Alias für `closing add`; `closing list` für `closings`; `closing get` für `closing show`. Die Liste unterstützt nur `--year`, `--page` und `--limit`. Abruf und Erstellung geben eine kurze Zusammenfassung aus, mit `--json` das vollständige API-Objekt einschließlich Entscheidungen, Ereignissen, Hashes, Originalmanifest und Blockern.
 
 Pakete brauchen `--year` als Kalenderjahr 1900 bis 9998 und `--reason`. Eine Folgeversion benötigt `--replaces-id <unmittelbare-vorgänger-uuid>`. `--decisions '<JSON-Array>'` enthält ausschließlich Objekte mit `kind`, `document_id`, `note` und optional `amount`. Unterstützt sind `fiscal_basis`, `opening`, `carryforward`, `result`, `reserve`, `notes`, `tax_reconciliation`, `reconciliations`. Doppelte Arten, unbekannte Felder oder unsichere Beträge werden vor HTTP abgelehnt. `amount` ist eine sichere ganzzahlige SCALE=4-Minor-Unit-Zahl, kein EUR-String. Ohne Entscheidungen wird explizit `[]` gesendet, fehlende Nachweise bleiben API-Blocker.
 
@@ -803,33 +883,27 @@ Die Aktion sendet weder Erlös noch Steuer noch Bankbetrag. Die bereits gebuchte
 
 Bei den neuen Finanzaktionen müssen UUIDs vollständig und unverändert vorliegen. Die CLI trimmt keine IDs, ergänzt keine Bindestriche und normalisiert keine Beweisreferenzen. Beträge, Datumswerte, Begründungen und Nachweise werden vor dem Request geprüft; fachliche Prüfung, Rollen und Scopes bleiben serverseitig.
 
-## Vivid Business per API
+## Bankabruf
 
-Die [Vivid-API](https://api.prime.vivid.money/sme-integration/docs/) liefert ein rollierendes Fenster von 90 Tagen. Der Rechner mit der CLI braucht eine freigegebene Ausgangs-IP und `VIVID_API_KEY` aus dem Secret-Speicher für diesen Prozess. Leserechte für Konten und Umsätze reichen. In OpenFibu ein aktives EUR-Bankkonto mit eindeutiger IBAN wählen. `--account` bezeichnet hier die OpenFibu-Bankkonto-ID. Die CLI gleicht die IBAN mit den sichtbaren Vivid-Konten ab und ruft nur die Seiten für deren eindeutige Konto-ID ab. FinTS bleibt separat.
-
-```sh
-openfibu --json bank vivid --account <bankkonto-id> --local
-openfibu --json bank vivid --account <bankkonto-id>
-openfibu --json bank import commit --id <import-id>
-```
-
-- **Quellvorschau** mit `--local` liest den Kontostamm und zeigt Datum und Betrag direkt aus Vivid. Sie sendet keine Originale an OpenFibu und prüft keine dortigen Dubletten.
-- **Gespeicherte Vorschau** ohne Zusatz speichert Originalseiten und die feste Kontoverknüpfung bei der ersten Übernahme in die Vorschau. Die Antwort enthält `import_id` und die Dublettenprüfung. Ein Inhaber-Token mit `read` und `write` ist dafür erforderlich.
-- **Einzelner automatisierter Aufruf** mit `openfibu --json bank vivid --account <bankkonto-id> --commit` holt neu ab und übernimmt aus dieser Vorschau nur `new`. Bereits gespeicherte Vorschauen gezielt über ihre Import-ID übernehmen. Bei unklarer Antwort zuerst `bank imports` und `bank import show --id <import-id>` prüfen.
-- **Grenzen** gelten für den gesamten Abruf. Bei fehlerhafter Seite oder mehr als 1 MiB JSON für die OpenFibu-API bricht die CLI vor dem Upload ab. Nur abgeschlossene EUR-Umsätze kommen infrage. `excluded` zählt nicht abgeschlossene Datensätze. Eine Übernahme erzeugt offene Bankköpfe ohne automatische Rechnungszuordnung oder Journalbuchung.
-
-## Bankabruf per FinTS
-
-Der Inhaber hinterlegt Anmeldename und PIN einmal in der Web-App unter Einstellungen, Bankzugänge (`/settings/banking`). Sie werden verschlüsselt gespeichert; kein Token kann sie lesen oder setzen.
+Ein Befehl holt die Umsätze aller Bankkonten und übernimmt neue direkt. Die Banken verbindet der Inhaber einmal in der Web-App unter Einstellungen, Bankzugänge (`/settings/banking`). Die Zugangsdaten liegen dort verschlüsselt; kein Token kann sie lesen oder setzen, und auf dem Rechner mit der CLI wird kein Bankschlüssel gebraucht.
 
 ```sh
-openfibu --json bank sync --commit          # einziger Bankzugang, alle abrufbaren Konten, ab letztem Abruf
-openfibu --json bank sync --from 2026-11-01 --to 2026-11-30   # nur Vorschau
-openfibu --json bank continue --id <vorgangs-id> --commit     # nach Freigabe in der Banking-App
-openfibu --json bank import commit --id <import-id>
+openfibu --json bank sync                                     # alle Konten ab dem letzten übernommenen Stand
+openfibu --json bank sync --preview                           # nur ansehen
+openfibu --json bank sync --account <konto-id> --from 2026-11-01 --to 2026-11-30
+openfibu --json bank continue                                 # Stand nach einer Freigabe in der Banking-App
 ```
 
-`status` ist `imported`, `preview`, `no_transactions`, `approval_required` (Freigabe in der Banking-App nötig) oder `action_required` (TAN-Verfahren wählen oder TAN in der Web-App). `counts` trennt `new`, `duplicate`, `skipped` (review/unsupported, Grund in `skipped[]`) und `imported`. Der Commit legt offene Bankköpfe an, keine Journalbuchung; Dubletten entstehen nicht erneut. Zeiträume älter als 90 Tage verlangen bei vielen Banken eine zusätzliche Freigabe.
+| `status` | Exit-Code | Bedeutung |
+| --- | --- | --- |
+| `completed` | 0 | Alle Konten sind fertig, neue Umsätze übernommen |
+| `preview` | 0 | Alle Konten sind fertig, nichts übernommen |
+| `approval_required` | 2 | Eine Bank wartet auf die Freigabe in der Banking-App |
+| `action_required` | 2 | Eine Bank braucht ein TAN-Verfahren oder eine TAN |
+| `running` | 2 | `--wait` ist abgelaufen, der Abruf läuft weiter |
+| `incomplete` | 2 | Mindestens ein Konto fehlt, Grund in `accounts[].error` |
+
+Konnte der Abruf gar nicht starten, ist der Exit-Code 1. `accounts[]` hat für jedes Konto dieselben Felder, egal bei welcher Bank. Fällt eine Bank aus, werden die anderen trotzdem übernommen. `review` zählt Umsätze, die nicht eindeutig sind; der Inhaber klärt sie in der Web-App. Die Übernahme legt offene Bankköpfe an, keine Journalbuchung. Ein zweiter Abruf legt nichts doppelt an. `--commit` aus älteren Skripten ist erlaubt und wirkungslos.
 
 ## Bankquelle, Zuordnung und Journal
 

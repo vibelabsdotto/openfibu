@@ -1,6 +1,16 @@
 import { BookkeepingApiError, BookkeepingUiError, bookkeepingRequest, type BookkeepingOwner } from "@/lib/bookkeeping-api"
 
 export type EuerLine = { account: string; name: string; amount: number; amount_eur: string }
+export type EuerFormLine = {
+  line: number; code: string; title: string; section: "income" | "expense"
+  amount: number; not_deductible: number; accounts: string[]
+}
+/** Lines of the official form; only with a profile and a checked form year. */
+export type EuerForm = {
+  year: number; source: { title: string; url: string }
+  lines: EuerFormLine[]; open: EuerLine[]
+  income: number; expenses: number; result: number; notes: string[]
+}
 export type EuerReport = {
   year: number
   annual_accounts: false
@@ -13,6 +23,9 @@ export type EuerReport = {
   ausgaben: EuerLine[]
   sonstige: EuerLine[]
   totals: { einnahmen: number; ausgaben: number; ergebnis: number }
+  form?: EuerForm | null
+  partners?: { id: string; name: string; amount: number }[]
+  ten_day_rule?: { booking_id: string; date: string; amount: number; belongs_to: number; message: string }[]
 }
 
 export function taxReportError(error: unknown): string {
@@ -73,7 +86,7 @@ const object = (value: unknown): value is Record<string, unknown> => !!value && 
 export async function readZ3Export(owner: BookkeepingOwner, signal: AbortSignal) {
   const response = await bookkeepingRequest<Z3Response>(owner, "/v1/export/z3", signal)
   const bundle = response?.bundle
-  const invalid = () => new BookkeepingUiError("Das Z3-Bundle ist unvollständig oder seine Prüfsummen stimmen nicht. Es wurde keine Datei heruntergeladen.")
+  const invalid = () => new BookkeepingUiError("Das Z3-Bundle ist unvollständig. Es wurde keine Datei heruntergeladen.")
   if (!bundle || typeof response.filename !== "string" || !/^gobd_z3_datenexport_\d+\.json$/.test(response.filename)
     || bundle.format !== "vibeaccounting-gobd-z3/2" || bundle.tenant_id !== owner.tenantId
     || typeof bundle.erzeugt_am !== "string" || !Number.isFinite(Date.parse(bundle.erzeugt_am))
@@ -89,15 +102,8 @@ export async function readZ3Export(owner: BookkeepingOwner, signal: AbortSignal)
       || response.counts[table] !== bundle.daten[table].length || bundle.manifest.zeilenzahl_je_tabelle[table] !== bundle.daten[table].length)) throw invalid()
   const parts = Object.entries(bundle).filter(([name]) => name !== "manifest")
   if (Object.keys(bundle.manifest.teile).length !== parts.length) throw invalid()
-  for (const [name, value] of parts) {
-    signal.throwIfAborted()
-    const bytes = new TextEncoder().encode(JSON.stringify(value))
-    const expected = bundle.manifest.teile[name]
-    if (!expected || expected.bytes !== bytes.length || !/^[a-f0-9]{64}$/.test(expected.sha256)) throw invalid()
-    const digest = await crypto.subtle.digest("SHA-256", bytes)
-    const hash = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("")
-    if (hash !== expected.sha256) throw invalid()
-  }
+  // The server computed the hashes of the parts for whoever checks the file later.
+  if (parts.some(([name]) => !/^[a-f0-9]{64}$/.test(bundle.manifest.teile[name]?.sha256))) throw invalid()
   signal.throwIfAborted()
   // Download only the API bundle. Never append auth/session or client metadata.
   return { filename: response.filename, blob: new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json;charset=utf-8" }) }

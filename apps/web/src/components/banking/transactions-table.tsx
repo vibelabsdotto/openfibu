@@ -1,11 +1,15 @@
 import {useListFilters} from "@/lib/navigation"
-import { useResource } from "@/lib/resources"
+import { preload, useResourceQuery } from "@/lib/resources"
+import { allTransactions, bankAccountsQuery, suggestionQuery, transactionQuery, transactionsPath, transactionsQuery, type TransactionSort } from "@/lib/queries"
+import { usePeek } from "@/lib/use-peek"
+import { useQueryClient } from "@tanstack/react-query"
 
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import { cn } from "cn"
 import { RefreshButton } from "@/components/refresh-button"
 import { ArrowDownIcon, ArrowUpIcon, ArrowUpDownIcon, ChevronLeftIcon, ChevronRightIcon, FileCheckIcon, FileUpIcon, ListFilterIcon, PaperclipIcon, SearchIcon, XIcon } from "lucide-react"
+import { shortReceiptNumber } from "@/lib/booking-labels"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -18,25 +22,24 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import {
-  allocationLabels, bankRemovalDescription, transactionReceipts, validBankDetail, validBankList,
-  type BankAccountOption, type BankTransactionDetail,
+  allocationLabels, bankRemovalDescription, transactionReceipts,
 } from "@/lib/bank-transactions"
-import { bankingError, transactionsRequest } from "@/lib/banking-api"
 import { bankingHasDocuments, bankingJournalLabels, bankingStatus, counterpartyLabel, maskCardNumbers } from "@/lib/banking-display"
 import { formatDate } from "@/lib/format"
 import { formatMoney } from "@/lib/invoices"
 import { BookkeepingSelect } from "@/components/bookkeeping/bookkeeping-shared"
-import { bookkeepingError, bookkeepingRequest, type BookkeepingOwner } from "@/lib/bookkeeping-api"
+import { bookkeepingError, type BookkeepingOwner } from "@/lib/bookkeeping-api"
 
+import { Checkbox } from "@/components/ui/checkbox"
+import { BULK_MAX, bulkSelectable } from "@/lib/bulk-kontierung"
+import { OverlaySuspense } from "@/components/overlay-suspense"
+import { onDemand } from "@/lib/on-demand"
 import { BankingRowMenu } from "./banking-row-menu"
 import { hasPendingInvoiceAssignment } from "./invoice-assign-form"
 import { hasPendingBankCommand } from "./transaction-commands"
 
-const pageSize = 25
-const initialFilters = {
-  search: "", bankAccount: "all", from: "", to: "",
-  allocation: "all", journal: "all", documents: "all", archive: "active",
-}
+const BulkKontierungDrawer = onDemand(() => import("./bulk-kontierung-drawer").then((module) => module.BulkKontierungDrawer))
+const initialFilters = allTransactions
 
 function formatAmount(row: { amount: number; currency: string }) {
   return formatMoney(row.amount, row.currency)
@@ -49,7 +52,7 @@ function amountClass(amount: number) {
 
 export function TransactionsTable({ today, owner, onOpenDetail, revision: externalRevision = 0, initialAllocation }: {
   today: string
-  owner?: BookkeepingOwner
+  owner: BookkeepingOwner
   onOpenDetail: (id: string, opener: HTMLElement, intent?: "document") => void
   revision?: number
   /** Startfilter aus der URL, etwa `/transactions?filter=open`. */
@@ -57,37 +60,34 @@ export function TransactionsTable({ today, owner, onOpenDetail, revision: extern
 }) {
   const [filters, setFilters] = useListFilters(initialFilters, initialAllocation ? {allocation:initialAllocation} : {})
   const [page, setPage] = useState(1)
-  const [sorting, setSorting] = useState<{ column: "booking_date" | "amount"; direction: "asc" | "desc" }>({ column: "booking_date", direction: "desc" })
+  const [sorting, setSorting] = useState<TransactionSort>({ column: "booking_date", direction: "desc" })
   const [expanded, setExpanded] = useState(false)
   const [revision, setRevision] = useState(0)
   const invalidDates = !!filters.from && !!filters.to && filters.from > filters.to
-  const query = useMemo(() => {
-    const params = new URLSearchParams({ page: String(page), limit: String(pageSize) })
-    params.set("sort", sorting.column)
-    params.set("direction", sorting.direction)
-    params.set("archived", String(filters.archive === "archived"))
-    if (filters.search) params.set("search", filters.search)
-    if (filters.bankAccount !== "all") params.set("bank_account", filters.bankAccount)
-    if (filters.from) params.set("from", filters.from)
-    if (filters.to) params.set("to", filters.to)
-    if (filters.allocation !== "all") params.set("allocation", filters.allocation)
-    if (filters.journal !== "all") params.set("journal", filters.journal)
-    if (filters.documents !== "all") params.set("documents", filters.documents)
-    return `/v1/bookings/bank-transactions?${params}`
-  }, [filters, page, sorting])
-
-  const read = (path:string,signal:AbortSignal)=>owner ? bookkeepingRequest<unknown>(owner,path,signal) : transactionsRequest<unknown>(path,{signal})
-  const {data:accounts} = useResource(["bank",owner,"accounts"],revision,true,async signal=>{
-    const result = await read("/v1/bank-accounts",signal)
-    return Array.isArray(result) ? result as BankAccountOption[] : null
-  },bankingError)
-  const current = useResource(["bank",owner,query],revision+externalRevision,!invalidDates,async signal=>{
-    const value = await read(query,signal)
-    if (!validBankList(value) || value.items.some(row=>!!row.archived !== (filters.archive==="archived"))) throw new Error("Die Umsatzliste konnte nicht bestätigt werden.")
-    return value
-  },owner ? bookkeepingError : bankingError)
-  const {data,loading} = current
+  const query = transactionsPath(filters, page, sorting)
+  const { data: accounts } = useResourceQuery(bankAccountsQuery(owner), bookkeepingError, { revision })
+  const current = useResourceQuery(transactionsQuery(owner, query), bookkeepingError, { revision: revision + externalRevision, enabled: !invalidDates, keep: true })
+  const { data, loading, previous } = current
   const rows = data?.items ?? []
+  const client = useQueryClient()
+  const nextPage = data && !previous && data.page * data.page_size < data.total ? transactionsPath(filters, page + 1, sorting) : null
+  useEffect(() => {
+    if (nextPage) preload(client, transactionsQuery(owner, nextPage))
+  }, [client, owner, nextPage])
+  const peek = usePeek("[data-transaction-id]", (row) => {
+    const id = row.dataset.transactionId!
+    preload(client, transactionQuery(owner, id), suggestionQuery(owner, id))
+  })
+  // The choice survives pages and filters; the bar always says how many it holds.
+  const [picked, setPicked] = useState<ReadonlyMap<string, number>>(() => new Map())
+  const [bulk, setBulk] = useState<{ ids: string[]; opener: HTMLElement } | null>(null)
+  const open = rows.filter(bulkSelectable)
+  const pickedHere = open.filter((row) => picked.has(row.id)).length
+  function pick(items: typeof rows, on: boolean) {
+    const next = new Map(picked)
+    for (const row of items) { if (!on) next.delete(row.id); else if (next.size < BULK_MAX) next.set(row.id, row.remainder) }
+    setPicked(next)
+  }
   const pages = data ? Math.max(1, Math.ceil(data.total / data.page_size)) : 1
   const hasFilters = Object.values(filters).some((value, index) => value !== Object.values(initialFilters)[index])
 
@@ -164,19 +164,20 @@ export function TransactionsTable({ today, owner, onOpenDetail, revision: extern
     ) : loading && !data ? (
       <div role="status" aria-label="Umsätze werden geladen" className="flex flex-col gap-3 rounded-xl border bg-background p-4"><Skeleton className="h-8 w-2/3" /><Skeleton className="h-16 w-full" /><Skeleton className="h-16 w-full" /></div>
     ) : !rows.length ? (
-      <Empty className="min-h-64 rounded-xl border bg-background"><EmptyHeader><EmptyMedia variant="icon">{quick === "missing" ? <FileCheckIcon /> : <SearchIcon />}</EmptyMedia><EmptyTitle>{page > 1 ? "Keine Umsätze auf dieser Seite" : quick === "missing" && !filters.search ? "Alle Umsätze haben einen Beleg" : hasFilters ? "Keine Umsätze in dieser Auswahl" : "Noch keine Umsätze"}</EmptyTitle><EmptyDescription>{page > 1 ? "Die Liste hat sich geändert. Gehe zur ersten Seite zurück." : quick === "missing" && !filters.search ? "Hier ist gerade nichts zu tun." : hasFilters ? "Passe Suche oder Filter an." : "Rufe deine Umsätze unter Bankabruf von der Bank ab."}</EmptyDescription></EmptyHeader>{page > 1 ? <Button variant="outline" onClick={() => setPage(1)}>Erste Seite</Button> : hasFilters && <Button variant="outline" onClick={reset}>Filter zurücksetzen</Button>}</Empty>
+      <Empty className="min-h-64 rounded-xl border bg-background"><EmptyHeader><EmptyMedia variant="icon">{quick === "missing" ? <FileCheckIcon /> : <SearchIcon />}</EmptyMedia><EmptyTitle>{page > 1 ? "Keine Umsätze auf dieser Seite" : quick === "missing" && !filters.search ? "Alle Umsätze haben einen Beleg" : hasFilters ? "Keine Umsätze in dieser Auswahl" : "Noch keine Umsätze"}</EmptyTitle><EmptyDescription>{page > 1 ? "Die Liste hat sich geändert. Gehe zur ersten Seite zurück." : quick === "missing" && !filters.search ? "Hier ist gerade nichts zu tun." : hasFilters ? "Passe Suche oder Filter an." : "Rufe deine Umsätze ab oder lade unter Bankabruf einen Kontoauszug hoch."}</EmptyDescription></EmptyHeader>{page > 1 ? <Button variant="outline" onClick={() => setPage(1)}>Erste Seite</Button> : hasFilters && <Button variant="outline" onClick={reset}>Filter zurücksetzen</Button>}</Empty>
     ) : (
       <div className="min-w-0 overflow-hidden rounded-xl border bg-background">
-          <Table className="table-fixed" aria-label="Erfasste Umsätze" aria-busy={current.refreshing}>
+          <Table aria-label="Erfasste Umsätze" aria-busy={current.refreshing} className={cn("table-fixed", previous && "opacity-60")}>
             <TableHeader><TableRow>
-              <TableHead className="pl-4">Umsatz</TableHead>
+              <TableHead className="w-10 pl-4"><Checkbox aria-label="Alle offenen Umsätze dieser Seite auswählen" disabled={!open.length} checked={open.length > 0 && pickedHere === open.length} indeterminate={pickedHere > 0 && pickedHere < open.length} onCheckedChange={(on) => pick(open, on)} /></TableHead>
+              <TableHead>Umsatz</TableHead>
               <TableHead className="hidden w-28 lg:table-cell" aria-sort={sorting.column === "booking_date" ? sorting.direction === "asc" ? "ascending" : "descending" : undefined}>{sortHeader("booking_date", "Datum")}</TableHead>
               <TableHead className="w-28 pr-3 text-right sm:w-32" aria-sort={sorting.column === "amount" ? sorting.direction === "asc" ? "ascending" : "descending" : undefined}>{sortHeader("amount", "Betrag")}</TableHead>
               <TableHead className="hidden w-44 md:table-cell">Beleg</TableHead>
               <TableHead className="hidden w-52 xl:table-cell">Status</TableHead>
               <TableHead className="w-12"><span className="sr-only">Aktionen</span></TableHead>
             </TableRow></TableHeader>
-            <TableBody>{rows.map((row) => {
+            <TableBody {...peek}>{rows.map((row) => {
               const receipts = transactionReceipts(row)
               const documented = bankingHasDocuments(row)
               const state = bankingStatus(row)
@@ -191,7 +192,8 @@ export function TransactionsTable({ today, owner, onOpenDetail, revision: extern
               const opener = event.currentTarget.querySelector<HTMLButtonElement>("[data-transaction-open]")
               if (opener) onOpenDetail(row.id, opener)
             }}>
-              <TableCell className="min-w-0 whitespace-normal py-3 pl-4">
+              <TableCell className="py-3 pl-4 align-top" data-no-row-open>{bulkSelectable(row) && <Checkbox className="mt-0.5" aria-label={`${name || "Umsatz"}, ${formatDate(row.booking_date)}, auswählen`} checked={picked.has(row.id)} disabled={!picked.has(row.id) && picked.size >= BULK_MAX} onCheckedChange={(on) => pick([row], on)} />}</TableCell>
+              <TableCell className="min-w-0 whitespace-normal py-3">
                 <div className="flex min-w-0 flex-col items-start gap-1">
                 <Button variant="link" id={`transaction-open-${row.id}`} data-transaction-open className="h-auto max-w-full justify-start whitespace-normal p-0 text-left font-medium [overflow-wrap:anywhere]" aria-label={`${name || "Umsatz"}, ${formatDate(row.booking_date)}, Details anzeigen`} onClick={(event) => onOpenDetail(row.id, event.currentTarget)}>{name || "Ohne Gegenpartei"}</Button>
                 <span className="line-clamp-2 max-w-full text-xs text-muted-foreground [overflow-wrap:anywhere]" title={purpose || undefined}>{purpose || "Ohne Verwendungszweck"}</span>
@@ -201,29 +203,35 @@ export function TransactionsTable({ today, owner, onOpenDetail, revision: extern
                   {row.archived && <Badge variant="outline">Zurückgenommen</Badge>}
                 </span>
                 <div className="flex max-w-full flex-col gap-1 pt-1 md:hidden">
-                  {receipts[0] ? <span className="flex items-center gap-1 text-xs"><PaperclipIcon className="size-3.5 text-muted-foreground" />Beleg {receipts[0].number || receipts[0].filename}</span> : documented ? <span className="text-xs text-muted-foreground">Beleg vorhanden</span> : !row.archived && <Button variant="outline" size="xs" className="w-fit" onClick={(event) => onOpenDetail(row.id, event.currentTarget, "document")}><FileUpIcon data-icon="inline-start" />Beleg zuordnen</Button>}
+                  {receipts[0] ? <span className="flex items-center gap-1 text-xs"><PaperclipIcon className="size-3.5 text-muted-foreground" />Beleg {shortReceiptNumber(receipts[0].number) || receipts[0].filename}</span> : documented ? <span className="text-xs text-muted-foreground">Beleg vorhanden</span> : !row.archived && <Button variant="outline" size="xs" className="w-fit" onClick={(event) => onOpenDetail(row.id, event.currentTarget, "document")}><FileUpIcon data-icon="inline-start" />Beleg zuordnen</Button>}
                 </div>
                 <div className="pt-1 xl:hidden">{status}</div>
                 </div>
               </TableCell>
               <TableCell className="hidden tabular-nums lg:table-cell">{formatDate(row.booking_date)}</TableCell>
               <TableCell className={cn("whitespace-normal break-words pr-4 text-right font-medium tabular-nums", amountClass(row.amount))}>{formatAmount(row)}</TableCell>
-              <TableCell className="hidden min-w-0 md:table-cell">{receipts[0] ? <Button variant="link" className="h-auto max-w-full justify-start gap-1 p-0 text-left text-xs" aria-label="Verknüpfte Belege anzeigen" onClick={(event) => onOpenDetail(row.id, event.currentTarget)}><PaperclipIcon data-icon="inline-start" /><span className="truncate">{receipts[0].number || receipts[0].filename}</span>{receipts.length > 1 && <Badge variant="secondary">+{receipts.length - 1}</Badge>}</Button>
+              <TableCell className="hidden min-w-0 md:table-cell">{receipts[0] ? <Button variant="link" className="h-auto max-w-full justify-start gap-1 p-0 text-left text-xs" aria-label="Verknüpfte Belege anzeigen" onClick={(event) => onOpenDetail(row.id, event.currentTarget)}><PaperclipIcon data-icon="inline-start" /><span className="truncate">{shortReceiptNumber(receipts[0].number) || receipts[0].filename}</span>{receipts.length > 1 && <Badge variant="secondary">+{receipts.length - 1}</Badge>}</Button>
                 : documented ? <span className="text-xs text-muted-foreground">Beleg vorhanden</span>
                 : row.archived ? <span className="text-xs text-muted-foreground">Kein Beleg</span>
                   : <Button variant="outline" size="xs" onClick={(event) => onOpenDetail(row.id, event.currentTarget, "document")}><FileUpIcon data-icon="inline-start" />Beleg zuordnen</Button>}</TableCell>
               <TableCell className="hidden whitespace-normal xl:table-cell">{status}</TableCell>
-              <TableCell>{owner ? <BankingRowMenu label={`${name || "Umsatz"}, ${formatDate(row.booking_date)}`} onOpen={(opener) => onOpenDetail(row.id, opener)} removal={{
+              <TableCell><BankingRowMenu label={`${name || "Umsatz"}, ${formatDate(row.booking_date)}`} onOpen={(opener) => onOpenDetail(row.id, opener)} removal={{
                 resource: "bookings", owner, record: row, label: "Umsatz", wording: { action: "Umsatz zurücknehmen", done: "Umsatz zurückgenommen" },
                 description: bankRemovalDescription,
                 disabled: hasPendingInvoiceAssignment(owner, row.id) || hasPendingBankCommand("entry-assignment", owner, row.id) || hasPendingBankCommand("kontierung", owner, row.id) || hasPendingBankCommand("settlement", owner, row.id),
                 onRemoved: () => setRevision((value) => value + 1),
                 finalFocus: () => document.getElementById("transactions-title") ?? document.getElementById("bookkeeping-title"),
-              }} /> : <BankingRowMenu label="Umsatz" onOpen={(opener) => onOpenDetail(row.id, opener)} blockedReason="Sitzung und Unternehmen müssen vor dem Entfernen bestätigt sein." />}</TableCell>
+              }} /></TableCell>
             </TableRow>})}</TableBody>
           </Table>
       </div>
     )}
+    {picked.size > 0 && <section aria-label="Auswahl" className="sticky bottom-4 z-10 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border bg-popover p-3 text-popover-foreground shadow-md">
+      <p role="status" className="mr-auto text-sm"><span className="font-medium tabular-nums">{picked.size === 1 ? "1 Umsatz" : `${picked.size} Umsätze`}</span> ausgewählt, offen <span className="font-medium tabular-nums">{formatMoney([...picked.values()].reduce((sum, value) => sum + value, 0), "EUR")}</span>{picked.size >= BULK_MAX && ". Mehr gehen nicht auf einmal."}</p>
+      <Button variant="ghost" size="sm" onClick={() => setPicked(new Map())}>Auswahl aufheben</Button>
+      <Button size="sm" onClick={(event) => setBulk({ ids: [...picked.keys()], opener: event.currentTarget })}>Gemeinsam kontieren</Button>
+    </section>}
+    {bulk && <OverlaySuspense><BulkKontierungDrawer owner={owner} bankIds={bulk.ids} opener={bulk.opener} onClosed={() => setBulk(null)} onSaved={() => { setPicked(new Map()); setRevision((value) => value + 1) }} /></OverlaySuspense>}
     {data && <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <p role="status" className="text-sm text-muted-foreground">{rows.length ? (data.page - 1) * data.page_size + 1 : 0}–{Math.min(data.page * data.page_size, data.total)} von {data.total} Umsätzen</p>
       <Pagination aria-label="Seiten der Umsatzliste" className="mx-0 w-auto justify-start"><PaginationContent>
@@ -236,23 +244,8 @@ export function TransactionsTable({ today, owner, onOpenDetail, revision: extern
 }
 
 /** Wird vom Drawer genutzt, um nach dem Speichern die Liste zu aktualisieren. */
-export function useTransactionDetail(bankId: string | null, owner: BookkeepingOwner) {
-  const [result, setResult] = useState<{ key: object; data: BankTransactionDetail | null; error: string | null } | null>(null)
+export function useTransactionDetail(bankId: string, owner: BookkeepingOwner) {
   const [revision, setRevision] = useState(0)
-  const key = useMemo(() => ({ bankId, revision, owner }), [bankId, revision, owner])
-  useEffect(() => {
-    if (!bankId) return
-    const controller = new AbortController()
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30000)])
-    void bookkeepingRequest<unknown>(owner, `/v1/bookings/bank-transactions/${encodeURIComponent(bankId)}`, signal).then((value) => {
-      if (controller.signal.aborted) return
-      if (!validBankDetail(value, bankId)) throw new Error("Der Umsatz konnte nicht bestätigt werden.")
-      setResult({ key, data: value, error: null })
-    }).catch((cause) => {
-      if (!controller.signal.aborted) setResult({ key, data: null, error: bookkeepingError(cause) })
-    })
-    return () => controller.abort()
-  }, [bankId, key, revision, owner])
-  const current = result?.key === key ? result : null
-  return { data: current?.data ?? null, error: current?.error ?? null, loading: !!bankId && !current, refresh: useCallback(() => setRevision((value) => value + 1), []) }
+  const { data, error, loading, refreshing } = useResourceQuery(transactionQuery(owner, bankId), bookkeepingError, { revision })
+  return { data, error, loading, refreshing, refresh: useCallback(() => setRevision((value) => value + 1), []) }
 }

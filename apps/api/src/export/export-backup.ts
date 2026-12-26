@@ -50,6 +50,7 @@ export const BACKUP_TABLE_ORDER: readonly string[] = [
   'tax_keys',
   'number_ranges',
   'documents',
+  'stored_files',
   'bank_connections',
   'bank_account_links',
   'bank_sync_runs',
@@ -96,15 +97,81 @@ export const BACKUP_TABLE_ORDER: readonly string[] = [
   'filing_sources',
   'filing_events',
   'reminders',
+  'company_profiles',
+  'company_partners',
+  'profit_appropriations',
+  'profit_appropriation_bookings',
+  'booking_spheres',
+  'charitable_reserves',
+  'donation_receipts',
+  'donation_receipt_bookings',
+  'community_plans',
+  'fee_runs',
+  'fee_run_items',
+  'deadline_states',
+  'closing_items',
+  'closing_item_links',
+  'closing_inputs',
+  'closing_submissions',
   'workflow_removals',
 ];
+
+/** Rows that name an issued file, with the copy an older row still carries. */
+const ISSUED_FILES = [
+  ['invoices', 'pdf_sha256', 'finalized_pdf_b64'],
+  ['invoices', 'xml_sha256', 'finalized_xml'],
+  ['invoice_corrections', 'pdf_sha256', 'finalized_pdf_b64'],
+  ['invoice_corrections', 'xml_sha256', 'finalized_xml'],
+  ['invoice_tax_supplements', 'pdf_sha256', 'finalized_pdf_b64'],
+  ['donation_receipts', 'pdf_sha256', 'pdf_b64'],
+] as const;
+
+/** Issued files that neither their row nor the document storage holds. */
+export function missingIssuedFiles(
+  data: Record<string, Record<string, unknown>[] | undefined>,
+): string[] {
+  const stored = new Set((data.stored_files ?? []).map((row) => row.sha256));
+  return ISSUED_FILES.flatMap(([table, hash, copy]) =>
+    (data[table] ?? [])
+      .filter((row) => row[hash] && !row[copy] && !stored.has(row[hash]))
+      .map((row) => `${table} ${String(row.id)}`),
+  );
+}
 
 /**
  * Fachliche Bedeutung einzelner Felder für die Z3-Feldbeschreibung. Alle
  * anderen Felder beschreibt der Datentyp. Die Felder werden unverändert
  * exportiert; eine Wiederherstellung übernimmt sie Wert für Wert.
  */
+const MOVED_FILE =
+  'Datei als Text aus Zeilen vor der Umstellung auf den Dokumentenspeicher; sonst null.';
 export const FIELD_MEANINGS: Readonly<Record<string, string>> = {
+  'invoices.pdf_sha256':
+    'SHA-256 der ausgestellten PDF; die Datei steht unter ausgestellte_dateien.',
+  'invoices.xml_sha256':
+    'SHA-256 der ausgestellten XML; die Datei steht unter ausgestellte_dateien.',
+  'invoices.finalized_pdf_b64': MOVED_FILE,
+  'invoices.finalized_xml': MOVED_FILE,
+  'invoice_corrections.pdf_sha256':
+    'SHA-256 der Korrektur-PDF; die Datei steht unter ausgestellte_dateien.',
+  'invoice_corrections.xml_sha256':
+    'SHA-256 der Korrektur-XML; die Datei steht unter ausgestellte_dateien.',
+  'invoice_corrections.finalized_pdf_b64': MOVED_FILE,
+  'invoice_corrections.finalized_xml': MOVED_FILE,
+  'invoice_tax_supplements.pdf_sha256':
+    'SHA-256 der Ergänzungs-PDF; die Datei steht unter ausgestellte_dateien.',
+  'invoice_tax_supplements.finalized_pdf_b64': MOVED_FILE,
+  'donation_receipts.pdf_sha256':
+    'SHA-256 der Bestätigung; die Datei steht unter ausgestellte_dateien.',
+  'donation_receipts.pdf_b64': MOVED_FILE,
+  'booking_evidence.document_sha256':
+    'SHA-256 des geprüften Belegs; die Datei steht unter originalbelege.',
+  'booking_evidence.content_base64': MOVED_FILE,
+  'closing_documents.content_sha256':
+    'SHA-256 des Nachweises; die Datei steht unter originalbelege.',
+  'closing_documents.content_base64': MOVED_FILE,
+  'invoice_service_contracts.content_base64': MOVED_FILE,
+  'invoice_service_events.content_base64': MOVED_FILE,
   'documents.counterparty':
     'Gegenpartei laut Beleg (Lieferant oder Kunde), vom Nutzer oder Agenten erfasst; leer, wenn nicht erfasst. Nicht aus info abgeleitet.',
   'documents.total_amount':
@@ -113,6 +180,14 @@ export const FIELD_MEANINGS: Readonly<Record<string, string>> = {
     'Währung von documents.total_amount (ISO 4217); null, wenn kein Betrag erfasst.',
   'bookings.rationale':
     'Herleitung der Buchung (z. B. Begründung des Agenten, Kursrechnung), getrennt vom Buchungstext notes. Ältere Buchungen: leer, ihre notes bleiben unverändert.',
+  'company_profiles.valid_from':
+    'Beginn des Unternehmensstands; er gilt bis zum nächsten Stand desselben Mandanten.',
+  'company_profiles.legal_form':
+    'Schlüssel der Unternehmensform aus dem OpenFibu-Katalog, z. B. ug, gbr, ev.',
+  'company_partners.account_digit':
+    'Letzte Ziffer der SKR04-Kapitalkonten dieser Person (0 bis 9); null: eigene Konten in accounts oder keine Kapitalkonten.',
+  'booking_spheres.sphere':
+    'Bereich nach Gemeinnützigkeitsrecht: ideal ideeller Bereich, assets Vermögensverwaltung, purpose Zweckbetrieb, business wirtschaftlicher Geschäftsbetrieb.',
   'contacts.idempotency_key':
     'Technischer Wiederholungsschutz der Anlage (UUID oder null), kein Fachfeld. Bleibt bei Wiederherstellung erhalten, damit eine wiederholte Anfrage keinen zweiten Kontakt anlegt.',
   'articles.idempotency_key':
@@ -163,6 +238,15 @@ export function topoSortTables(
   if (rest.length)
     throw new Error(`Unsupported inter-table FK cycle: ${rest.join(', ')}`);
   return out;
+}
+
+/** A file OpenFibu made itself, named by its hash in the rows. */
+export interface BackupStoredFile {
+  sha256: string;
+  backup_path: string;
+  media_type: string;
+  bytes: number;
+  base64: string;
 }
 
 export interface BackupFilePart {

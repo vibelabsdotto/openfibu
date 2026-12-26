@@ -165,18 +165,17 @@ export function extractXrechnungBt(scan: XmlScanResult): XrechnungBt | null {
     return undefined;
   };
   const standard: 'ubl' | 'cii' = isCii ? 'cii' : 'ubl';
-  // BT-1: Rechnungsnummer (UBL Invoice/cbc:ID; CII ApplicableHeaderTradeDocument/ram:ID).
-  const number = pick(['ID']);
+  // BT-1: Rechnungsnummer (UBL Invoice/cbc:ID; CII ExchangedDocument/ram:ID).
+  // Der CII-Kontext davor enthält eigene IDs für Profil und Regelwerk.
+  const number = pick([isCii ? 'ExchangedDocument/ID' : 'Invoice/ID']);
   // BT-2: Rechnungsdatum.
   const issueDate = pick(
     isCii ? ['IssueDateTime/DateTimeString'] : ['IssueDate'],
   );
-  // BT-115: Gesamtbetrag (zahlbar).
-  const payable = pick(
-    isCii
-      ? ['GrandTotalAmount']
-      : ['LegalMonetaryTotal/PayableAmount', 'PayableAmount'],
-  );
+  // BT-115: Gesamtbetrag (zahlbar), ohne Angabe der Bruttobetrag.
+  const payable = isCii
+    ? (pick(['DuePayableAmount']) ?? pick(['GrandTotalAmount']))
+    : pick(['LegalMonetaryTotal/PayableAmount', 'PayableAmount']);
   // BT-27: Lieferant (Verkäufer-Name).
   const seller = pick(isCii ? ['SellerTradeParty/Name'] : ['PartyName/Name']);
   if (!number || !payable) return null;

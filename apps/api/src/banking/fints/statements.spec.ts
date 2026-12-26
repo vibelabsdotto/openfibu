@@ -100,7 +100,7 @@ describe('exact financial payloads', () => {
         camt(
           entry(
             '9007199254740991.1000500001',
-            '<NtryDtls><TxDtls><RmtInf><Ustrd>Müller &amp; Söhne</Ustrd></RmtInf></TxDtls></NtryDtls>',
+            '<NtryDtls><TxDtls><RmtInf><Ustrd>M&#252;ller &amp; S&#xF6;hne</Ustrd></RmtInf></TxDtls></NtryDtls>',
           ),
         ),
         'camt',
@@ -141,8 +141,21 @@ describe('exact financial payloads', () => {
         account,
       )[0].booked,
     ).toBe(false);
+    // Without a booking date the booked movement beside it still counts.
+    const announced = entry('1.20', '', 'CRDT', 'PDNG').replace(
+      /<BookgDt>.*?<\/BookgDt>/,
+      '',
+    );
+    expect(
+      parseCamt(source(camt(entry() + announced), 'camt'), account).map(
+        (row) => [row.booked, row.booking_date],
+      ),
+    ).toEqual([
+      [true, '2026-09-01'],
+      [false, '2026-09-02'],
+    ]);
   });
-  it('keeps aggregate movement once and validates exact detail sum', () => {
+  it('keeps aggregate movement once, also with a fee on top of the details', () => {
     const details =
       '<NtryDtls>' +
       ['0.1', '0.2']
@@ -159,9 +172,11 @@ describe('exact financial payloads', () => {
     expect(rows).toHaveLength(1);
     expect(rows[0].amount_eur).toBe('-0.3');
     expect(rows[0].purpose).toBe('Item 0\nItem 1');
-    expect(() =>
-      parseCamt(source(camt(entry('0.4', details)), 'camt'), account),
-    ).toThrow();
+    expect(
+      parseCamt(source(camt(entry('0.4', details)), 'camt'), account).map(
+        (row) => row.amount_eur,
+      ),
+    ).toEqual(['-0.4']);
   });
   it('preserves identical multiple entries, rather than deduplicating', () => {
     expect(

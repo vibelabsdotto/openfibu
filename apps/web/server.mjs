@@ -1,11 +1,12 @@
 import { createServer } from "node:http"
 import { getRequestListener } from "@hono/node-server"
+import { join } from "node:path"
 import sirv from "sirv"
 import start from "./server/server.js"
 import { gateway } from "./gateway.mjs"
 
 const handle = getRequestListener(start.fetch)
-const assets = sirv("dist/client", {
+const assets = sirv(join(import.meta.dirname, "client"), {
   etag: true,
   brotli: true,
   gzip: true,

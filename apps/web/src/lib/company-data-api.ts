@@ -1,5 +1,6 @@
 import {apiFetch} from "./changes"
 import { currentInvoiceOwner, type InvoiceOwner } from "@/lib/invoice-api"
+import type { ResourceQuery } from "@/lib/resources"
 import { confirmedRead } from "@/lib/session-check"
 import {
   isCompanyDataId, validateCompanyData,
@@ -65,6 +66,16 @@ export async function readCompanyData(kind: CompanyDataKind, id: string, owner: 
   return validateCompanyData(kind, await confirmedRead(read, ownerCheck(owner, signal)), id)
 }
 
+/** One contact or product as a form opens it. */
+export const companyRecordQuery = (kind: CompanyDataKind, owner: CompanyDataOwner, id: string): ResourceQuery<CompanyDataRecord> => ({
+  queryKey: ["company", owner, `/v1/${kind}/${encodeURIComponent(id)}`],
+  load: (signal) => readCompanyData(kind, id, owner, signal),
+})
+export const companyLogoQuery = (owner: CompanyDataOwner, id: string, reference: string): ResourceQuery<Blob> => ({
+  queryKey: ["company", owner, reference, `/v1/contacts/${encodeURIComponent(id)}/logo`],
+  load: (signal) => readCompanyLogo(id, owner, signal),
+})
+
 /** The API guards both writes. A create carries the form's retry key: sending
  * it again returns the entry created first. An update carries the version the
  * form was opened with: a foreign change in between answers 409 stale_record,
@@ -112,7 +123,7 @@ export async function prepareCompanyLogo(file: File) {
 export async function readCompanyLogo(id: string, owner: CompanyDataOwner, signal: AbortSignal) {
   if (!isCompanyDataId(id)) throw new Error("Die Kontakt-ID ist ungültig.")
   await ownerCheck(owner, signal)
-  const response = await fetch(`/v1/contacts/${encodeURIComponent(id)}/logo`, {
+  const response = await apiFetch(`/v1/contacts/${encodeURIComponent(id)}/logo`, {
     credentials: "same-origin", mode: "same-origin", cache: "no-store", redirect: "error", signal,
   })
   if (!response.ok) throw new CompanyDataApiError(response.status, response.status === 404 || response.status === 422 ? "logo_not_available" : "request_failed")

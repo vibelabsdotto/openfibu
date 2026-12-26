@@ -10,10 +10,14 @@ import { INVOICE_TEMPLATE_HELP } from './invoice-template-commands.mjs';
 import { requiredFieldLines } from './invoice-inputs.mjs';
 import { MONTHLY_SERVICE_HELP } from './invoice-monthly-commands.mjs';
 import { REMINDER_HELP } from './reminder-commands.mjs';
+import { NONPROFIT_HELP } from './nonprofit-commands.mjs';
 import { PERIOD_HELP } from './period-commands.mjs';
+import { ANNUAL_CLOSING_HELP } from './annual-closing-commands.mjs';
 import { OVERVIEW_HELP } from './overview-commands.mjs';
 import { ADMIN_HELP } from './admin-commands.mjs';
+import { COMPANY_HELP } from './company-commands.mjs';
 import { BANK_HELP } from './bank-commands.mjs';
+import { APPROPRIATION_HELP, STATEMENTS_HELP } from './appropriation-commands.mjs';
 
 export const HANDLERS = {
   bookings: C.cmdBookings,
@@ -63,14 +67,20 @@ const HELP = { booking: C.BOOKING_HELP, document: C.DOCUMENT_HELP, account: C.AC
 HELP['booking journal'] = CATALOG.commands.find((command) => command.name === 'booking journal').summary;
 HELP['invoice tax-supplement'] = `${INVOICE_PDF_HELP}\n\n${TAX_SUPPLEMENT_HELP}`;
 HELP['invoice tax-supplement draft'] = TAX_SUPPLEMENT_DRAFT_HELP;
-HELP.closing = CLOSING_HELP;
+HELP.closing = `${ANNUAL_CLOSING_HELP}\n\n${CLOSING_HELP}`;
 HELP.bank = BANK_HELP;
+HELP.company = COMPANY_HELP;
+HELP['legal-forms'] = COMPANY_HELP;
+HELP.appropriation = APPROPRIATION_HELP;
+HELP.appropriations = APPROPRIATION_HELP;
+HELP.report = STATEMENTS_HELP;
 HELP['bank import'] = BANK_HELP;
 HELP['invoice-template'] = INVOICE_TEMPLATE_HELP;
 HELP['invoice service-event'] = MONTHLY_SERVICE_HELP;
 HELP.closings = CLOSING_HELP;
 HELP.closecalc = CLOSING_HELP;
 HELP.reminder = `${C.REMINDERS_HELP}\n\n${REMINDER_HELP}`;
+for (const group of ['sphere', 'reserve', 'donation', 'fee', 'plan']) HELP[group] = NONPROFIT_HELP;
 HELP.period = `${PERIOD_HELP}\n${OVERVIEW_HELP}`;
 HELP.dashboard = `${CATALOG.commands.find((command) => command.name === 'dashboard').summary}\n${OVERVIEW_HELP}`;
 // Options the API rejects for this command; refuse before sending anything.
@@ -197,6 +207,7 @@ export async function run(argv, mainHelp) {
     return print(ctx, { help }, help);
   }
   if (!invoked && C.COMMAND_FLAGS[group]) validateFlags(group, flags, C.COMMAND_FLAGS[group]);
+  if (!invoked && group.startsWith('bank vivid')) throw new UsageError('bank vivid gibt es nicht mehr. Der Inhaber trägt den Vivid-Schlüssel einmal in der Web-App unter Einstellungen, Bankzugänge ein, danach holt openfibu bank sync auch die Vivid-Umsätze.');
   if (!invoked) throw new UsageError(`Unbekannter Befehl: ${positional.join(' ')}. --help verwenden.`);
   const command = ALIASES[invoked] ?? invoked;
   const metadata = CATALOG.commands.find((c) => c.name === invoked);
@@ -300,6 +311,15 @@ export function reportError(error, json) {
     if (typeof body.stage === 'string') result.stage = body.stage;
     if (Array.isArray(body.fields)) result.fields = body.fields;
   }
+  // Every wrong field with the text of the API.
+  const fieldLines = [];
+  if (result.fields === undefined && Array.isArray(body.fields)) {
+    const known = body.fields.filter((item) => item && typeof item.field === 'string' && typeof item.message === 'string');
+    if (known.length) {
+      result.fields = known.map(({ field, code: reason, message }) => ({ field, ...(typeof reason === 'string' ? { code: reason } : {}), message }));
+      fieldLines.push(...known.map((item) => `  ${item.field}: ${item.message}`));
+    }
+  }
   const timingError = body.error === 'missing_service_timing' || (body.error === 'invoice_required_fields' && Array.isArray(body.fields) && body.fields.some((field) =>
     typeof field?.path === 'string' && /^(document_settings\.service_timing(?:\.|$)|delivery_date$|service_period_(?:start|end)$|items\[\d+\]\.service_period_(?:start|end)$)/.test(field.path)));
   const timingLines = timingError ? [
@@ -311,7 +331,7 @@ export function reportError(error, json) {
   ] : [];
   // Other API errors may carry a German message. Show it once, also in JSON.
   if (typeof body.message === 'string' && body.message && result.message === undefined) result.message = body.message;
-  const serverMessage = typeof body.message === 'string' && body.message && !ustvaCodes.includes(body.error) && !timingError && !result.detail.includes(body.message) ? body.message : undefined;
+  const serverMessage = typeof body.message === 'string' && body.message && !ustvaCodes.includes(body.error) && !timingError && !(body.error === 'bad_request' && fieldLines.length) && !result.detail.includes(body.message) ? body.message : undefined;
   if (body.error === 'idempotency_key_used' && typeof body.id === 'string') result.id = body.id;
   const issueLines = (title, issues) => ['period_lock_blocked', 'period_lock_changed'].includes(body.error)
     ? [title, ...issues.map((item) => `  ${item.id}: ${item.code}: ${item.message}`)]
@@ -322,7 +342,7 @@ export function reportError(error, json) {
     ...(Array.isArray(body.supported) ? [`Unterstützt: ${body.supported.join(', ')}`] : []),
   ] : [];
   const output = json ? `${JSON.stringify(result, null, 2)}\n` : [
-    `✗ ${result.detail}`, ...(serverMessage ? [serverMessage] : []), ...ustvaLines, ...requiredFieldLines(result.fields), ...timingLines,
+    `✗ ${result.detail}`, ...(serverMessage ? [serverMessage] : []), ...ustvaLines, ...(fieldLines.length ? fieldLines : requiredFieldLines(result.fields)), ...timingLines,
     ...(result.blocking_issues ? issueLines('Blocker [blocking_issues]', result.blocking_issues) : []),
     ...(result.warning_issues ? issueLines('Interne Hinweise [warning_issues, nicht blockierend]', result.warning_issues) : []),
   ].join('\n') + '\n';

@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { ApiError, connect, request, UsageError } from './client.mjs';
 import { sameBookingId } from './booking-tax.mjs';
 
-export const PERIOD_HELP = `period preview --period YYYY-MM liest ausschließlich die Sperrvorschau. Sie enthält alle aktiven Entwürfe mit Buchungsmonat ODER effektivem Steuermonat in der Periode, auch Buchungen anderer Monate, genaue IDs, beide Daten, Blocker und Warnungen.
+export const PERIOD_HELP = `period preview --period YYYY-MM liest ausschließlich die Sperrvorschau. Sie enthält alle aktiven Entwürfe mit Buchungsmonat ODER effektivem Steuermonat in der Periode, auch Buchungen anderer Monate, genaue IDs, beide Daten, Blocker und Warnungen. fraction_of_cent nennt Entwürfe mit Bruchteilen eines Cents, booking cents stellt sie um. possible_duplicate_booking und invoice_draft_maybe_booked nennen mögliche Doppel, related ist der andere Vorgang; sie sperren nicht.
 period lock verlangt --expected-fingerprint mit exakt dem geprüften Fingerprint und --idempotency-key UUID. Vollständigen Auftrag mit version period-lock-v1, Periode, Fingerprint, Schlüssel und optionaler Notiz vor dem Schreiben aufbewahren. Kein automatisches Preview+Commit, kein automatischer Retry.
 period lock-command --period YYYY-MM --idempotency-key UUID liest genau diesen Auftrag und seine Journalzeilen. null beweist keinen fehlgeschlagenen laufenden Auftrag. Bei unklarem Ausgang nur diesen Befehl auf derselben Instanz lesen, Schlüssel und Payload behalten.
 committed bezeichnet den historischen Auftrag; locked den aktuellen Zustand. Nach Entsperren bleibt committed wahr und locked falsch. Ein Replay sperrt nicht erneut. Neue Ergänzungen benötigen neue Vorschau und neuen Schlüssel. Entsperren ändert keine alten Journalzeilen.
@@ -48,6 +48,8 @@ export async function runPeriod(command, args) {
         written = await request(url, { method: 'POST', path: `${base}/lock-commit`, body, token: key });
         validate(written);
       }
+      // The API answers this read only when every ID is posted or reversed, so
+      // the bookings are not read one by one.
       data = await request(url, { path, token: key });
       if (data === null) {
         if (commit) fail('Auftrag bei Rücklesung noch nicht bestätigt');
@@ -57,10 +59,6 @@ export async function runPeriod(command, args) {
         const states = await request(url, { path: '/v1/periods', token: key });
         const statesForPeriod = Array.isArray(states) ? states.filter((state) => state.period === period) : [];
         if (statesForPeriod.length !== 1 || !isDeepStrictEqual(statesForPeriod[0], data.period_state)) fail('Aktueller Sperrzustand stimmt nicht mit Auftragsrücklesung überein');
-        for (const id of data.ids) {
-          const row = await request(url, { path: `/v1/bookings/journal/${encodeURIComponent(id)}`, token: key });
-          if (!sameBookingId(row?.id, id) || !['posted', 'reversed'].includes(row.lifecycle)) fail(`Journalzeile ${id} nicht bestätigt`);
-        }
       }
     }
   } catch (error) {

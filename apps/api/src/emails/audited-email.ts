@@ -2,8 +2,9 @@ import { ConflictException, HttpException } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { writeAudit, type DbExecutor } from '../common/audit';
-import { tenantId } from '../common/tenant';
+import { currentTenant, tenantId } from '../common/tenant';
 import { emailConfig, sendEmail, type EmailResult } from '../common/ses';
+import { hostedSignUpEnabled } from '../users/hosted-sign-up';
 import { emailDailyLimitFromEnv } from './email-policy';
 
 type EmailTarget = {
@@ -30,6 +31,19 @@ export async function lockEmailQuota(tx: DbExecutor): Promise<void> {
   await tx.execute(
     sql`select pg_advisory_xact_lock(hashtextextended(${`invoice-email:${tenantId()}`},0))`,
   );
+}
+
+/** Companies on a hosted server share one sender address. Answers must reach
+ * the company that wrote, never the operator or another company. */
+export async function replyToAddress(
+  exec: DbExecutor,
+): Promise<string | undefined> {
+  if (!hostedSignUpEnabled()) return undefined;
+  const own = await exec.execute(sql`select c.email from contacts c
+    join contact_type_links l on l.contact_id = c.id and l.type = 'own' and l.tenant_id = c.tenant_id
+    where c.tenant_id = ${tenantId()} order by c.created_at, c.id limit 1`);
+  const email = (own.rows[0] as { email: string | null } | undefined)?.email;
+  return email?.trim() || currentTenant().email;
 }
 
 /** Call under lockEmailQuota, in the same transaction as the reservation. */
@@ -152,10 +166,11 @@ export async function deliverAuditedEmail(
         throw new ConflictException({ error: 'email_attempt_expired' });
       admitted = true;
       const prepared = await prepare(tx);
+      const replyTo = await replyToAddress(tx);
       submitted = true;
       result = await sendEmail(
         { ...config, from: prepared.from ?? config.from },
-        prepared.message,
+        { ...prepared.message, replyTo },
       );
       if (result.status !== 'accepted')
         throw new HttpException(

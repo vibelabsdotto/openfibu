@@ -13,7 +13,15 @@ import {
 } from '@stackforge-eu/factur-x';
 import { formatPlain } from '../money';
 import { EMAIL_RE } from '../emails/email-policy';
-import { isEuReverseCharge, sellerNumbers } from './pdf-invoice-policy';
+import {
+  isEuReverseCharge,
+  isSmallBusiness,
+  sellerNumbers,
+} from './pdf-invoice-policy';
+import {
+  assertSmallBusinessScope,
+  SMALL_BUSINESS_STATEMENT,
+} from './small-business';
 import {
   assertEuReverseChargeScope,
   EU_REVERSE_CHARGE_VATEX,
@@ -95,8 +103,19 @@ export function mapInvoiceToFacturX(
   // domestic standard rate S.
   const reverseCharge = isEuReverseCharge(invoice);
   if (reverseCharge) assertEuReverseChargeScope(invoice, invoice.items);
-  const category = reverseCharge ? ('AE' as const) : ('S' as const);
-  if (sellerCountry !== 'DE' || (buyerCountry !== 'DE' && !reverseCharge)) {
+  // § 34a UStDV: tax-free, category E with the reason in words (BR-E-10).
+  const smallBusiness = isSmallBusiness(invoice);
+  if (smallBusiness) assertSmallBusinessScope(invoice, invoice.items);
+  const category = reverseCharge
+    ? ('AE' as const)
+    : smallBusiness
+      ? ('E' as const)
+      : ('S' as const);
+  // The scope check above covers customers abroad of a small business.
+  if (
+    sellerCountry !== 'DE' ||
+    (buyerCountry !== 'DE' && !reverseCharge && !smallBusiness)
+  ) {
     throw new BadRequestException({
       error: 'unsupported_cross_border_tax_case',
     });
@@ -225,7 +244,7 @@ export function mapInvoiceToFacturX(
     if (!Number.isFinite(rate)) {
       throw new BadRequestException({ error: 'bad_tax_rate' });
     }
-    if (!reverseCharge) vatCategoryOf(rate);
+    if (category === 'S') vatCategoryOf(rate);
     const qty = String(it.quantity).trim();
     if (!qty || !Number.isFinite(Number(qty))) {
       throw new BadRequestException({ error: 'bad_quantity' });
@@ -253,6 +272,13 @@ export function mapInvoiceToFacturX(
       ? {
           exemptionReason: REVERSE_CHARGE_STATEMENT,
           exemptionReasonCode: EU_REVERSE_CHARGE_VATEX,
+        }
+      : {}),
+    ...(smallBusiness
+      ? {
+          exemptionReason:
+            invoice.document_settings?.tax_exemption_reason?.trim() ||
+            SMALL_BUSINESS_STATEMENT,
         }
       : {}),
   }));

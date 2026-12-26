@@ -97,7 +97,7 @@ export function UstvaFiling({ report, label, owner, filings, locked, state, comp
         <h3 id="ustva-filing-title" className="font-medium">Abgabe</h3>
         <FilingBadge state={state} />
       </div>
-      {comparison && <p className="text-sm text-muted-foreground">Das ist eine Vergleichsrechnung. Abgeben kannst du nur mit der Annahme Sollversteuerung, vierteljährlich.</p>}
+      {comparison && <p className="text-sm text-muted-foreground">Das ist eine Vergleichsrechnung. Beende den Vergleich, um abzugeben.</p>}
       {state.kind === "submitted" && state.correction && <Alert variant="destructive">
         <AlertCircleIcon />
         <AlertTitle>Die Zahlen haben sich seit der Meldung geändert</AlertTitle>

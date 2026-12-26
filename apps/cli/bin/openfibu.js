@@ -47,6 +47,7 @@ Setup legt eigene Firma, Kategorien, Bankkonto und getrennte Nummernkreise für
 receipt/invoice/quote an. Fachliche Pflichtangaben müssen ergänzt werden.
 
 Buchungen und Originale:
+  booking bulk preview|apply | booking cents | booking rounding-difference
   booking add | show | update | rm | post | reverse | entry add | link-doc | unlink-doc
   document add <datei> [--date YYYY-MM-DD] | show | update | rm | download
   documents --archived true | bookings --archived true | invoices --archived true
@@ -67,15 +68,23 @@ Buchungen und Originale:
 Auswertung und Export:
   report trial-balance | ledger | balance-sheet | income-statement
          statutory-reserve | account-statement | asset-register
+  report statements --year YYYY [--layout full]        Bilanz und GuV je Rechtsform
+  report capital-accounts --year YYYY [--format csv --out <datei>]
+  appropriations --year YYYY | appropriation preview --year YYYY [--distribution <eur>]
+  appropriation add | show | reverse   Ergebnis verwenden, erst prüfen, dann buchen
   dashboard | euer | ustva preview --month YYYY-MM | open-items
+  deadlines | deadline done | tax vat | tax limits | tax forecast --year YYYY
+         Termine, Umsatzsteuer, Grenzen und Steuervorschau nach dem Firmenprofil
   ustva export --month 2026-Q3 --tax-state SN --out <datei.xml> [--allow-drafts]
          ELSTER-XML für Mein ELSTER (XML-Import), schreibfrei, keine Übermittlung
   zm preview --period 2026-Q4 | zm export --period 2026-Q4 --out <datei.csv>
          Zusammenfassende Meldung (sonstige Leistungen, Art S) je USt-IdNr., ELSTER-CSV
+  closing year --year YYYY           Geführter Jahresabschluss: offene Punkte, Mappen, nächster Schritt
+  closing questions | answer | input | item | proposals | book | file | submit | submissions
   closecalc --year YYYY | closings | closing add | closing show | closing event add
   closing original <id> --document-id <uuid> --out <datei>
-  Abschlussvorbereitung ist kein fertiger HGB-Abschluss. closecalc liest getrennte
-  Berichte, keinen atomaren Paketstand. closing --help erklärt Entscheidungen und Scopes.
+  closecalc liest getrennte Berichte, keinen atomaren Paketstand. closing --help erklärt
+  jeden Schritt, Entscheidungen und Scopes.
   filings | filing show | filing add | filing event add | filing rm
   Abgabeakten dokumentieren externe Übermittlung, keine ELSTER-/Annahmebestätigung.
   export datev --from YYYY-MM-DD --to YYYY-MM-DD --out <datei>
@@ -89,4 +98,7 @@ Die CLI reicht diese Optionen weiter. Ob die API sie ausführt, ist separat zu p
 Alle weiteren Befehle und Optionen: <befehl> --help.`;
 
 const argv = process.argv.slice(2);
+// `openfibu … | head` closes the pipe early. The command still runs to its end.
+for (const stream of [process.stdout, process.stderr])
+  stream.on('error', (error) => { if (error.code !== 'EPIPE') throw error; });
 run(argv, HELP).catch((error) => reportError(error, argv.some((value) => ['--json', '--json=true', '-j'].includes(value))));

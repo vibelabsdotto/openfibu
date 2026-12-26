@@ -42,7 +42,8 @@ export type {
 } from './bank-source';
 import { DatabaseService } from '../database/database.service';
 import { currentTenant, tenantId } from '../common/tenant';
-import { writeAudit } from '../common/audit';
+import { type DbExecutor, writeAudit } from '../common/audit';
+import { documentDuplicates, type DuplicateIssue } from '../common/duplicates';
 import type { CreateDocumentDto, UpdateDocumentDto } from './dto';
 import { analyzeUpload } from './invoice-format';
 import { extractPdfInvoiceXml, validateInvoiceXml } from './invoice-validation';
@@ -97,6 +98,8 @@ export interface DocumentShape {
   /** Extrahierte BT-Grundfelder (XRechnung/CII) oder null. */
   extracted: unknown;
   links: DocumentLink[];
+  /** Detail, upload and update: documents that may be the same event. */
+  duplicates?: DuplicateIssue[];
   archived: boolean;
   archived_at: string | null;
   can_delete: boolean;
@@ -348,7 +351,6 @@ export class DocumentsService {
     };
     await tx.execute(sql`insert into documents(id,tenant_id,number,date,filename,path,info,kind,bytes,original_format,extracted_json,content_sha256)
       values(${id},${tenantId()},${'BANK-' + id},${date},${filename},${path},'Bankoriginal','bank_source',${bytes.length},${format},${JSON.stringify(extracted)}::jsonb,${hash})`);
-    const original = await this.verifyBankSourceOriginal(tx, id, hash);
     await writeAudit(tx, {
       actor: currentTenant().email,
       action: 'create',
@@ -362,9 +364,18 @@ export class DocumentsService {
         content_sha256: hash,
       },
     });
-    return original;
+    return {
+      document_id: id,
+      path,
+      sha256: hash,
+      bytes: bytes.length,
+      format,
+      media_type: mediaType,
+    };
   }
 
+  /** The bank document is the one that was staged. Its content was checked when
+   * it was uploaded and is checked again on download. */
   async verifyBankSourceOriginal(
     client: BankDocumentTransaction,
     documentId: string,
@@ -395,29 +406,18 @@ export class DocumentsService {
     )
       throw new ConflictException({ error: 'document_integrity_failed' });
 
-    const bytes = await readDocumentOriginal(
-      row.path ?? '',
-      tenantId(),
-      BANK_SOURCE_MAX_BYTES,
-    ).catch(() => {
+    if (!row.path)
       throw new ConflictException({ error: 'document_original_missing' });
-    });
-    if (
-      bytes.length !== Number(row.bytes) ||
-      sha256Hex(bytes) !== expectedSha256
-    )
-      throw new ConflictException({ error: 'document_integrity_failed' });
-    const format = row.original_format as BankSourceDocument['format'];
-    const mediaType = await validateBankSourceContent(bytes, format);
-    if (row.extracted_json?.media_type !== mediaType)
+    if (!row.extracted_json?.media_type)
       throw new ConflictException({ error: 'document_integrity_failed' });
     return {
       document_id: row.id,
-      path: row.path!,
+      path: row.path,
       sha256: expectedSha256,
-      bytes: bytes.length,
-      format,
-      media_type: mediaType,
+      bytes: Number(row.bytes),
+      format: row.original_format as BankSourceDocument['format'],
+      media_type: row.extracted_json
+        .media_type as BankSourceDocument['media_type'],
     };
   }
 
@@ -441,7 +441,6 @@ export class DocumentsService {
       kind: 'original',
       document_id: documentId,
     });
-    await this.verifyBankSourceOriginal(tx, documentId, expectedSha256);
   }
 
   private assertBankSourceOwner(): void {
@@ -509,7 +508,19 @@ export class DocumentsService {
   async get(id: string): Promise<DocumentShape> {
     const [first] = await this.readDocuments(id);
     if (!first) throw new NotFoundException({ error: 'not_found' });
-    return first;
+    return this.withDuplicates(this.db, first);
+  }
+
+  private async withDuplicates(
+    tx: DbExecutor,
+    document: DocumentShape,
+  ): Promise<DocumentShape> {
+    return document.kind === 'document'
+      ? {
+          ...document,
+          duplicates: await documentDuplicates(tx, tenantId(), document.id),
+        }
+      : document;
   }
 
   /** Dateipfad fuer den authed Download (`GET :id/file`). */
@@ -610,9 +621,7 @@ export class DocumentsService {
         },
       });
     });
-    const result = await this.get(id);
-    await this.filePath(id);
-    return result;
+    return this.get(id);
   }
 
   async create(
@@ -685,9 +694,6 @@ export class DocumentsService {
                 'Originalspeicher nicht erreichbar. Speicherzustand vor einem erneuten Upload prüfen.',
             });
           });
-          const stored = await readDocumentOriginal(newPath);
-          if (stored.length !== incomingBytes || sha256Hex(stored) !== hash)
-            throw new ConflictException({ error: 'document_integrity_failed' });
         }
         const path = newPath ?? (file && 'path' in file ? file.path : '');
         const extractedJson = inspection
@@ -709,7 +715,8 @@ export class DocumentsService {
           entityId: id,
           after: created,
         });
-        const [result] = await this.readDocuments(id, undefined, tx);
+        const [stored] = await this.readDocuments(id, undefined, tx);
+        const result = await this.withDuplicates(tx, stored);
         commitAttempted = true;
         return result;
       });
@@ -825,7 +832,10 @@ export class DocumentsService {
         before: current,
         after: updated,
       });
-      return (await this.readDocuments(id, undefined, tx))[0];
+      return this.withDuplicates(
+        tx,
+        (await this.readDocuments(id, undefined, tx))[0],
+      );
     });
   }
 

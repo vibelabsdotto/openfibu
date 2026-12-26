@@ -1,22 +1,19 @@
 import headshot from "@/assets/max-headshot.webp?no-inline";
 import signature from "@/assets/max-signature.webp?no-inline";
-import { CheckIcon, ChevronDownIcon, ChevronUpIcon, MinusIcon } from "lucide-react";
+import { ArrowRightIcon, CheckIcon, ChevronDownIcon, ChevronUpIcon, MinusIcon } from "lucide-react";
 import { cn } from "cn";
 import { createFileRoute } from "@tanstack/react-router";
 import { Metadata } from "@/components/metadata";
 import interactionScript from "@/landing.js?url&no-inline";
-import { buttonVariants } from "@/components/ui/button";
+import { container, heading, lede, section } from "@/components/landing/layout";
+import { GithubButton } from "@/components/landing/github-button";
 import { HeroFilm, type Chapter } from "@/components/landing/hero-film";
 import { WhoDoesWhat } from "@/components/landing/who-does-what";
+import { formPages } from "@/lib/legal-forms";
 
 export const Route = createFileRoute("/")({ component: HomePage });
 
-const container = "mx-auto w-full max-w-6xl px-6";
-const section = "scroll-mt-8 border-t py-20 sm:py-28";
-const heading = "text-3xl font-semibold tracking-tight text-balance sm:text-4xl";
-const lede = "max-w-2xl text-lg text-pretty text-muted-foreground";
-
-// Kapitelzeiten in Sekunden aus out/web/chapters.json des Hero-Films (.hermes/media/video-openfibu-hero-2026-10-14).
+// Kapitelzeiten des Hero-Films in Sekunden.
 const chapters: Chapter[] = [
   {
     title: "Bisher trägst du alles von Hand zusammen.",
@@ -76,7 +73,7 @@ const scope = [
   },
   {
     title: "Belege und Bank",
-    items: ["Kontoumsätze per FinTS, wenn deine Bank es anbietet", "Originale unverändert archiviert", "Fehlende Belege als offener Punkt"],
+    items: ["Ein Abruf für alle Bankkonten, per FinTS und Vivid", "Kontoauszug als CAMT-Datei für andere Banken", "Originale unverändert archiviert", "Fehlende Belege als offener Punkt"],
   },
   {
     title: "Buchungen",
@@ -84,22 +81,33 @@ const scope = [
   },
   {
     title: "Steuern und Abschluss",
-    items: ["Umsatzsteuer-Voranmeldung mit Ursprungsbuchungen", "Einnahmenüberschussrechnung", "Datenexport für die Betriebsprüfung (Z3)"],
+    items: [
+      "Umsatzsteuer-Voranmeldung mit Ursprungsbuchungen",
+      "Geführter Jahresabschluss: Bilanz und GuV oder EÜR",
+      "E-Bilanz als Datei",
+      "Datenexport für die Betriebsprüfung (Z3)",
+    ],
   },
 ];
 
 const notIncluded = [
-  "Übermittlung an ELSTER. Die machst du selbst oder deine Steuerberatung.",
-  "Ein fertiger Jahresabschluss. OpenFibu bereitet ihn vor.",
+  "Steuererklärungen und Voranmeldung einreichen, Bilanz beim Unternehmensregister hinterlegen. Das machst du selbst oder deine Steuerberatung.",
+  "E-Bilanz senden ohne eigene Einrichtung. Dafür brauchst du ERiC, die Software der Finanzverwaltung. Mit dem echten ERiC ist das noch nicht geprüft.",
+  "Anhang und Lagebericht. Größere Gesellschaften brauchen sie zusätzlich.",
   "Überweisungen. OpenFibu liest Umsätze, es zahlt nichts.",
-  "Steuerberatung.",
+  "Lohnabrechnung und Steuerberatung.",
 ];
 
 const faqs = [
   {
-    question: "Kann ich OpenFibu schon nutzen?",
+    question: "Wie bekomme ich OpenFibu?",
     answer:
-      "Noch nicht. OpenFibu läuft derzeit für die Buchhaltung der VibeLabs UG. Wann und wie es für andere Firmen verfügbar wird, steht im Blog, sobald es entschieden ist.",
+      "Du hostest es selbst. Der Quelltext liegt offen auf GitHub, unter der MIT-Lizenz. Du brauchst Docker und kopierst ein paar Befehle, die Anleitung liegt dabei. Eine gehostete Version gibt es nicht.",
+  },
+  {
+    question: "Wo liegen meine Daten?",
+    answer:
+      "Datenbank und Belege liegen auf deinem Rechner oder Server. Um Sicherungen und Aktualisierungen kümmerst du dich selbst, die Befehle stehen in der Anleitung. Was dein Agent liest, geht an den Anbieter deines Agenten.",
   },
   {
     question: "Kann ich einem Agenten bei Geld und Steuern trauen?",
@@ -122,9 +130,14 @@ const faqs = [
       "Nein. Es macht die Übergabe leichter, weil Belege, Buchungen und offene Fragen geordnet vorliegen.",
   },
   {
+    question: "Kann ich den Jahresabschluss damit selbst machen?",
+    answer:
+      "Bei den meisten Rechtsformen ja. OpenFibu führt dich und deinen Agenten Punkt für Punkt hindurch, rechnet und legt die Unterlagen bereit. Prüfen, unterschreiben und einreichen musst du selbst. Bei ungewöhnlichen Fällen frag eine Steuerberatung.",
+  },
+  {
     question: "Für welche Firmen ist OpenFibu gedacht?",
     answer:
-      "Für Gründer, Selbstständige und kleine Firmen in Deutschland, die ihre Buchhaltung selbst führen. Für Kanzleien mit vielen Mandanten ist es nicht gebaut.",
+      "Für Gründer, Selbstständige, kleine Firmen und gemeinnützige Vereine in Deutschland, die ihre Buchhaltung selbst führen. Für Kanzleien mit vielen Mandanten ist es nicht gebaut.",
   },
 ];
 
@@ -140,23 +153,11 @@ function Hero() {
             OpenFibu ist eine Buchhaltung, in der dein Agent mitarbeitet. Er sammelt Belege, ordnet sie den Umsätzen zu
             und legt Buchungen als Entwurf an. Was verbindlich wird, entscheidest du.
           </p>
-          <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
-            <a
-              href="#monat"
-              data-track="cta_click"
-              data-placement="hero"
-              className={cn(buttonVariants({ size: "lg" }), "px-4")}
-            >
-              Sieh, was sich ändert
-            </a>
-            <a
-              href="/blog"
-              data-track="cta_click"
-              data-placement="hero_blog"
-              className={cn(buttonVariants({ variant: "outline", size: "lg" }), "px-4")}
-            >
-              Im Blog mitlesen
-            </a>
+          <div className="flex flex-col gap-3">
+            <GithubButton placement="hero" />
+            <p className="text-sm text-pretty text-muted-foreground">
+              Zum Selbsthosten auf deinem Rechner oder Server. Quelltext offen, MIT-Lizenz.
+            </p>
           </div>
         </div>
         <div id="ablauf" className="scroll-mt-8">
@@ -186,11 +187,56 @@ function Month() {
             Vorarbeit, und bei dir bleibt, was eine Entscheidung ist.
           </p>
           <p className="max-w-2xl text-sm text-pretty text-muted-foreground">
-            Die Voranmeldung übermittelst du weiter selbst oder über deine Steuerberatung. OpenFibu sendet nichts an
-            ELSTER.
+            Die Voranmeldung übermittelst du weiter selbst oder über deine Steuerberatung.
           </p>
         </div>
         <WhoDoesWhat />
+      </div>
+    </section>
+  );
+}
+
+function LegalForms() {
+  return (
+    <section id="rechtsformen" aria-labelledby="rechtsformen-title" className={section}>
+      <div className={cn(container, "grid gap-12 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] lg:gap-16")}>
+        <div className="flex flex-col gap-4 lg:sticky lg:top-8 lg:self-start">
+          <h2 id="rechtsformen-title" className={heading}>
+            Ein Jahresabschluss, der zu deiner Rechtsform passt.
+          </h2>
+          <p className={lede}>
+            Beim Einrichten nennst du deine Rechtsform. OpenFibu fragt danach nur, was für dich gilt, und führt dich und
+            deinen Agenten zu den fertigen Unterlagen.
+          </p>
+        </div>
+        <div className="flex flex-col">
+          <ul className="flex flex-col border-t">
+            {formPages.map((form) => (
+              <li key={form.slug} className="border-b">
+                <a
+                  href={"/" + form.slug}
+                  data-track="cta_click"
+                  data-placement="legal_forms"
+                  className="group flex items-start justify-between gap-6 rounded-sm py-6 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
+                >
+                  <span className="flex flex-col gap-2">
+                    <span className="text-lg font-medium underline-offset-4 group-hover:underline">{form.name}</span>
+                    <span className="max-w-xl text-pretty text-muted-foreground">{form.teaser}</span>
+                  </span>
+                  <ArrowRightIcon
+                    aria-hidden="true"
+                    className="mt-1 size-5 shrink-0 text-muted-foreground group-hover:text-foreground"
+                  />
+                </a>
+              </li>
+            ))}
+          </ul>
+          <p className="pt-6 text-sm text-pretty text-muted-foreground">
+            Einen geführten Abschluss gibt es auch für OHG, KG, GmbH & Co. KG, e. K., Partnerschaft, AG, Genossenschaft,
+            gemeinnützige GmbH und gemeinnützige Stiftung. Weitere Rechtsformen kannst du auswählen, für einzelne fehlt
+            der geführte Abschluss noch.
+          </p>
+        </div>
       </div>
     </section>
   );
@@ -308,7 +354,7 @@ function Origin() {
             <p className={lede}>
               Mein Agent nimmt mir viel Arbeit ab. Vor der Buchhaltung blieb er stehen: Belege, Umsätze und Rechnungen
               habe ich weiter von Hand übertragen. OpenFibu ist die Buchhaltung, in der er mitarbeiten kann. Ich führe
-              damit die Bücher der VibeLabs UG.
+              damit die Bücher der VibeLabs UG. Du kannst es genauso auf deinem eigenen Rechner oder Server betreiben.
             </p>
             <img loading="lazy" decoding="async"
               src={signature}
@@ -318,14 +364,7 @@ function Origin() {
               className="h-9 w-auto self-start dark:invert"
             />
           </div>
-          <a
-            href="/blog"
-            data-track="cta_click"
-            data-placement="origin"
-            className={cn(buttonVariants({ size: "lg" }), "self-start px-4")}
-          >
-            Im Blog mitlesen
-          </a>
+          <GithubButton placement="origin" />
         </div>
       </div>
     </section>
@@ -339,6 +378,7 @@ function HomePage() {
       <script src={interactionScript} defer />
       <Hero />
       <Month />
+      <LegalForms />
       <Control />
       <Scope />
       <Faq />

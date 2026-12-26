@@ -30,7 +30,13 @@ export default defineConfig(({ command }) => ({
         server.middlewares.use(gateway())
       },
     },
-    tanstackStart({ router: { routeTreeFileHeader: [] } }),
+    tanstackStart({
+      router: {
+        routeTreeFileHeader: [],
+        // The reads of a page stay with its code, so the first script only carries the frame.
+        codeSplittingOptions: { defaultBehavior: [["loader", "component"], ["errorComponent"], ["notFoundComponent"]] },
+      },
+    }),
     react(),
   ],
 }))

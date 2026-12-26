@@ -2,7 +2,7 @@
 
 ## Umfang und Einführung
 
-Dieses Dokument konkretisiert das vereinbarte Modell. Max hat dessen lokale Umsetzung und die Entfernung des Buchungsstatus `legacy` beauftragt. Der neue Vertrag ersetzt das frühere Steuerkategorienmodell für neue Erfassungen nach dem Cutover.
+Der Buchungsstatus `legacy` ist entfernt. Dieser Vertrag ersetzt das frühere Steuerkategorienmodell für neue Erfassungen nach dem Cutover.
 
 Der Katalog ist kein Versprechen vollständiger Steuerunterstützung. Nicht beauftragte Sonderberechnungen, OSS, ZM, ELSTER und externe DATEV-Abnahme bleiben gesonderte Arbeit. Ein gespeicherter Entwurf darf solche Fälle erfassen, aber nicht still als freigegebenen normalen Inlandsumsatz verbuchen. Die serverseitige Katalogantwort nennt unterstützte Schritte und Blocker.
 
@@ -29,7 +29,7 @@ Konten, organisatorische Kategorien und ertragsteuerlicher Betriebsausgabenabzug
 
 Bei manuellen steuerpflichtigen Inlandsverkaufs-, Inlandskaufs- und RC-Quellen ist `amount` der Nettobetrag der Hauptbuchungszeile. `tax_amount` ist die dazugehörige gesamte Steuer, vor Begrenzung des Vorsteuerabzugs. Die Festschreibung erzeugt die erforderlichen echten Steuerkomponenten als eigene `manual-tax`-Zeilen mit `tax_source_booking_id`. Der Bankursprung bleibt dagegen die tatsächliche Geldbewegung. Einen Bruttobetrag nicht unverändert als Nettoquelle eingeben.
 
-Zur Festschreibung sind derzeit die abgegrenzten Kernfälle `domestic-sale`, `domestic-purchase`, `rc-incoming-eu-service`, `rc-incoming-foreign-service`, `non-taxable-outside-exchange` (Stammkapital, realisierte Kursdifferenz, Gesellschafter-Verrechnung, sonstiger Vorgang ohne Leistungsaustausch), `non-taxable-payroll` (Lohn- und Gehaltsaufwand), `eu-purchase-margin-scheme` (EU-Eingangsrechnung mit Differenzbesteuerung des Lieferers) und `eu-b2b-service` (EU-B2B-Dienstleistung, UStVA Kz 21 und ZM) implementiert. Die konkrete Unterfall-, Satz-, EUR-/Konten-/Nachweis- und Kontextprüfung bleibt verbindlich. Die gegenwärtige Regelversion ist `datev-v1-2026.1`; kein beliebiges Jahr ist damit freigegeben. Weitere Katalogfälle sind als Entwurf erfassbar, nicht automatisch buchbar.
+Zur Festschreibung sind derzeit die abgegrenzten Kernfälle `domestic-sale`, `domestic-purchase`, `rc-incoming-eu-service`, `rc-incoming-foreign-service`, `non-taxable-outside-exchange` (Stammkapital, realisierte Kursdifferenz, Gesellschafter-Verrechnung, Kapital von Inhabern und Gesellschaftern, sonstiger Vorgang ohne Leistungsaustausch), `non-taxable-payroll` (Lohn- und Gehaltsaufwand, Vergütung an Mitunternehmer), `eu-purchase-margin-scheme` (EU-Eingangsrechnung mit Differenzbesteuerung des Lieferers) und `eu-b2b-service` (EU-B2B-Dienstleistung, UStVA Kz 21 und ZM) implementiert. Die konkrete Unterfall-, Satz-, EUR-/Konten-/Nachweis- und Kontextprüfung bleibt verbindlich. Die gegenwärtige Regelversion ist `datev-v1-2026.1`; kein beliebiges Jahr ist damit freigegeben. Weitere Katalogfälle sind als Entwurf erfassbar, nicht automatisch buchbar.
 
 EÜR kann RC mit nichtabziehbarem Anteil noch nicht verlässlich der Geldbewegung zuordnen. Solche Fälle blockieren dort ausdrücklich mit `euer_reverse_charge_non_deductible_cash_allocation_unsupported`. Das ist eine Grenze dieses Berichts, kein fehlender Ausweis der physischen Steuerkomponenten im Journal. DATEV-Ausgabe bleibt insgesamt bis zur gesonderten Abnahme gesperrt.
 
@@ -65,7 +65,7 @@ DATEV-Schlüssel `490` bedeutet laut Originaltabelle ausdrücklich „ohne Vorst
 
 Neue manuelle Buchungen beginnen ohne ausdrückliche Festschreibung als `draft`. Die positive Fachprüfung schreibt nichts. Die berechtigte Festschreibungsaktion prüft den aktuellen Stand erneut und bindet ihn an den vorhandenen Fingerprint-/Idempotenzvertrag. Entwürfe bleiben nur im Rahmen ihrer geschützten Ursprungs- und Belegbeziehungen löschbar. Originale und Auditspur werden dadurch nicht vernichtet.
 
-Festgeschriebenes geht nicht zurück auf Entwurf. Korrekturen erzeugen verknüpfte Folgeereignisse, mit unverändertem Original und Regelstand. Der Prüfzustand, die Bankzuordnung, Zahlung, Periodensperre und Meldung sind keine weiteren Buchungsstatus. `legacy` ist kein neuer Lifecycle-Wert. Historische SQL-Migrationen und das Referenzfrontend `apps/legacy` werden nicht wegen dieses Namens gelöscht.
+Festgeschriebenes geht nicht zurück auf Entwurf. Korrekturen erzeugen verknüpfte Folgeereignisse, mit unverändertem Original und Regelstand. Der Prüfzustand, die Bankzuordnung, Zahlung, Periodensperre und Meldung sind keine weiteren Buchungsstatus. `legacy` ist kein neuer Lifecycle-Wert. Historische SQL-Migrationen werden nicht wegen dieses Namens gelöscht.
 
 ## Katalog und Agent-Vertrag
 
@@ -131,17 +131,61 @@ Wird eine Forderung oder Verbindlichkeit in Fremdwährung in EUR ausgeglichen, w
 
 Die Regeln liegen ausschließlich in der API (`taxCaseIssues` in `apps/api/src/common/tax-cases.ts`): Festschreibung, Kontierungsvorschau, UStVA und EÜR prüfen sie. Die Datenbank hält nach dem Dumb-DB-Modell nur einfache CHECKs. Die frühere Prüfung `bookings_tax_capture_check` ist seit `0063_domestic_purchase_no_vat` entfernt, daher braucht der Unterfall keine Migration.
 
+## Rundungsdifferenzen
+
+Eine Differenz aus Rundung ist kein Entgelt für eine Leistung. Sie wird als `non-taxable-outside-exchange` mit `tax_subcase: 'rounding-difference'` erfasst, etwa wenn die Voranmeldung auf volle Euro oder den Cent rundet und die Umsatzsteuerkonten davon abweichen.
+
+- Rolle `manual`, Typ `entry`, EUR, SKR04, Steuerangaben nicht anwendbar. 6300 (Aufwand) oder 4830 (Ertrag) gegen ein Bestandskonto, höchstens 5,00 €. Mehr ist keine Rundung und braucht den passenden Fall.
+- Bank- und Kassenkonten sind ausgeschlossen, dort gilt der Kontoauszug oder die Zählung.
+- Reste unter einem Cent stammen aus Buchungen, die vor den ganzen Cent entstanden sind. Sie dürfen auf jedem Konto ausgeglichen werden. `GET/POST /v1/bookings/rounding-difference` rechnet und bucht sie für einen offenen Monat.
+- Negative Beträge brauchen den Stornobezug (`rounding_difference_reversal_reference_required`). Keine UStVA-Wirkung, kein DATEV-Export.
+- Die Grenze von 5,00 € ist eine technische Festlegung, keine gesetzliche.
+
+Der abziehbare Vorsteueranteil wird auf den Cent gerundet, der Rest ist Aufwand. Neue und geänderte Buchungen tragen dafür `tax_context.deduction_rounding: 'cent'` (nur vom Server). Buchungen ohne diese Angabe behalten ihren bisherigen Anteil.
+
 ## Gesellschafter, Lohn und Steuerzahlungen
 
 Konten nach DATEV-Kontenrahmen SKR 04 (Art.-Nr. 11175, gültig für 2025): 1307 Forderungen gegen GmbH-Gesellschafter, 3510 Verbindlichkeiten gegenüber Gesellschaftern, 3720 Verbindlichkeiten aus Lohn und Gehalt, 3730 Verbindlichkeiten aus Lohn- und Kirchensteuer, 3740 Verbindlichkeiten im Rahmen der sozialen Sicherheit, 3820 Umsatzsteuer-Vorauszahlungen, 6020 Gehälter, 6024 Geschäftsführergehälter der GmbH-Gesellschafter, 6027 Geschäftsführergehälter, 6110 Gesetzliche soziale Aufwendungen. Fehlen 1307, 3730 oder 6024 im Kontenstamm eines Mandanten, werden sie dort angelegt; die Software legt keine Konten still an.
 
-**Ausgleich über die Bank ist eine reine Zahlung.** `payment` ohne Steuerfall, nicht anwendbare Steuerangaben, Steuer null, Bank (18xx) gegen 1307, 3510, 3720, 3730, 3740 oder 3820, in beide Richtungen. Das deckt Darlehenseinzahlung (Soll Bank an Haben 3510) und Tilgung, die Erstattung einer Auslage des Gesellschafters (Soll 3510 an Haben Bank), eine Bankzahlung für Rechnung des Gesellschafters (Soll 1307 an Haben Bank, als eigener Split derselben Bankbewegung) und seinen Ausgleich (Soll Bank an Haben 1307), die Auszahlung des Nettolohns und die Abführung von Lohnsteuer und Beiträgen (Soll 3720/3730/3740 an Haben Bank) sowie USt-Vorauszahlung und Erstattung (Soll 3820 an Haben Bank bzw. umgekehrt). Die steuerliche Wirkung liegt in der Buchung, die den Posten entstehen ließ, etwa die Auslage als Eingangsleistung gegen 3510; der Ausgleich verändert sie nicht. Andere Steuer- und Vorsteuerkonten bleiben kein Zahlungspartner.
+**Ausgleich über die Bank ist eine reine Zahlung.** `payment` ohne Steuerfall, nicht anwendbare Steuerangaben, Steuer null, Bank (18xx) gegen 1307 bis 1309, 3510 bis 3518, 3500, 3700, 3720, 3730, 3740 oder 3820, für den Verbrauch einer Rückstellung gegen 3070 bis 3099, für Ertragsteuern gegen 1435, 1450, 3035 oder 3040 (Vorauszahlungen laufen ebenfalls über 3035 und 3040, der Abschluss bucht die volle Steuer dagegen), in beide Richtungen. Das deckt Darlehenseinzahlung (Soll Bank an Haben 3510) und Tilgung, die Erstattung einer Auslage des Gesellschafters (Soll 3510 an Haben Bank), eine Bankzahlung für Rechnung des Gesellschafters (Soll 1307 an Haben Bank, als eigener Split derselben Bankbewegung) und seinen Ausgleich (Soll Bank an Haben 1307), die Auszahlung des Nettolohns und die Abführung von Lohnsteuer und Beiträgen (Soll 3720/3730/3740 an Haben Bank) sowie USt-Vorauszahlung und Erstattung (Soll 3820 an Haben Bank bzw. umgekehrt). Die steuerliche Wirkung liegt in der Buchung, die den Posten entstehen ließ, etwa die Auslage als Eingangsleistung gegen 3510; der Ausgleich verändert sie nicht. Andere Steuer- und Vorsteuerkonten bleiben kein Zahlungspartner.
 
-**Gesellschafter-Verrechnung** ohne Bank: `non-taxable-outside-exchange` mit `tax_subcase: 'shareholder-clearing'`, `manual`, Entry, EUR, SKR04, Soll 3510 an Haben 1307 oder umgekehrt, nicht anwendbare Steuerangaben. Verstöße `invalid_shareholder_clearing`, negative Beträge ohne Stornobezug `shareholder_clearing_reversal_reference_required`.
+**Gesellschafter-Verrechnung** ohne Bank: `non-taxable-outside-exchange` mit `tax_subcase: 'shareholder-clearing'`, `manual`, Entry, EUR, SKR04, nicht anwendbare Steuerangaben. Zulässig sind zwei verschiedene Gesellschafterkonten (1307 bis 1309, 3510 bis 3518), etwa eine Umbuchung vom Verrechnungskonto 3510 auf ein Darlehen auf 3511, und ein Gesellschafterkonto gegen 3300 oder einen Kreditor, wenn der Gesellschafter eine Rechnung der Gesellschaft bezahlt hat. 3519 (Gewinnausschüttung) gehört nicht dazu. Verstöße `invalid_shareholder_clearing`, negative Beträge ohne Stornobezug `shareholder_clearing_reversal_reference_required`.
 
 **Lohn- und Gehaltsaufwand** ist der eigene Fall `non-taxable-payroll` mit `tax_subcase: 'payroll-accrual'`: Die Arbeitsleistung eines Arbeitnehmers ist kein steuerbarer Umsatz, der Aufwand trägt weder Umsatzsteuer noch Vorsteuer. `manual`, Entry, EUR, SKR04, je Betrag der Gehaltsabrechnung eine Buchung: Soll 6020, 6024 oder 6027 an Haben 3720 (Netto), 3730 (Lohnsteuer mit Solidaritätszuschlag und Kirchensteuer) oder 3740 (Arbeitnehmeranteil); Arbeitgeberanteil Soll 6110 an Haben 3740. Original ist die Gehaltsabrechnung. Ob und in welchem Zweig Sozialversicherungspflicht besteht, insbesondere bei einem beherrschenden Gesellschafter-Geschäftsführer, ist eine Tatsache der Abrechnung und nicht fest eingebaut. Verstöße `invalid_payroll_accrual`, negative Beträge ohne Stornobezug `payroll_reversal_reference_required`.
 
 Keiner dieser Vorgänge erscheint in der UStVA. Nicht unterstützt: Lohnsteuerberechnung (PAP), Beitragsberechnung, Lohnsteuer-Anmeldung über ELSTER, Sachbezüge, Zinsen auf Gesellschafterdarlehen (bei mehr als 25 % Beteiligung DATEV 7317), SKR03 und der DATEV-Export (`datev` bleibt `false`). Die Regeln liegen in `taxCaseIssues`; es gibt keine Migration.
+
+## Abschlussbuchungen
+
+`non-taxable-outside-exchange` mit Unterfall `closing-entry` ist die Buchung zum Jahresende ohne Umsatz und ohne Bank: Steuern vom Einkommen und Ertrag gegen Steuerrückstellung (3020 bis 3060) oder Erstattung (1434, 1435, 1450), Aufwand gegen Rückstellung (3070 bis 3099), Aufwand gegen aktive Abgrenzung (1900), Erlös gegen passive Abgrenzung (3900) und Rücklagen gegen 7730 bis 7780. Immer `manual`, EUR, Steuer null, mit Eigenbeleg. Andere Kontenpaare lehnt die API mit `invalid_closing_entry` ab. Die Vorschläge des Jahresabschlusses verwenden genau diesen Fall.
+
+Abweichungen zwischen Handels- und Steuerbilanz (§ 60 Abs. 2 EStDV) sind keine Buchungen. Sie stehen als Angabe am Abschluss: Wirkung im Jahr, Wirkung der Vorjahre und Position der Bilanz. Daraus entstehen die Steuerberechnung und die Überleitung in der E-Bilanz.
+
+## Kapital von Inhabern und Gesellschaftern
+
+Geld zwischen dem Unternehmen und seinen Eigentümern ist kein Leistungsaustausch (§ 1 Abs. 1 Nr. 1 UStG). Die Unterfälle von `non-taxable-outside-exchange` stehen in `apps/api/src/common/capital-cases.ts`, sind `manual`/Entry/EUR/SKR04, ohne Steuersatz, Vorsteuer und UStVA-Wirkung. Geld heißt Bank, Kasse, 1360, 1460, 3300 oder Personenkonto.
+
+| Unterfall | Buchung | Angeboten für |
+| --- | --- | --- |
+| `partner-contribution` | Geld an 2000–2019 oder 2180–2199 | Einzelunternehmen, Personengesellschaften, KGaA |
+| `partner-withdrawal` | 2010–2019, 2100–2179, 2200–2349 oder 2500–2579 an Geld | wie oben |
+| `limited-partner-contribution` | Geld an 2050–2059 oder 2580–2589 | Formen mit Kommanditisten |
+| `capital-reserve-contribution` | Geld oder 1298 an 2920–2928 | Kapitalgesellschaften |
+| `cooperative-share` | Geld an 2901–2903, Auszahlung und Umgliederung umgekehrt | Genossenschaften |
+| `endowment` | Geld an 2040 oder 2041 | Stiftungen |
+| `profit-appropriation` | 7700–7899 gegen Eigenkapital, 2970 an Rücklagen, 3519 und 3760 | nur durch die Ergebnisverwendung |
+
+Die **Vergütung an einen Mitunternehmer** (§ 15 Abs. 1 Satz 1 Nr. 2 EStG) ist `non-taxable-payroll` mit `tax_subcase: 'partner-remuneration'`: Soll 6028 an Kapital- oder Verrechnungskonto, 3645, 3650, 3720, 3730, 3740 oder Geld.
+
+Darlehen, Dividenden und Verrechnungen mit Eigentümern (2020–2029, 2070–2079, 3519, 3635, 3645, 3650, 3760) werden über die Bank als reine Zahlung ausgeglichen.
+
+Ein falsches Paar meldet `invalid_capital_booking`, ein negativer Betrag ohne Stornobezug `capital_reversal_reference_required`. `offered` am Katalog sagt, ob ein Fall zur Unternehmensform passt. Wer einen nicht passenden Fall beim Anlegen oder Ändern wählt, bekommt `400 tax_case_not_available`; die Prüfung vorab nennt denselben Grund als Sperre. Gespeicherte Buchungen mit einem solchen Fall bleiben lesbar und änderbar, solange der Fall selbst gleich bleibt. Ohne Profil gilt die Liste von vorher.
+
+## Beiträge, Spenden, Zuschüsse und Hausgeld
+
+Ein Beitrag, dem keine Leistung an das einzelne Mitglied gegenübersteht, ist nicht umsatzsteuerbar ([§ 1 Abs. 1 Nr. 1 UStG](https://www.gesetze-im-internet.de/ustg_1980/__1.html)). Dafür gibt es `non-taxable-outside-exchange` mit `tax_subcase: 'member-contribution'`: `manual`, Entry, EUR, SKR04, Soll Bank, Kasse, 1360, 1460 oder Personenkonto an Haben 4090 (Beiträge), 4091 (Spenden), 4092 (Zuschüsse), 4093 (Hausgeld), 4094 (Erhaltungsrücklage) oder 4095 (Sonderumlagen). Zahlt das Mitglied für eine bestimmte Leistung, ist es ein Umsatz. Keine UStVA-Wirkung, Storno nur mit Bezug.
+
+Hat eine WEG für einen Eigentümer auf die Steuerbefreiung verzichtet (§ 9 Abs. 1 UStG), ist sein Hausgeld ein gewöhnlicher steuerpflichtiger Umsatz auf 4400 oder 4300 mit UStVA-Wirkung bei Zahlung. Für alle anderen Eigentümer und für die Erhaltungsrücklage bleibt es bei 4093 und 4094.
 
 ## Sonstige nicht steuerbare Vorgänge ohne Leistungsaustausch
 
@@ -178,9 +222,29 @@ Fall `eu-b2b-service`, Unterfall `section-18b-no-2`: EUR, `tax_rate_status: 'not
 
 Kz 21 und ZM zählen nur `manual` und `invoice-revenue`, unabhängig von Soll- oder Istversteuerung im Zeitraum der Leistung; Zahlungen begleichen nur die Forderung. Anzahlungen vor Leistungsende (`prepayment_requires_separate_workflow`) sowie Storno, Gutschrift und Rückzahlung solcher Rechnungen (`eu_reverse_charge_correction_unsupported`) sind noch nicht freigegeben. Fehlt die USt-IdNr., blockiert die Berechnung mit `tax_context_required`; bestehende Buchungen werden nicht umgeschrieben. Die ZM leitet sich aus derselben UStVA-Berechnung ab und blockiert, wenn ihre Summe nicht Kz 21 entspricht. Nicht unterstützt: innergemeinschaftliche Lieferungen und Dreiecksgeschäfte in der ZM, Übermittlung an BZSt/ELSTER, DATEV-Export (`datev` bleibt `false`).
 
+## Umsatz als Kleinunternehmer
+
+Umsätze eines Kleinunternehmers im Inland sind steuerfrei ([§ 19 Abs. 1 UStG](https://www.gesetze-im-internet.de/ustg_1980/__19.html)). Fall `small-business-sale`, Unterfall `domestic`: EUR, `tax_rate_status: 'not-applicable'`, Satz `null`, Steuer null, `input_tax_deduction: 'not-applicable'`, Konto SKR04 4185 im Haben gegen Bank oder Forderung. Pflichtkontext sind `legal_basis`, `tax_profile_id` und `tax_profile_valid_from`; `GET /v1/company-tax/vat` liefert sie fertig in `defaults.sale`. `eu-abroad` bleibt gesperrt.
+
+Die ausgestellte Rechnung bucht 10000 an 4185, die Zahlung Bank an 10000. Der Fall erscheint nicht in der Voranmeldung. Ein unbezahltes Dokument kann storniert werden; Gutschrift und Rückzahlung bezahlter Rechnungen sind noch nicht freigegeben (`small_business_refund_unsupported`). Geht Geld vor der Leistung ein, bleibt es als Guthaben auf dem Debitor. Vorsteuer aus Einkäufen ist nicht abziehbar ([§ 15 Abs. 2 Satz 1 Nr. 1 UStG](https://www.gesetze-im-internet.de/ustg_1980/__15.html)); die Oberfläche schlägt das vor und buchen lässt sich weiterhin jeder Fall.
+
+## Zinsen und Vermietung ohne Umsatzsteuer (Kz 48)
+
+Fall `exempt-sale-without-deduction`: EUR, `manual`, Entry, SKR04, `tax_rate_status: 'not-applicable'`, Satz `null`, Steuer null, `input_tax_deduction: 'not-applicable'`. Pflichtkontext `legal_basis`; `context_defaults` am Unterfall schlägt sie vor.
+
+- `section-4-nos-8-following` (Zinsen, [§ 4 Nr. 8 UStG](https://www.gesetze-im-internet.de/ustg_1980/__4.html)): Geldkonto, 1360, 1460 oder Personenkonto an Haben 7100 bis 7139. Von der Bank einbehaltene Steuer wird zusätzlich gebucht: Soll 7630 oder 7633 an dasselbe Zinskonto. Damit stehen die Zinsen in voller Höhe in den Büchern.
+- `section-4-no-12` (Vermietung, § 4 Nr. 12 UStG): Haben 4860 bis 4869.
+- `included-in-total-turnover` und `excluded-from-total-turnover` bleiben Entwurf (`tax_subcase_capture_only`).
+
+Verstöße: `invalid_exempt_income`, `exempt_income_legal_basis_mismatch`, negativer Betrag ohne Stornobezug `exempt_income_reversal_reference_required`.
+
+Voranmeldung: [Vordruck USt 1 A 2026](https://www.bundesfinanzministerium.de/Content/DE/Downloads/BMF_Schreiben/Steuerarten/Umsatzsteuer/2025-12-29-vordruckmuster-USt-voranmeldung-2026.pdf) Zeile 23, Kz 48. `kz48_exempt_basis` und `kz48_rent_basis` (davon Vermietung) stehen nur in Berechnungen, die solche Buchungen enthalten; ältere Stände bleiben unverändert lesbar. Jahreserklärung [USt 2 A 2026](https://www.bundesfinanzministerium.de/Content/DE/Downloads/BMF_Schreiben/Steuerarten/Umsatzsteuer/2025-12-29-muster-USt-erklaerung-2026.pdf): Zeile 51 (Kz 286) Vermietung, Zeile 52 (Kz 287) Zinsen als Hilfsumsatz. Nicht unterstützt: Zinsen als Hauptgeschäft (Zeile 54, Kz 240), Option zur Steuer nach § 9 UStG, DATEV-Export.
+
+In der Einnahmenüberschussrechnung und in den Bereichen eines Vereins zählt das Paar 7630/7633 an 71xx als Einnahme und als gezahlte Steuer, obwohl kein Geldkonto beteiligt ist.
+
 ## DATEV als versionierter Adapter
 
-Interne IDs sind keine BU-Schlüssel. Die Referenz ist die von Max bereitgestellte Originaldatei `st63880282379_de.xlsx`, `Tabelle1` einschließlich Fußnoten, [DATEV-Dokument 0907048](https://wissensplattform.apps.datev.de/help/document/0907048). Quelle und Zielversion gehören zur Zuordnung.
+Interne IDs sind keine BU-Schlüssel. Die Referenz ist die Steuerschlüssel-Tabelle einschließlich Fußnoten im [DATEV-Dokument 0907048](https://wissensplattform.apps.datev.de/help/document/0907048). Quelle und Zielversion gehören zur Zuordnung.
 
 - 101, 102 und 100 unterscheiden Satz-/Schlüsselvarianten desselben gewöhnlichen Inlandsumsatzes.
 - 506, 6506 und 9506 unterscheiden den Vorsteuerabzug bei derselben EU-Dienstleistung nach § 13b Abs. 1.

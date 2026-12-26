@@ -1,5 +1,6 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { sql, type SQL } from 'drizzle-orm';
+import { isAcquisitionSql } from '../assets/acquisition-sql';
 import type { DbExecutor } from '../common/audit';
 import { ordinaryAdvanceEvidence } from '../common/invoice-source-evidence';
 import {
@@ -315,7 +316,7 @@ const timestamp = (value: Timestamp): string =>
 
 /** Same root polarity and fixed account sides as BilanzService. UNION also
  * terminates malformed historic cycles; filtering never cuts off an ancestor. */
-function importDirections(tenant: string): SQL {
+export function importDirections(tenant: string): SQL {
   return sql`import_directions(id,direction) as (
     select id,case when amount<0 then -1 else 1 end from bookings
     where tenant_id=${tenant} and posting_kind='import' and reversal_of is null
@@ -338,7 +339,7 @@ const originProjection = sql`case
     or exists(select 1 from invoice_service_events e where e.tenant_id=bookings.tenant_id
       and e.id=bookings.monthly_service_event_id and e.command->>'type' in ('receipt','refund')) then 'payment'
   when bookings.posting_kind like 'asset-%'
-    or exists(select 1 from assets a where a.tenant_id=bookings.tenant_id and a.booking_id=bookings.id)
+    or exists(select 1 from assets a where a.tenant_id=bookings.tenant_id and ${isAcquisitionSql('a', sql`bookings.id`)})
     or exists(select 1 from asset_depreciations d where d.tenant_id=bookings.tenant_id and d.booking_id=bookings.id)
     or exists(select 1 from asset_disposals d where d.tenant_id=bookings.tenant_id
       and bookings.id in (d.depreciation_booking_id,d.residual_booking_id,d.sale_revenue_booking_id)) then 'asset'
@@ -401,9 +402,13 @@ function sourceCtes(tenant: string, ids: string[]): SQL {
     union all
     select 'booking',a.booking_id,'asset',a.id from assets a where a.tenant_id=${tenant} and a.booking_id is not null
     union all
+    select 'booking',x.id::uuid,'asset',a.id from assets a cross join lateral jsonb_array_elements_text(a.plan_snapshot->0->'extra_booking_ids') x(id) where a.tenant_id=${tenant}
+    union all
     select 'booking',d.booking_id,'asset',d.asset_id from asset_depreciations d where d.tenant_id=${tenant} and d.booking_id is not null
     union all
     select 'asset',a.id,'booking',a.booking_id from assets a where a.tenant_id=${tenant} and a.booking_id is not null
+    union all
+    select 'asset',a.id,'booking',x.id::uuid from assets a cross join lateral jsonb_array_elements_text(a.plan_snapshot->0->'extra_booking_ids') x(id) where a.tenant_id=${tenant}
     union all
     select 'booking',v.id,'asset_disposal',d.id from asset_disposals d
     cross join lateral (values (d.depreciation_booking_id),(d.residual_booking_id),(d.sale_revenue_booking_id)) v(id)
@@ -471,21 +476,65 @@ async function sourceBundles(
       select distinct n.booking_id,d.id,nullif(d.number,'') as number,nullif(d.filename,'') as filename,d.date
       from source_nodes n join documents d on n.kind='document' and d.id=n.id and d.tenant_id=${tenant}
     )
-    -- octet_length reads the stored size without detoasting the originals.
     select b.id as booking_id,
       coalesce((select jsonb_agg(jsonb_build_object('kind',r.kind,'id',r.id,'label',r.label) order by r.kind,r.id)
         from refs r where r.booking_id=b.id),'[]'::jsonb) as sources,
       coalesce((select jsonb_agg(jsonb_build_object('id',d.id,'number',d.number,'filename',d.filename,'date',d.date) order by d.date nulls last,d.id)
         from source_documents d where d.booking_id=b.id),'[]'::jsonb) as documents,
       (exists(select 1 from source_nodes n join invoices i on n.kind='invoice' and i.id=n.id and i.tenant_id=${tenant}
-        where n.booking_id=b.id and ((octet_length(i.finalized_pdf_b64)>0 and i.pdf_sha256 is not null)
-          or (octet_length(i.finalized_xml)>0 and i.xml_sha256 is not null)))
+        where n.booking_id=b.id and (i.pdf_sha256 is not null or i.xml_sha256 is not null))
       or exists(select 1 from source_nodes n join invoice_corrections c on n.kind='invoice_correction' and c.id=n.id and c.tenant_id=${tenant}
-        where n.booking_id=b.id and ((octet_length(c.finalized_pdf_b64)>0 and c.pdf_sha256 is not null)
-          or (octet_length(c.finalized_xml)>0 and c.xml_sha256 is not null)))) as has_invoice_original
+        where n.booking_id=b.id and (c.pdf_sha256 is not null or c.xml_sha256 is not null))) as has_invoice_original
     from bookings b where b.tenant_id=${tenant} and b.type='entry' and b.id=any(${uuidArray(ids)})`);
   return new Map(
     (result.rows as SourceBundle[]).map((row) => [row.booking_id, row]),
+  );
+}
+
+/** IDs of the documents behind active entries, the same as in `documents` of
+ * their journal rows. */
+export async function journalDocumentIds(
+  tx: Pick<DbExecutor, 'execute'>,
+  tenant: string,
+  ids: string[],
+): Promise<Map<string, string[]>> {
+  if (!ids.length) return new Map();
+  const result = await tx.execute(sql`with recursive ${sourceCtes(tenant, ids)}
+    select n.booking_id,array_agg(distinct d.id)::text[] as documents
+    from source_nodes n join documents d on n.kind='document' and d.id=n.id and d.tenant_id=${tenant}
+    where ${workflowRecordFilter('booking', sql`n.booking_id`)}
+    group by n.booking_id`);
+  return new Map(
+    (result.rows as Array<{ booking_id: string; documents: string[] }>).map(
+      (row) => [row.booking_id, row.documents],
+    ),
+  );
+}
+
+/** Documents and invoices behind entries, reached upstream through payment,
+ * bank line, reversed entry, tax source or asset. Attachments of an invoice
+ * are no bookkeeping evidence. */
+export async function journalOriginals(
+  tx: Pick<DbExecutor, 'execute'>,
+  tenant: string,
+  ids: string[],
+): Promise<Map<string, { documents: string[]; invoices: string[] }>> {
+  if (!ids.length) return new Map();
+  const result = await tx.execute(sql`with recursive ${sourceCtes(tenant, ids)}
+    select n.booking_id,
+      coalesce(array_agg(distinct d.id::text) filter (where d.id is not null),'{}') as documents,
+      coalesce(array_agg(distinct n.id::text) filter (where n.kind in ('invoice','invoice_correction')),'{}') as invoices
+    from source_nodes n left join documents d on n.kind='document' and d.id=n.id and d.tenant_id=${tenant}
+      and d.kind<>'invoice_attachment'
+    group by n.booking_id`);
+  return new Map(
+    (
+      result.rows as Array<{
+        booking_id: string;
+        documents: string[];
+        invoices: string[];
+      }>
+    ).map(({ booking_id, ...originals }) => [booking_id, originals]),
   );
 }
 
@@ -516,7 +565,7 @@ async function storedRows(
       and ${includeArchived ? sql`true` : workflowRecordFilter('booking', sql`bookings.id`)}
     order by array_position(${uuidArray(ids)},bookings.id),bookings.id`);
   const rows = result.rows as StoredRow[];
-  await validateCapitalDisplay(rows, tenant);
+  validateCapitalDisplay(rows);
   return rows;
 }
 function publicRow(
@@ -775,7 +824,7 @@ export async function journalDetail(
     'invoice-advance-settlement',
   ].includes(row.posting_kind);
   const hasInvoiceOriginal = advance
-    ? (await ordinaryAdvanceEvidence(tx, tenant, id)).has(id)
+    ? (await ordinaryAdvanceEvidence(tx, tenant, [id])).has(id)
     : bundle?.has_invoice_original;
   if (flags.evidence_status === 'missing' && advance && hasInvoiceOriginal)
     flags.evidence_status = 'generated_source';

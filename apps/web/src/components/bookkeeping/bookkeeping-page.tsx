@@ -1,13 +1,21 @@
-import { lazy, Suspense, useState } from "react"
+import { onDemand, useQuietWork } from "@/lib/on-demand"
+import { useQueryClient } from "@tanstack/react-query"
+import { filingsQuery } from "@/components/taxes/use-filings"
+import { annualYearQuery } from "@/lib/closing-queries"
+import { assetsPath, bookkeepingQuery, journalPath, monthTaxPath, periodOverviewPath } from "@/lib/queries"
+import { berlinMonth, parsePeriodOverview } from "@/lib/periods"
+import { preload, queryOptions, readAhead } from "@/lib/resources"
+import { usePeek } from "@/lib/use-peek"
+import { Suspense, useState } from "react"
 import { ClientOnly, useRouter } from "@tanstack/react-router"
 import { useSearchParams } from "@/lib/navigation"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { type BookkeepingOwner } from "@/lib/bookkeeping-api"
-const AssetsTab = lazy(() => import("./assets-tab").then((module) => ({ default: module.AssetsTab })))
-const ClosingsSection = lazy(() => import("./closings-section").then((module) => ({ default: module.ClosingsSection })))
-const MonthsTab = lazy(() => import("./months-tab").then((module) => ({ default: module.MonthsTab })))
-import { JournalTab } from "./journal-tab"
+const AssetsTab = onDemand(() => import("./assets-tab").then((module) => module.AssetsTab))
+const ClosingTab = onDemand(() => import("./annual-closing").then((module) => module.ClosingTab))
+const MonthsTab = onDemand(() => import("./months-tab").then((module) => module.MonthsTab))
+import { BookingCreateDrawer, JournalDrawer, JournalTab } from "./journal-tab"
 
 const tabLoading = (
   <div role="status" className="flex flex-col gap-3 rounded-xl border bg-background p-4">
@@ -37,6 +45,25 @@ export function BookkeepingPage({ owner, year }: { owner: BookkeepingOwner; year
     }
     void router.navigate({ href: url.pathname + url.search, replace: true, resetScroll: false })
   }
+  const client = useQueryClient()
+  // Code and data behind each tab: read ahead in quiet moments, at the latest when the pointer reaches the tab.
+  // The annual closing is large and waits for the pointer.
+  const ahead: Record<string, () => Promise<unknown>> = {
+    journal: async () => preload(client, bookkeepingQuery(owner, journalPath())),
+    months: () => { preload(client, bookkeepingQuery(owner, periodOverviewPath), filingsQuery(owner)); return MonthsTab.preload() },
+    assets: () => { preload(client, bookkeepingQuery(owner, assetsPath({ year }))); return AssetsTab.preload() },
+    closing: () => { preload(client, annualYearQuery(owner, null)); return ClosingTab.preload() },
+  }
+  // The tax figures of each month are separate reads. One at a time is enough here.
+  // The check before locking is large: only the open tab asks for it.
+  async function monthFigures() {
+    const today = berlinMonth()
+    const months = parsePeriodOverview(await client.fetchQuery(queryOptions(bookkeepingQuery<unknown>(owner, periodOverviewPath))))
+      .filter((row) => row.period <= today && row.draft_count + row.posted_count + row.reversed_count > 0).slice(0, 12)
+    for (const row of months) await readAhead(client, bookkeepingQuery(owner, monthTaxPath(row.period)))
+  }
+  useQuietWork([JournalDrawer.preload, ahead.months, ahead.assets, ClosingTab.preload, BookingCreateDrawer.preload, monthFigures])
+  const peek = usePeek("[data-tab]", (element) => void ahead[element.dataset.tab!]?.())
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 p-4 md:p-8">
       <h1 id="bookkeeping-title" tabIndex={-1} className="text-2xl font-semibold tracking-tight outline-none">
@@ -50,11 +77,11 @@ export function BookkeepingPage({ owner, year }: { owner: BookkeepingOwner; year
         className="min-w-0 gap-6"
       >
         <div className="min-w-0 overflow-x-auto border-b pb-1">
-          <TabsList variant="line" className="w-max justify-start gap-4 px-0" aria-label="Buchhaltungsbereiche">
-            <TabsTrigger value="journal">Buchungen</TabsTrigger>
-            <TabsTrigger value="months">Monate</TabsTrigger>
-            <TabsTrigger value="assets">Anlagen</TabsTrigger>
-            <TabsTrigger value="closing">Jahresabschluss</TabsTrigger>
+          <TabsList variant="line" className="w-max justify-start gap-4 px-0" aria-label="Buchhaltungsbereiche" {...peek}>
+            <TabsTrigger value="journal" data-tab="journal">Buchungen</TabsTrigger>
+            <TabsTrigger value="months" data-tab="months">Monate</TabsTrigger>
+            <TabsTrigger value="assets" data-tab="assets">Anlagen</TabsTrigger>
+            <TabsTrigger value="closing" data-tab="closing">Jahresabschluss</TabsTrigger>
           </TabsList>
         </div>
         <TabsContent value="journal" className="min-w-0">
@@ -76,7 +103,7 @@ export function BookkeepingPage({ owner, year }: { owner: BookkeepingOwner; year
         </TabsContent>
         <TabsContent value="closing" className="min-w-0">
           <Suspense fallback={tabLoading}>
-            <ClosingsSection />
+            <ClosingTab owner={owner} />
           </Suspense>
         </TabsContent>
       </Tabs>

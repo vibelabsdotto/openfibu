@@ -4,21 +4,23 @@ import { RemovalDeleteAction, useRemovalPending } from "@/components/removal/rem
 import { useState, type ReactNode } from "react"
 import Link from "@/lib/navigation"
 import { ArrowRightIcon, ChevronDownIcon, CircleAlertIcon, CopyIcon, LockIcon } from "lucide-react"
-import { cn } from "cn"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
-import { Button, buttonVariants } from "@/components/ui/button"
+import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from "@/components/ui/item"
 import { Separator } from "@/components/ui/separator"
 import { toast } from "@/components/ui/toast"
+import { BookingSphere } from "@/components/nonprofit/sphere-field"
 import { bookkeepingIssue, lifecycleLabels, originLabels, ownerKey, validJournal, type BookkeepingAccount, type BookkeepingOwner, type BookkeepingSource, type JournalDetail } from "@/lib/bookkeeping-api"
 import { bookingText, postingKindLabel } from "@/lib/booking-labels"
+import { journalEntryPath } from "@/lib/queries"
 import { formatDate, formatDateTime, formatMinor, formatMonth } from "@/lib/format"
-import { berlinMonth, monthsPath, parsePeriod } from "@/lib/periods"
+import { monthsPath, parsePeriod } from "@/lib/periods"
 import { BookkeepingDrawer, ResourceState } from "./bookkeeping-shared"
 import { SourceLinks } from "./bookkeeping-sources"
 import { BookingReverseDrawer } from "./booking-reverse-drawer"
+import { RelatedHints } from "./related-hints"
 import { bookingRole, invoiceLinked, taxFromInvoice } from "./booking-role"
 import { useBookkeepingResource } from "./use-bookkeeping-resource"
 import { TaxCatalogState, TaxDetails } from "@/components/taxes/tax-details"
@@ -66,18 +68,18 @@ export function JournalDrawer(props: Props) {
 function JournalDrawerContent({ owner, bookingId, opener, onClosed, onSaved }: Props) {
   const [revision, setRevision] = useState(0)
   const [removed, setRemoved] = useState(false)
+  const [deleting, setDeleting] = useState<JournalDetail | null>(null)
   const [reverse, setReverse] = useState<{ opener: HTMLElement; row: JournalDetail } | null>(null)
-  const resource = useBookkeepingResource<JournalDetail>(owner, `/v1/bookings/journal/${encodeURIComponent(bookingId)}`, revision)
+  const resource = useBookkeepingResource<JournalDetail>(owner, journalEntryPath(bookingId), revision)
   const periods = useBookkeepingResource<unknown[]>(owner, "/v1/periods", revision)
   const catalog = useTaxCaseCatalog(owner.userId, owner, revision)
-  const row = resource.data
+  const row = deleting ?? resource.data
   const archived = removed || !!row?.archived
   const removalPending = useRemovalPending("bookings", owner)
   const valid = validJournal(row) && row.id === bookingId && Array.isArray(row.history) && Array.isArray(row.issues)
   let locked: Set<string> | null = null
   try { if (Array.isArray(periods.data)) locked = new Set(periods.data.map(parsePeriod).filter((period) => period.locked).map((period) => period.period)) } catch { locked = null }
   const month = valid ? row.booking_date.slice(0, 7) : ""
-  const today = berlinMonth()
   const monthLocked = !!locked?.has(month)
   const canReverse = valid && !archived && row.lifecycle === "posted" && !row.reversed_by && !row.reversal_draft_id
   const linkedInvoice = valid && invoiceLinked(row)
@@ -97,10 +99,10 @@ function JournalDrawerContent({ owner, bookingId, opener, onClosed, onSaved }: P
     closed={removed}
     finalFocus={removed ? () => document.getElementById("bookkeeping-title") ?? document.getElementById("transactions-title") : undefined}
     footer={valid && !archived ? <>
-      {row.lifecycle === "draft" && row.can_delete && <div className="mr-auto"><RemovalDeleteAction resource="bookings" owner={owner} record={row} label={row.document_number || "Buchungsentwurf"} disabled={removalPending} onDeleted={() => { setRemoved(true); onSaved() }} /></div>}
-      {canReverse && !linkedInvoice && locked && !locked.has(today) && <Button variant="outline" className="mr-auto" onClick={(event) => setReverse({ opener: event.currentTarget, row })}>Stornieren</Button>}
+      {row.lifecycle === "draft" && row.can_delete && <div className="mr-auto"><RemovalDeleteAction resource="bookings" owner={owner} record={row} label={row.reversal_of ? "Storno-Entwurf" : row.document_number || "Buchungsentwurf"} disabled={removalPending} onRunning={(running) => setDeleting(running ? row : null)} onDeleted={() => { setRemoved(true); onSaved() }} /></div>}
+      {canReverse && !linkedInvoice && locked && <Button variant="outline" className="mr-auto" onClick={(event) => setReverse({ opener: event.currentTarget, row })}>Stornieren</Button>}
     </> : undefined}>
-    <ResourceState loading={resource.loading} error={resource.error ?? (!resource.loading && !valid ? "Diese Buchung ließ sich nicht vollständig laden. Lade sie neu oder öffne sie erneut aus der Liste." : null)} empty={false} onRetry={() => setRevision((value) => value + 1)} emptyTitle="Buchung nicht gefunden" emptyDescription="Die Buchung ist nicht verfügbar.">
+    <ResourceState loading={resource.loading} error={deleting ? null : resource.error ?? (!resource.loading && !valid ? "Diese Buchung ließ sich nicht vollständig laden. Lade sie neu oder öffne sie erneut aus der Liste." : null)} empty={false} onRetry={() => setRevision((value) => value + 1)} emptyTitle="Buchung nicht gefunden" emptyDescription="Die Buchung ist nicht verfügbar.">
       {valid && <>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex min-w-0 flex-col gap-2">
@@ -116,10 +118,10 @@ function JournalDrawerContent({ owner, bookingId, opener, onClosed, onSaved }: P
         </Item>
         {row.lifecycle === "draft" && !archived && <p className="text-sm text-muted-foreground">Entwurf. Wird festgeschrieben, wenn du {formatMonth(month)} sperrst.{locked && !monthLocked && <> <Link href={monthsPath(month)} className={inlineLink}>{formatMonth(month)} sperren</Link></>}</p>}
         {canReverse && linkedInvoice && <Alert role="note"><AlertTitle>Storno über die Rechnung</AlertTitle><AlertDescription>Diese Buchung gehört zu einer Rechnung. Öffne die Rechnung und wähle dort „Rechnung stornieren“.{row.sources.some((source) => source.kind === "invoice") && <SourceLinks owner={owner} sources={row.sources.filter((source) => source.kind === "invoice")} documents={[]} onSaved={onSaved} />}</AlertDescription></Alert>}
-        {canReverse && !linkedInvoice && locked?.has(today) && <Alert role="note"><LockIcon /><AlertTitle>{formatMonth(today)} ist gesperrt</AlertTitle><AlertDescription>Die Gegenbuchung eines Stornos bekommt das heutige Datum. Entsperre zuerst {formatMonth(today)}, dann kannst du stornieren.<Link href={monthsPath(today)} className={cn(buttonVariants({ variant: "outline", size: "sm" }), "w-fit")}>{formatMonth(today)} entsperren</Link></AlertDescription></Alert>}
-        {canReverse && !linkedInvoice && !locked && !periods.loading && <Alert role="note"><CircleAlertIcon /><AlertTitle>Monatsstatus nicht geladen</AlertTitle><AlertDescription><p>Ohne den Status von {formatMonth(today)} lässt sich nicht prüfen, ob ein Storno möglich ist.</p><Button variant="outline" size="sm" className="mt-1 w-fit" onClick={() => setRevision((value) => value + 1)}>Erneut laden</Button></AlertDescription></Alert>}
+        {canReverse && !linkedInvoice && !locked && !periods.loading && <Alert role="note"><CircleAlertIcon /><AlertTitle>Monatsstatus nicht geladen</AlertTitle><AlertDescription><p>Ohne die gesperrten Monate lässt sich kein Tag für ein Storno vorschlagen.</p><Button variant="outline" size="sm" className="mt-1 w-fit" onClick={() => setRevision((value) => value + 1)}>Erneut laden</Button></AlertDescription></Alert>}
         {row.reversed_by && <p className="text-sm text-muted-foreground">Storniert. Die Gegenbuchung findest du unter „Ursprung und Belege“.</p>}
-        {!row.reversed_by && row.reversal_draft_id && <p className="text-sm text-muted-foreground">Storno angelegt. Die Gegenbuchung ist ein Entwurf und wird festgeschrieben, wenn du ihren Monat sperrst. Du findest sie unter „Ursprung und Belege“.</p>}
+        {!row.reversed_by && row.reversal_draft_id && <p className="text-sm text-muted-foreground">Storno angelegt. Die Gegenbuchung ist ein Entwurf und wird festgeschrieben, wenn du ihren Monat sperrst. Du findest sie unter „Ursprung und Belege“ und kannst sie dort bis dahin löschen.</p>}
+        {row.lifecycle === "draft" && <RelatedHints owner={owner} issues={row.warning_issues} onSaved={() => { onSaved(); setRevision((value) => value + 1) }} />}
         <dl className="grid grid-cols-2 gap-4 text-sm sm:grid-cols-3">
           <Fact label="Buchungsdatum"><span className="tabular-nums">{formatDate(row.booking_date)}</span></Fact>
           <Fact label="Steuerdatum">{row.tax_date ? <span className="tabular-nums">{formatDate(row.tax_date)}</span> : <span className="text-muted-foreground">Wie Buchungsdatum</span>}</Fact>
@@ -129,9 +131,10 @@ function JournalDrawerContent({ owner, bookingId, opener, onClosed, onSaved }: P
           <Fact label="Erfasst"><span className="tabular-nums">{formatDateTime(row.created_at)}</span></Fact>
           {row.posted_at && <Fact label="Festgeschrieben"><span className="tabular-nums">{formatDateTime(row.posted_at)}</span></Fact>}
         </dl>
+        <BookingSphere owner={owner} bookingId={row.id} />
         {row.rationale?.trim() && <section className="flex min-w-0 flex-col gap-1 text-sm" aria-label="Herleitung"><h3 className="font-medium">Herleitung</h3><p className="whitespace-pre-wrap break-words text-muted-foreground">{row.rationale}</p></section>}
         {row.capital_classification_id && <Alert role="note"><AlertTitle>Gesonderte Kapital-Klassifikation</AlertTitle><AlertDescription>Für diese Buchung gilt eine eigene Kapital-Einordnung. Die ursprüngliche Buchung bleibt unverändert.</AlertDescription></Alert>}
-        {row.issues.length > 0 && <section className="flex flex-col gap-2" aria-label="Prüfhinweise"><h3 className="text-sm font-medium">{row.issues.length === 1 ? "1 Prüfhinweis" : `${row.issues.length} Prüfhinweise`}</h3><ItemGroup className="gap-2">{row.issues.map((issue, index) => <Item key={`${issue.code}:${index}`} variant="outline" size="sm"><ItemMedia variant="icon" className="text-muted-foreground"><CircleAlertIcon /></ItemMedia><ItemContent className="min-w-0"><ItemDescription className="line-clamp-none text-foreground">{bookkeepingIssue(issue.code)}</ItemDescription></ItemContent></Item>)}</ItemGroup></section>}
+        {row.issues.length > 0 && <section className="flex flex-col gap-2" aria-label="Prüfhinweise"><h3 className="text-sm font-medium">{row.issues.length === 1 ? "1 Prüfhinweis" : `${row.issues.length} Prüfhinweise`}</h3><ItemGroup className="gap-2">{row.issues.map((issue, index) => <Item key={`${issue.code}:${index}`} variant="outline" size="sm"><ItemMedia variant="icon" className="text-muted-foreground"><CircleAlertIcon /></ItemMedia><ItemContent className="min-w-0"><ItemDescription className="line-clamp-none text-foreground">{bookkeepingIssue(issue.code, issue.message)}</ItemDescription></ItemContent></Item>)}</ItemGroup></section>}
         <Separator />{role ? <section className="flex flex-col gap-1 text-sm"><h3 className="font-medium">Steuerangaben</h3><p className="text-muted-foreground">{role}. Kein eigener Steuerfall, die Steuer folgt der Rechnung.</p></section> : <><TaxCatalogState resource={catalog} onRetry={() => setRevision((value) => value + 1)} /><TaxDetails value={row} catalog={catalog.data} /></>}
         <Separator /><section className="flex min-w-0 flex-col gap-3"><h3 className="font-medium">Ursprung und Belege</h3><SourceLinks owner={owner} sources={sources} documents={row.documents} onSaved={onSaved} />{!sources.length && !row.documents.length && <p className="text-sm text-muted-foreground">Kein Ursprung und kein Beleg verknüpft.</p>}</section>
         <Separator />
@@ -148,6 +151,6 @@ function JournalDrawerContent({ owner, bookingId, opener, onClosed, onSaved }: P
         </Collapsible>
       </>}
     </ResourceState>
-    {reverse && <BookingReverseDrawer owner={owner} row={reverse.row} opener={reverse.opener} onClosed={() => setReverse(null)} onDone={() => { onSaved(); setRevision((value) => value + 1) }} />}
+    {reverse && <BookingReverseDrawer owner={owner} row={reverse.row} locked={locked ?? new Set()} opener={reverse.opener} onClosed={() => setReverse(null)} onDone={() => { onSaved(); setRevision((value) => value + 1) }} />}
   </BookkeepingDrawer>
 }

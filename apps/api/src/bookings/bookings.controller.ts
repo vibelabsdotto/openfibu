@@ -17,10 +17,12 @@ import type { Response } from 'express';
 import { isUUID } from 'class-validator';
 import { Auth } from '../auth/auth.decorator';
 import type { AuthContext } from '../auth/auth.types';
-import { BookingsService } from './bookings.service';
+import { BookingsService, type BookingListQuery } from './bookings.service';
 import type { JournalQuery } from './journal-read';
 import type { BankTransactionQuery } from './bank-read';
+import { offeredCases } from '../common/capital-cases';
 import { TAX_CASES, TAX_MODEL_VERSION } from '../common/tax-cases';
+import { LegalFormsService } from '../legal-forms/legal-forms.service';
 import {
   CapitalClassificationDto,
   BookingEvidenceDto,
@@ -29,6 +31,8 @@ import {
   CreateBookingEntryDto,
   AssignBankEntryDto,
   KontierungPreviewDto,
+  BulkKontierungDto,
+  BulkKontierungPreviewDto,
   KontierungDto,
   LinkDocumentDto,
   PostingDto,
@@ -39,11 +43,18 @@ import {
 
 @Controller('v1/bookings')
 export class BookingsController {
-  constructor(private readonly bookings: BookingsService) {}
+  constructor(
+    private readonly bookings: BookingsService,
+    private readonly legalForms: LegalFormsService,
+  ) {}
 
+  /** `offered` is false for cases that do not fit the legal form of today. */
   @Get('tax-cases')
-  taxCases() {
-    return { model_version: TAX_MODEL_VERSION, cases: TAX_CASES };
+  async taxCases() {
+    return {
+      model_version: TAX_MODEL_VERSION,
+      cases: offeredCases(TAX_CASES, await this.legalForms.caseProfile()),
+    };
   }
 
   @Get('journal')
@@ -77,34 +88,8 @@ export class BookingsController {
   }
 
   @Get()
-  list(
-    @Query('type') type?: string,
-    @Query('from') from?: string,
-    @Query('to') to?: string,
-    @Query('coa') coa?: string,
-    @Query('contact') contact?: string,
-    @Query('currency') currency?: string,
-    @Query('min') min?: string,
-    @Query('max') max?: string,
-    @Query('include_counter') include_counter?: string,
-    @Query('archived') archived?: string,
-    @Query('page') page?: string,
-    @Query('limit') limit?: string,
-  ) {
-    return this.bookings.list({
-      type,
-      from,
-      to,
-      coa,
-      contact,
-      currency,
-      min,
-      max,
-      include_counter,
-      archived,
-      page,
-      limit,
-    });
+  list(@Query() query: BookingListQuery) {
+    return this.bookings.list(query);
   }
 
   /**
@@ -160,6 +145,28 @@ export class BookingsController {
     @Res() response: Response,
   ) {
     response.json(await this.bookings.kontierungStatus(key));
+  }
+
+  /** Mehrere Bankumsätze gleich kontieren: Prüfung ohne Schreiben. */
+  @Post('kontierung/bulk-preview')
+  @HttpCode(200)
+  bulkKontierungPreview(@Body() dto: BulkKontierungPreviewDto) {
+    return this.bookings.bulkKontierungPreview(dto);
+  }
+
+  /** Alles oder nichts, je Umsatz eine Buchung. */
+  @Post('kontierung/bulk')
+  @HttpCode(201)
+  bulkKontierung(@Body() dto: BulkKontierungDto, @Auth() auth: AuthContext) {
+    return this.bookings.bulkKontierung(dto, auth.email);
+  }
+
+  @Get('kontierung/bulk/:key')
+  async bulkKontierungStatus(
+    @Param('key', ParseUUIDPipe) key: string,
+    @Res() response: Response,
+  ) {
+    response.json(await this.bookings.bulkKontierungStatus(key));
   }
 
   @Get('controls')
@@ -280,7 +287,7 @@ export class BookingsController {
     @Body() dto: ReverseBookingDto,
     @Auth() auth: AuthContext,
   ) {
-    return this.bookings.reverse(id, auth.email, dto.reason);
+    return this.bookings.reverse(id, auth.email, dto.reason, dto.date);
   }
 
   @Post(':id/entries')

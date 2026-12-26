@@ -186,9 +186,6 @@ export function vividPage(bytes: Buffer) {
     !('next_cursor' in page) ||
     (page.next_cursor !== null &&
       (typeof page.next_cursor !== 'string' || !page.next_cursor.trim())) ||
-    Object.keys(page).some(
-      (k) => k !== 'transactions' && k !== 'next_cursor',
-    ) ||
     /vivid_sk_|"(?:authorization|api_key|access_token)"\s*:/i.test(
       JSON.stringify(page),
     )

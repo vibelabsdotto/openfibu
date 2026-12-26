@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import request from 'supertest';
 
+import { LegalFormsService } from '../legal-forms/legal-forms.service';
 import { DatabaseService } from '../database/database.service';
 import { loadMigrationLineages } from '../database/migration-lineage';
 import { DocumentsService } from '../documents/documents.service';
@@ -27,8 +28,8 @@ import { UstvaService } from '../ustva/ustva.service';
 import { ZmController } from '../ustva/zm.controller';
 import { BookingsController } from './bookings.controller';
 import { BookingsService } from './bookings.service';
+import { devTestDatabaseUrl } from '../database/testing/dev-database';
 
-const TARGET = 'postgres://postgres@127.0.0.1:55436/vibeaccounting_dev';
 const PDF = Buffer.from(
   '%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 10 10]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n',
 );
@@ -57,12 +58,11 @@ describe('Other non-exchange receipt on PostgreSQL', () => {
       .set('Authorization', 'Bearer ' + token);
 
   beforeAll(async () => {
-    if (process.env.VA_ISO_DB !== TARGET)
-      throw new Error('unsafe_test_database');
-    admin = new DatabaseService(TARGET);
+    const target = devTestDatabaseUrl();
+    admin = new DatabaseService(target);
     await admin.check();
     await admin.pool.query(`CREATE SCHEMA "${schema}"`);
-    const url = new URL(TARGET);
+    const url = new URL(target);
     url.searchParams.set('options', `-c search_path=${schema}`);
     db = new DatabaseService(url.toString());
     const fresh = loadMigrationLineages(db.resolveMigrationDirectory()).find(
@@ -136,7 +136,11 @@ describe('Other non-exchange receipt on PostgreSQL', () => {
         PeriodsController,
       ],
       providers: [
-        { provide: BookingsService, useValue: new BookingsService(db) },
+        {
+          provide: BookingsService,
+          useValue: new BookingsService(db, new LegalFormsService(db)),
+        },
+        { provide: LegalFormsService, useValue: new LegalFormsService(db) },
         { provide: UstvaService, useValue: ustva },
         { provide: PeriodsService, useValue: new PeriodsService(db) },
         { provide: AuthService, useValue: authService },
@@ -348,18 +352,30 @@ describe('Other non-exchange receipt on PostgreSQL', () => {
     expect(after.rows[0].n).toBe(before.rows[0].n + 1);
   });
 
-  it('blocks a revenue account in the posting and period preview', async () => {
+  it('refuses a revenue account and blocks a stored one in the previews', async () => {
     const bank = await bankHead();
     const entry = (
       await api('post', `/v1/bookings/${bank.id}/entries`)
         .send({
           amount_eur: '0.16',
           coa_id: accounts['1800'],
-          counter_coa_id: accounts['4400'],
+          counter_coa_id: accounts['4830'],
           ...otherNonExchange(REASON),
         })
         .expect(201)
     ).body as { id: string };
+    const revenue = { counter_coa_id: accounts['4400'] };
+    const refused = await api('put', `/v1/bookings/${entry.id}`)
+      .send(revenue)
+      .expect(422);
+    expect((refused.body as { error: string }).error).toBe(
+      'invalid_other_non_exchange',
+    );
+    // A draft stored before this check.
+    await db.pool.query('update bookings set counter_coa_id=$2 where id=$1', [
+      entry.id,
+      accounts['4400'],
+    ]);
     const posting = (
       await api('post', '/v1/bookings/posting-preview')
         .send({ ids: [entry.id] })

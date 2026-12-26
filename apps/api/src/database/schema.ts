@@ -38,6 +38,8 @@ export * from '../db/invoice-pending-tax';
 export * from '../db/invoice-integration';
 export * from '../db/booking-evidence';
 export * from '../closings/schema';
+export * from '../db/legal-forms';
+export * from '../db/stored-files';
 
 import { filingSchema } from '../db/filings';
 import { invoiceTaxSupplementSchema } from '../db/invoice-tax-supplements';
@@ -45,6 +47,8 @@ import { invoicePendingTaxSchema } from '../db/invoice-pending-tax';
 import { invoiceIntegrationSchema } from '../db/invoice-integration';
 import { bookingEvidenceSchema } from '../db/booking-evidence';
 import { closingSchema } from '../closings/schema';
+import { legalFormSchema } from '../db/legal-forms';
+import { storedFileSchema } from '../db/stored-files';
 
 import {
   assetCategories,
@@ -130,12 +134,17 @@ export const tenantSettings = pgTable('tenant_settings', {
     .primaryKey()
     .references(() => tenants.id, { onDelete: 'cascade' }),
   registrationOpen: boolean('registration_open').notNull().default(false),
+  /** Set once the owner finished or dismissed the guided setup. */
+  onboardingCompletedAt: timestamp('onboarding_completed_at', {
+    withTimezone: true,
+  }),
   updatedAt: timestamp('updated_at', { withTimezone: true })
     .notNull()
     .defaultNow(),
 });
 
-// Bank connection metadata. Vivid API keys and FinTS sessions are never persisted.
+// Bank connection metadata. Bank sessions are never persisted; logins, PINs and
+// API keys only encrypted in bank_connection_credentials.
 // Immutable source/history triggers and evidence FK deferral are in migration 0041.
 export const bankConnections = pgTable(
   'bank_connections',
@@ -191,7 +200,7 @@ export const bankConnections = pgTable(
   ],
 );
 
-// Optional stored FinTS access for agent-triggered syncs. Only AES-256-GCM
+// Stored bank access (FinTS login and PIN, Vivid API key). Only AES-256-GCM
 // ciphertext; the key lives in server env (FINTS_CREDENTIALS_KEY), never here.
 // Excluded from backup/Z3 like api_tokens.
 export const bankConnectionCredentials = pgTable(
@@ -607,6 +616,8 @@ export const databaseSchema = {
   ...invoiceIntegrationSchema,
   ...bookingEvidenceSchema,
   ...closingSchema,
+  ...legalFormSchema,
+  ...storedFileSchema,
   assetCategories,
   assets,
   assetDepreciations,

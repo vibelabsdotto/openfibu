@@ -6,13 +6,15 @@ import { Button } from "@/components/ui/button"
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from "@/components/ui/item"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { TaxCaseSummary } from "@/components/taxes/tax-details"
-import { bookkeepingIssue, type BookkeepingAccount, type JournalRow } from "@/lib/bookkeeping-api"
+import { bookkeepingIssue, type BookkeepingAccount, type BookkeepingOwner, type JournalRow, type RelatedIssue } from "@/lib/bookkeeping-api"
 import { bookingText } from "@/lib/booking-labels"
+import { exactMoney } from "@/lib/cents"
 import { formatDate, formatMinor } from "@/lib/format"
 import type { TaxCaseCatalog } from "@/lib/tax-model"
 import { bookingRole } from "./booking-role"
+import { RelatedLink } from "./related-hints"
 
-type Issue = { id: string; code: string }
+type Issue = { id: string; code: string; message?: string; related?: RelatedIssue["related"] }
 export const bookingName = (item: Pick<JournalRow, "document_number" | "booking_date"> | undefined, fallback: string) => item ? `${item.document_number || "Ohne Belegnummer"} vom ${formatDate(item.booking_date)}` : fallback
 /** Date, then document number, then ID: a stable order for previews. */
 export const sortBookings = (items: JournalRow[]) => [...items].sort((a, b) => a.booking_date.localeCompare(b.booking_date) || (a.document_number || "").localeCompare(b.document_number || "", "de", { numeric: true }) || a.id.localeCompare(b.id))
@@ -42,7 +44,7 @@ export function BookingItemsTable({ items, issues = [], catalog, label, onOpen }
           <TableCell className="hidden tabular-nums sm:table-cell">{formatDate(item.booking_date)}</TableCell>
           <TableCell className="hidden whitespace-normal sm:table-cell"><Account account={item.debit_account} /></TableCell>
           <TableCell className="hidden whitespace-normal sm:table-cell"><Account account={item.credit_account} /></TableCell>
-          <TableCell className="text-right"><span className="flex flex-col items-end tabular-nums">{formatMinor(item.amount, item.currency)}{item.tax_amount !== 0 && <span className="text-xs text-muted-foreground">Steuer {formatMinor(item.tax_amount, item.currency)}</span>}</span></TableCell>
+          <TableCell className="text-right"><span className="flex flex-col items-end tabular-nums">{exactMoney(item.amount, item.currency)}{item.tax_amount !== 0 && <span className="text-xs text-muted-foreground">Steuer {formatMinor(item.tax_amount, item.currency)}</span>}</span></TableCell>
         </TableRow>
       })}</TableBody>
     </Table>
@@ -50,7 +52,7 @@ export function BookingItemsTable({ items, issues = [], catalog, label, onOpen }
 }
 
 /** Blocking issues first, then warnings; each names the entry instead of its raw ID. */
-export function BookingIssues({ blocking, warnings, items, fallback }: { blocking: Issue[]; warnings: Issue[]; items: JournalRow[]; fallback: string }) {
+export function BookingIssues({ blocking, warnings, items, fallback, owner, onSaved }: { blocking: Issue[]; warnings: Issue[]; items: JournalRow[]; fallback: string; owner: BookkeepingOwner; onSaved?: () => void }) {
   if (!blocking.length && !warnings.length) return null
   const entry = (issue: Issue, index: number, block: boolean) => {
     const item = items.find((candidate) => candidate.id === issue.id)
@@ -58,7 +60,8 @@ export function BookingIssues({ blocking, warnings, items, fallback }: { blockin
       <ItemMedia variant="icon" className={block ? "text-destructive" : "text-muted-foreground"}>{block ? <CircleAlertIcon /> : <InfoIcon />}</ItemMedia>
       <ItemContent className="min-w-0">
         <ItemTitle className="line-clamp-none">{bookingName(item, fallback)}</ItemTitle>
-        <ItemDescription className="line-clamp-none">{bookkeepingIssue(issue.code)}</ItemDescription>
+        <ItemDescription className="line-clamp-none">{bookkeepingIssue(issue.code, issue.message)}</ItemDescription>
+        {issue.related && <RelatedLink owner={owner} related={issue.related} onSaved={onSaved} />}
       </ItemContent>
     </Item>
   }

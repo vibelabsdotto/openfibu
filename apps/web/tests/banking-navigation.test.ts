@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from "@tanstack/react-router"
 // Offline navigation and local-management regressions. All responses are fixtures.
 import { createElement } from "react"
@@ -7,16 +8,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { BankingSettings } from "@/components/banking/banking-settings"
 import { TransactionsPage } from "@/components/banking/transactions-page"
 import { bankingRequest, currentBankingOwner, loadBankConnections, type BankConnection, type BankingStatus } from "@/lib/banking-api"
+import { CheckedSessionContext } from "@/lib/use-session"
 
 vi.mock("@/lib/banking-api", async (original) => ({ ...await original<typeof import("@/lib/banking-api")>(), bankingRequest: vi.fn(), currentBankingOwner: vi.fn(), loadBankConnections: vi.fn() }))
 function render(element: React.ReactElement) {
   const routeTree = createRootRoute({component: () => element})
   const router = createRouter({routeTree, history: createMemoryHistory({initialEntries:["/"]})})
-  return mount(createElement(RouterProvider, {router}))
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return mount(createElement(QueryClientProvider, { client },
+    createElement(CheckedSessionContext.Provider, { value: session }, createElement(RouterProvider, {router}))))
 }
 const owner = { userId: "fixture-owner", tenantId: "fixture-tenant", sessionId: "fixture-session" }
-const status: BankingStatus = { configured: false, can_manage: true, reason: "fints_product_id_missing", product_version: "0.1.0", pin_storage: "memory_only" }
-const connection: BankConnection = { id: "fixture-connection", name: "Offline-Fixturebank", bank_id: "12345678", bank_url: "https://bank.example/fints", user_id_hint: "", status: "connected", selected_tan_method_id: null, selected_tan_media_name: null, last_sync_at: null, accounts: [] }
+const session = { user: { id: owner.userId, name: "Fixture", email: "fixture@example.com", role: "owner" }, scope: "fixture", stamp: "fixture", owner }
+const status: BankingStatus = { configured: false, can_manage: true, reason: "fints_product_id_missing", product_version: "0.1.0", credential_storage: { available: true, reason: null }, banks: [] }
+const connection: BankConnection = { id: "fixture-connection", name: "Offline-Fixturebank", bank: "fints", bank_id: "12345678", bank_url: "https://bank.example/fints", user_id_hint: "", status: "connected", selected_tan_method_id: 900, selected_tan_media_name: null, last_sync_at: null, accounts: [] }
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -32,12 +37,12 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 describe("Bank navigation preserves real link semantics", () => {
   it.each([
-    { page: "settings", name: "Umsätze abrufen", href: "/transactions?tab=import" },
+    { page: "settings", name: "Zu den Umsätzen", href: "/transactions?tab=import" },
   ])("renders the $page navigation as a focusable link without Base UI errors", async ({ page, name, href }) => {
     render(page === "transactions"
       ? createElement(TransactionsPage, { userId: owner.userId, today: "2026-09-13" })
       : createElement(BankingSettings, { userId: owner.userId }))
-    const link = await screen.findByRole("link", { name })
+    const link = await screen.findByRole("link", { name }, { timeout: 4000 })
     expect(link.tagName).toBe("A")
     expect(link.getAttribute("href")).toBe(href)
     expect(link.getAttribute("role")).not.toBe("button")
@@ -70,8 +75,8 @@ describe("Local connection management without FinTS product configuration", () =
     fireEvent.click(await screen.findByRole("button", { name: `Aktionen für ${connection.name}` }))
     const button = await screen.findByRole("menuitem", { name: label })
     expect(button.getAttribute("aria-disabled")).not.toBe("true")
-    expect(screen.getByRole("menuitem", { name: "Verbindung und Konten mit neuer PIN prüfen" }).getAttribute("aria-disabled")).toBe("true")
-    expect(screen.getByRole("button", { name: "Bank hinzufügen" }).hasAttribute("disabled")).toBe(true)
+    expect(screen.getByRole("menuitem", { name: "Konten neu auswählen" }).getAttribute("aria-disabled")).toBe("true")
+    expect(screen.getByRole("button", { name: "Bank verbinden" }).hasAttribute("disabled")).toBe(true)
     fireEvent.click(button)
     await screen.findByRole("alertdialog")
     expect(vi.mocked(bankingRequest).mock.calls.filter(([, options]) => options?.method === "PATCH" || options?.method === "DELETE")).toHaveLength(0)

@@ -1,11 +1,14 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useMemo, useRef, useState } from "react"
 import { BellRingIcon, ExternalLinkIcon, MailIcon, SendIcon, StampIcon } from "lucide-react"
 import { ReminderDrawer } from "./reminder-send-dialog"
 import { InvoiceSendDialog } from "./invoice-send-dialog"
 import { Spinner } from "@/components/ui/spinner"
-import { useSession } from "@/lib/use-session"
+import { useSignedIn } from "@/lib/use-session"
+import { dueRemindersQuery, remindersQuery } from "@/lib/invoice-queries"
+import { useResourceQuery } from "@/lib/resources"
+import { confirmedRead } from "@/lib/session-check"
 import { currentInvoiceOwner, invoiceError, invoiceRequest, type InvoiceOwner } from "@/lib/invoice-api"
 import type { Invoice } from "@/lib/invoices"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -30,11 +33,8 @@ import {
 } from "@/components/ui/table"
 import { EMPTY, formatDate, formatMinor } from "@/lib/format"
 import {
-  assertDuePreview,
-  assertReminderList,
   reminderError,
   reminderLevelLabel,
-  reminderRequest,
   reminderState,
   remindActionLabel,
   type DuePreviewItem,
@@ -74,59 +74,36 @@ export function RemindersTab({
 }: {
   prefill: { invoiceId: string; nonce: number } | null
 }) {
+  const owner = useSignedIn()
   const [revision, setRevision] = useState(0)
-  const [loading, setLoading] = useState(true)
-  const [loadError, setLoadError] = useState<string | null>(null)
   const [today] = useState(berlinToday)
-  const [due, setDue] = useState<DuePreviewItem[]>([])
-  const [reminders, setReminders] = useState<Reminder[]>([])
+  const preview = useResourceQuery(dueRemindersQuery(owner), reminderError, { revision })
+  const history = useResourceQuery(remindersQuery(owner), reminderError, { revision })
+  const loading = preview.loading || history.loading
+  const loadError = preview.error ?? history.error
   const [target, setTarget] = useState<Target | null>(() => prefill ? { invoiceId: prefill.invoiceId, mode: "send" } : null)
   const [sendTarget, setSendTarget] = useState<{ invoice: Invoice; owner: InvoiceOwner; open: boolean; seq: number } | null>(null)
   const [sendLoading, setSendLoading] = useState<string | null>(null)
   const [sendError, setSendError] = useState<string | null>(null)
-  const session = useSession()
-  const sessionUserId = (session.data?.user as { id?: string } | undefined)?.id
   const opener = useRef<HTMLElement | null>(null)
   // Each opening is a new send dialog with its own idempotency key.
   const sendSeq = useRef(0)
 
-  const reload = useCallback(() => { setLoading(true); setRevision((value) => value + 1) }, [])
+  const reload = useCallback(() => setRevision((value) => value + 1), [])
   const finalFocus = useCallback(
     () => opener.current?.isConnected ? opener.current : document.getElementById("invoice-list-focus"),
     [],
   )
 
-  useEffect(() => {
-    const controller = new AbortController()
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)])
-    Promise.all([
-      reminderRequest<unknown>("/v1/reminders?due_within_days=0", { signal }),
-      reminderRequest<unknown>("/v1/reminders", { signal }),
-    ])
-      .then(([preview, list]) => {
-        if (controller.signal.aborted) return
-        setDue(assertDuePreview(preview))
-        setReminders(assertReminderList(list))
-        setLoadError(null)
-        setLoading(false)
-      })
-      .catch((cause: unknown) => {
-        if (controller.signal.aborted) return
-        setLoadError(reminderError(cause))
-        setLoading(false)
-      })
-    return () => controller.abort()
-  }, [revision])
-
-  const rows = useMemo(() => due.filter((item) => item.overdue).sort(compareDue), [due])
+  const rows = useMemo(() => (preview.data ?? []).filter((item) => item.overdue).sort(compareDue), [preview.data])
   const latestByInvoice = useMemo(() => {
     const map = new Map<string, Reminder>()
-    for (const reminder of reminders) {
+    for (const reminder of history.data ?? []) {
       const known = map.get(reminder.invoice_id)
       if (!known || (reminder.sent_at ?? "9") > (known.sent_at ?? "9")) map.set(reminder.invoice_id, reminder)
     }
     return map
-  }, [reminders])
+  }, [history.data])
 
   function open(invoiceId: string, mode: Target["mode"], from: HTMLElement | null) {
     opener.current = from
@@ -138,15 +115,10 @@ export function RemindersTab({
     if (sendLoading) return
     opener.current = from
     setSendError(null)
-    if (!sessionUserId) {
-      setSendError("Die Anmeldung konnte nicht geprüft werden. Bitte erneut anmelden.")
-      return
-    }
     setSendLoading(invoiceId)
     try {
-      const owner = await currentInvoiceOwner(sessionUserId)
-      const invoice = await invoiceRequest<Invoice>(`/v1/invoices/${encodeURIComponent(invoiceId)}`)
-      await currentInvoiceOwner(sessionUserId, owner)
+      const path = `/v1/invoices/${encodeURIComponent(invoiceId)}`
+      const invoice = await confirmedRead(invoiceRequest<Invoice>(path), currentInvoiceOwner(owner.userId, owner))
       if (invoice.id !== invoiceId || invoice.document_type !== "invoice" || !Array.isArray(invoice.items))
         throw new Error("Die Rechnungsdaten konnten nicht bestätigt werden.")
       setSendTarget({ invoice, owner, open: true, seq: ++sendSeq.current })

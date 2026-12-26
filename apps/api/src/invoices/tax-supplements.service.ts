@@ -26,6 +26,7 @@ import {
   emailDailyLimitFromEnv,
   INVOICE_COPY_LIMIT,
 } from '../emails/email-policy';
+import { replyToAddress } from '../emails/audited-email';
 import { DatabaseService } from '../database/database.service';
 import { currentTenant, tenantId } from '../common/tenant';
 import { assertWorkflowRecordActive } from '../common/workflow-removal';
@@ -36,7 +37,7 @@ import {
   SMALL_INVOICE_GROSS,
   TAX_NUMBER_RE,
   VAT_ID_RE,
-  verifiedInvoicePdf,
+  assertIssuedPdf,
   type PdfInvoiceSource,
 } from './pdf-invoice-policy';
 import type {
@@ -55,6 +56,24 @@ import {
   isMonthlyInvoice,
   assertRegisteredMonthlyOriginal,
 } from './monthly-lifecycle';
+import {
+  openIssuedFile,
+  recordFiles,
+  storeFile,
+} from '../documents/stored-files';
+import { columnsExcept } from '../common/sql-columns';
+import { invoices } from '../db/sales';
+import { invoiceTaxSupplements } from '../db/invoice-tax-supplements';
+
+/** The rows without the file copies older versions put into them. */
+const invoiceColumns = columnsExcept(invoices, [
+  'finalized_xml',
+  'finalized_pdf_b64',
+]);
+const supplementColumns = columnsExcept(invoiceTaxSupplements, [
+  'finalized_pdf_b64',
+]);
+
 interface Original extends PdfInvoiceSource {
   pending_tax?: { service_scope?: unknown; mode?: unknown } | null;
   id: string;
@@ -71,7 +90,6 @@ interface SupplementRow extends CreateTaxSupplementDto {
   created_by: string;
   created_at: string;
   pdf_sha256: string;
-  finalized_pdf_b64: string;
   voluntary: boolean;
 }
 export interface TaxSupplementDraft {
@@ -278,7 +296,7 @@ export class TaxSupplementsService {
   ): Promise<Original> {
     if (!isUUID(id)) throw new NotFoundException({ error: 'not_found' });
     const result = await tx.execute(
-      sql`select * from invoices where tenant_id=${tenantId()} and id=${id} ${lock ? sql`for update` : sql``}`,
+      sql`select ${invoiceColumns} from invoices where tenant_id=${tenantId()} and id=${id} ${lock ? sql`for update` : sql``}`,
     );
     const original = result.rows[0] as Original | undefined;
     if (!original) throw new NotFoundException({ error: 'not_found' });
@@ -318,7 +336,7 @@ export class TaxSupplementsService {
   ): Promise<SupplementRow> {
     if (!isUUID(id)) throw new NotFoundException({ error: 'not_found' });
     const result = await tx.execute(
-      sql`select * from invoice_tax_supplements where tenant_id=${tenantId()} and invoice_id=${invoiceId} and id=${id}`,
+      sql`select ${supplementColumns} from invoice_tax_supplements where tenant_id=${tenantId()} and invoice_id=${invoiceId} and id=${id}`,
     );
     const row = result.rows[0] as SupplementRow | undefined;
     if (!row) throw new NotFoundException({ error: 'not_found' });
@@ -370,7 +388,7 @@ export class TaxSupplementsService {
   async list(invoiceId: string) {
     await this.original(invoiceId);
     const result = await this.database.db.execute(
-      sql`select * from invoice_tax_supplements where tenant_id=${tenantId()} and invoice_id=${invoiceId} order by created_at,id`,
+      sql`select ${supplementColumns} from invoice_tax_supplements where tenant_id=${tenantId()} and invoice_id=${invoiceId} order by created_at,id`,
     );
     return Promise.all(
       (result.rows as unknown as SupplementRow[]).map((row) =>
@@ -391,10 +409,8 @@ export class TaxSupplementsService {
       row.original_issue_date !== original.issue_date
     )
       throw new ConflictException({ error: 'tax_supplement_original_corrupt' });
-    verifiedInvoicePdf(original);
-    const buffer = verifiedInvoicePdf(row);
     return {
-      buffer,
+      buffer: await openIssuedFile(this.database.db, 'tax_supplement_pdf', id),
       filename: `Rechnung-Ergaenzung-${row.id}.pdf`,
       sha256: row.pdf_sha256,
     };
@@ -480,8 +496,6 @@ export class TaxSupplementsService {
         throw new ConflictException({
           error: 'tax_supplement_original_corrupt',
         });
-      const originalBytes = verifiedInvoicePdf(original);
-      const supplementBytes = verifiedInvoicePdf(supplement);
       const to = resolveRecipient({
         requestedTo: dto.to,
         buyerEmail: original.buyer_snapshot.email,
@@ -528,9 +542,14 @@ export class TaxSupplementsService {
         attempt,
         to,
         copies,
+        replyTo: await replyToAddress(tx),
         original,
-        originalBytes,
-        supplementBytes,
+        originalBytes: await openIssuedFile(tx, 'invoice_pdf', original.id),
+        supplementBytes: await openIssuedFile(
+          tx,
+          'tax_supplement_pdf',
+          supplement.id,
+        ),
       };
     });
     if (!reservation) return this.get(invoiceId, id);
@@ -540,6 +559,7 @@ export class TaxSupplementsService {
       to: reservation.to,
       cc: reservation.copies.cc,
       bcc: reservation.copies.bcc,
+      replyTo: reservation.replyTo,
       subject: `Ergänzung zur Rechnung ${reservation.original.number}`,
       text: 'Anbei die ursprüngliche Rechnung und der separate Ergänzungsbeleg. Alle übrigen Angaben bleiben unverändert. Kein neuer Zahlungsanspruch.',
       attachments: [
@@ -640,8 +660,7 @@ export class TaxSupplementsService {
         error: 'tax_supplement_unsupported_original',
       });
     try {
-      // The monthly scope reader is not a substitute for checking the actual bytes.
-      verifiedInvoicePdf(original);
+      assertIssuedPdf(original);
       await this.assertOriginalScope(tx, original, !historicalReplay);
       const numbers = sellerNumbers(original.seller_snapshot);
       if (numbers[kind])
@@ -716,9 +735,11 @@ export class TaxSupplementsService {
         voluntary,
       }),
     );
+    const file = storeFile(buffer, 'application/pdf');
     const hash = createHash('sha256').update(buffer).digest('hex');
-    await tx.execute(sql`insert into invoice_tax_supplements(id,tenant_id,invoice_id,original_number,original_issue_date,original_pdf_sha256,kind,value,reason,number_assignment_confirmed,idempotency_key,issue_date,created_by,finalized_pdf_b64,pdf_sha256,voluntary)
-      values(${id},${tenantId()},${original.id},${original.number},${original.issue_date},${original.pdf_sha256},${dto.kind},${dto.value},${dto.reason},true,${dto.idempotency_key},${issueDate},${actor},${buffer.toString('base64')},${hash},${voluntary})`);
+    await tx.execute(sql`insert into invoice_tax_supplements(id,tenant_id,invoice_id,original_number,original_issue_date,original_pdf_sha256,kind,value,reason,number_assignment_confirmed,idempotency_key,issue_date,created_by,pdf_sha256,voluntary)
+      values(${id},${tenantId()},${original.id},${original.number},${original.issue_date},${original.pdf_sha256},${dto.kind},${dto.value},${dto.reason},true,${dto.idempotency_key},${issueDate},${actor},${hash},${voluntary})`);
+    await recordFiles(tx, [await file]);
     await writeAudit(tx, {
       actor,
       action: 'invoice.tax_supplement.create',
@@ -821,7 +842,6 @@ export class TaxSupplementsService {
           tx,
         );
         this.assertBinding(original, archive);
-        verifiedInvoicePdf(archive);
         if (
           archive.pdf_sha256 !== prior.outcome.draft.pdf_sha256 ||
           archive.issue_date !== prior.outcome.draft.issue_date
@@ -1125,7 +1145,7 @@ export class TaxSupplementsService {
       if (await this.commandRow(tx, dto.idempotency_key))
         throw new ConflictException({ error: 'idempotency_conflict' });
       const existing = await tx.execute(
-        sql`select * from invoice_tax_supplements where tenant_id=${tenantId()} and idempotency_key=${dto.idempotency_key}`,
+        sql`select ${supplementColumns} from invoice_tax_supplements where tenant_id=${tenantId()} and idempotency_key=${dto.idempotency_key}`,
       );
       const prior = existing.rows[0] as SupplementRow | undefined;
       if (prior) {
@@ -1134,7 +1154,6 @@ export class TaxSupplementsService {
           !isDeepStrictEqual(draftPayload(prior), draftPayload(dto))
         )
           throw new ConflictException({ error: 'idempotency_conflict' });
-        verifiedInvoicePdf(prior);
         return prior.id;
       }
       await this.assertNoArchive(tx, original.id);

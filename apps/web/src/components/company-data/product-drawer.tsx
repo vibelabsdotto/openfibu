@@ -6,8 +6,9 @@ import { useRemovalPending } from "@/components/removal/removal-workflow"
 import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel, FieldSeparator } from "@/components/ui/field"
 import { Switch } from "@/components/ui/switch"
 import { productForm, productIssues, productPayload, productTaxRates, sameCompanyData, type Product, type ProductForm } from "@/lib/company-data"
+import { useCompanyVat } from "@/lib/use-company-vat"
 import { EditorInput, EditorSelect } from "./editor-fields"
-import { useEditorSession, type EditorSession } from "./editor-session"
+import { useEditorSession, useNewerRecord, type EditorSession } from "./editor-session"
 import { CompanyRemoval, EditorDrawer, EditorFeedback, EditorFooter, EditorLoading, type EditorActions } from "./editor-shell"
 
 export function ProductDrawer({ productId, userId, opener, onClosed, onSaved, onRemoved, finalFocus }: {
@@ -21,18 +22,20 @@ export function ProductDrawer({ productId, userId, opener, onClosed, onSaved, on
 }
 function ProductEditor({ productId, userId, ...actions }: { productId?: string; userId: string } & EditorActions) {
   const session = useEditorSession("articles", userId, productId)
-  if (!session.loaded) return <EditorLoading error={session.loadError} retry={session.reload} close={actions.onClose} />
-  return <ProductFields key={session.loaded.revision} session={session} {...actions} />
+  const { loading, smallBusiness } = useCompanyVat()
+  if (!session.loaded || (!productId && loading)) return <EditorLoading error={session.loadError} retry={session.reload} close={actions.onClose} />
+  return <ProductFields key={session.loaded.revision} session={session} smallBusiness={smallBusiness} {...actions} />
 }
-function ProductFields({ session, onGuard, onClose, onSaved, onRemoved, finalFocus }: { session: EditorSession } & EditorActions) {
+function ProductFields({ session, smallBusiness, onGuard, onClose, onSaved, onRemoved, finalFocus }: { session: EditorSession; smallBusiness: boolean } & EditorActions) {
   const product = session.loaded?.record as Product | undefined
   const removalPending = useRemovalPending("articles", session.loaded?.owner)
-  const [initial] = useState(() => productForm(product))
+  const [initial] = useState(() => productForm(product, smallBusiness))
   const [form, setForm] = useState<ProductForm>(initial)
   const [submitted, setSubmitted] = useState(false)
   const dirty = !sameCompanyData(form, initial)
   const locked = removalPending || session.busy || session.uncertain || session.stale
   const issues = productIssues(form)
+  useNewerRecord(session, !dirty && !locked)
   useEffect(() => { onGuard({ dirty, locked: session.busy, uncertain: session.uncertain }) }, [dirty, session.busy, session.uncertain, onGuard])
   // A stored rate outside 19/7/0 stays selectable so it is shown, not rewritten.
   const rates = [...new Set([...productTaxRates.map(String), initial.tax_rate])]
@@ -61,7 +64,7 @@ function ProductFields({ session, onGuard, onClose, onSaved, onRemoved, finalFoc
             <EditorInput label="Nettopreis" addon="€" value={form.price} onChange={(value) => update("price", value)} required inputMode="decimal" placeholder="0,00" disabled={locked} issue={submitted ? issues.price : undefined} />
             <EditorInput label="Einheit" value={form.unit} onChange={(value) => update("unit", value)} required disabled={locked} issue={submitted ? issues.unit : undefined} description="Zum Beispiel Stk oder Std." />
             <EditorSelect label="Umsatzsteuer" value={form.tax_rate} items={rates} onChange={(value) => update("tax_rate", value)} disabled={locked}
-              description={Number(form.tax_rate) === 0 ? "Rechnungen mit 0 % brauchen eine passende Steuerregel." : undefined} />
+              description={smallBusiness ? "Als Kleinunternehmer berechnest du 0 %." : Number(form.tax_rate) === 0 ? "Rechnungen mit 0 % brauchen eine passende Steuerregel." : undefined} />
           </div>
           <FieldSeparator />
           <Field orientation="horizontal" data-disabled={locked}>

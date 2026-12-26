@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import request from 'supertest';
 
+import { LegalFormsService } from '../legal-forms/legal-forms.service';
 import { DatabaseService } from '../database/database.service';
 import { loadMigrationLineages } from '../database/migration-lineage';
 import { AuthService, hashToken } from '../auth/auth.service';
@@ -20,8 +21,7 @@ import { UstvaController } from '../ustva/ustva.controller';
 import { UstvaService } from '../ustva/ustva.service';
 import { BookingsController } from './bookings.controller';
 import { BookingsService } from './bookings.service';
-
-const TARGET = 'postgres://postgres@127.0.0.1:55436/vibeaccounting_dev';
+import { devTestDatabaseUrl } from '../database/testing/dev-database';
 
 /** Reverse charge (§ 13b) needs an explicitly stored tax date. Create, split
  * and update fail fast with 422 instead of the period preview weeks later;
@@ -44,12 +44,11 @@ describe('reverse-charge tax date on PostgreSQL', () => {
       .set('Authorization', 'Bearer ' + token);
 
   beforeAll(async () => {
-    if (process.env.VA_ISO_DB !== TARGET)
-      throw new Error('unsafe_test_database');
-    admin = new DatabaseService(TARGET);
+    const target = devTestDatabaseUrl();
+    admin = new DatabaseService(target);
     await admin.check();
     await admin.pool.query(`CREATE SCHEMA "${schema}"`);
-    const url = new URL(TARGET);
+    const url = new URL(target);
     url.searchParams.set('options', `-c search_path=${schema}`);
     db = new DatabaseService(url.toString());
     // The production fresh lineage: baseline plus every journal entry after
@@ -119,7 +118,11 @@ describe('reverse-charge tax date on PostgreSQL', () => {
     const module = await Test.createTestingModule({
       controllers: [BookingsController, UstvaController],
       providers: [
-        { provide: BookingsService, useValue: new BookingsService(db) },
+        {
+          provide: BookingsService,
+          useValue: new BookingsService(db, new LegalFormsService(db)),
+        },
+        { provide: LegalFormsService, useValue: new LegalFormsService(db) },
         { provide: UstvaService, useValue: new UstvaService(db) },
         { provide: AuthService, useValue: authService },
         AuthRateLimiter,

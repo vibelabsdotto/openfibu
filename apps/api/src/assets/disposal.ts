@@ -1,7 +1,6 @@
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
-import { createHash } from 'node:crypto';
-import { readDocumentOriginal } from '../documents/document-storage';
+import { documentReady } from '../documents/stored-files';
 import type { DbExecutor } from '../common/audit';
 import { tenantId } from '../common/tenant';
 import { assertWorkflowRecordActive } from '../common/workflow-removal';
@@ -103,9 +102,8 @@ export async function readDisposal(
     : null;
 }
 
-/** Verify actual archived bytes, not a filename or user-provided digest. The
- * row lock lasts through journal/evidence commit. An OS administrator can
- * still alter files later; storage retention/backup remains an operator duty. */
+/** The document with the hash and size it was stored with, not a user-provided
+ * digest. The row lock lasts through journal/evidence commit. */
 export async function disposalEvidence(
   exec: DbExecutor,
   documentId: string,
@@ -122,24 +120,7 @@ export async function disposalEvidence(
       }
     | undefined;
   if (!doc) throw new NotFoundException({ error: 'not_found' });
-  const invalid = () =>
-    new ConflictException({ error: 'asset_disposal_evidence_invalid' });
-  if (
-    !doc.path ||
-    !/^[a-f0-9]{64}$/.test(doc.content_sha256 ?? '') ||
-    Number(doc.bytes) < 1 ||
-    Number(doc.bytes) > 26214400
-  )
-    throw invalid();
-  const content = await readDocumentOriginal(
-    doc.path,
-    tenantId(),
-    26214400,
-  ).catch(() => {
-    throw invalid();
-  });
-  const digest = createHash('sha256').update(content).digest('hex');
-  if (content.length !== Number(doc.bytes) || digest !== doc.content_sha256)
-    throw invalid();
-  return { hash: digest, bytes: content.length };
+  if (!documentReady(doc))
+    throw new ConflictException({ error: 'asset_disposal_evidence_invalid' });
+  return { hash: doc.content_sha256, bytes: Number(doc.bytes) };
 }

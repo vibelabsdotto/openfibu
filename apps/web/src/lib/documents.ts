@@ -1,3 +1,4 @@
+import type { RelatedIssue } from "@/lib/bookkeeping-api"
 import type { TaxFields } from "@/lib/tax-model"
 import { bookingText } from "@/lib/booking-labels"
 import { EMPTY, formatAmount, formatDate, formatMinor } from "@/lib/format"
@@ -36,6 +37,8 @@ export type DocumentRecord = {
   total_amount_eur: string | null
   /** ISO-4217, z. B. "EUR". */
   currency: string | null
+  /** Other receipts that look like the same one. Only from single reads and writes. */
+  duplicates?: RelatedIssue[]
 }
 
 /** Strukturierte Angaben, die beim Hochladen und im Drawer optional gesetzt werden. */
@@ -191,6 +194,10 @@ export function documentSize(bytes: number): string {
 }
 export function hasDocumentOriginal(doc: DocumentRecord): boolean {
   return !!doc.filename && doc.bytes > 0 && !!doc.content_sha256
+}
+/** Only an unlinked receipt with its original: everything else is linked, not booked twice. */
+export function documentReadyToBook(doc: DocumentRecord): boolean {
+  return !doc.archived && doc.kind === "document" && hasDocumentOriginal(doc) && !doc.links.length
 }
 export function documentFileIssue(file: File): string | null {
   if (!file.size || file.size > MAX_DOCUMENT_UPLOAD_BYTES) return "Bitte eine nicht leere Datei mit höchstens 10 MB auswählen."

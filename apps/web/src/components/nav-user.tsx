@@ -4,6 +4,7 @@ import { useRef, useState } from "react"
 import Link from "@/lib/navigation"
 import { authClient } from "@/lib/auth-client"
 import { invalidateBanking } from "@/lib/banking-api"
+import { readTheme, setTheme, themes, type Theme } from "@/lib/theme"
 import type { SessionUser } from "@/lib/server-auth"
 import {
   Avatar,
@@ -15,6 +16,8 @@ import {
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
@@ -35,6 +38,7 @@ export function NavUser({
   const { isMobile, setOpenMobile } = useSidebar()
   const submitting = useRef(false)
   const [busy, setBusy] = useState(false)
+  const [theme, setChosen] = useState<Theme>("system")
   const initials = user.name.trim().split(/\s+/).map(part => part[0]).slice(0, 2).join("").toUpperCase()
 
   async function signOut() {
@@ -66,7 +70,7 @@ export function NavUser({
   return (
     <SidebarMenu>
       <SidebarMenuItem>
-        <DropdownMenu>
+        <DropdownMenu onOpenChange={(open) => { if (open) setChosen(readTheme()) }}>
           <DropdownMenuTrigger
             disabled={busy}
             aria-busy={busy}
@@ -113,6 +117,11 @@ export function NavUser({
                 Einstellungen
               </DropdownMenuItem>
             </DropdownMenuGroup>
+            <DropdownMenuSeparator />
+            <DropdownMenuRadioGroup value={theme} onValueChange={(next: Theme) => { setChosen(next); setTheme(next) }}>
+              <DropdownMenuLabel>Darstellung</DropdownMenuLabel>
+              {themes.map((item) => <DropdownMenuRadioItem key={item.value} value={item.value} closeOnClick={false}>{item.label}</DropdownMenuRadioItem>)}
+            </DropdownMenuRadioGroup>
             <DropdownMenuSeparator />
             <DropdownMenuGroup>
               <DropdownMenuItem disabled={busy} onClick={signOut}>

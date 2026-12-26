@@ -1,6 +1,7 @@
-import { type JournalGeneration } from "@/lib/bookkeeping-api"
+import { type JournalGeneration, type RelatedIssue } from "@/lib/bookkeeping-api"
 import { documentAmountMinor } from "@/lib/documents"
 import { sameTaxFields, validTaxFields, type TaxFields } from "@/lib/tax-model"
+import { type Sphere } from "@/lib/nonprofit"
 import { type RemovalBlockSource } from "@/lib/removal-api"
 
 /**
@@ -146,7 +147,10 @@ export type KontierungDraft = TaxFields & {
 }
 export type KontierungPayload = {
   bank_id: string
-  amount_eur: string
+  /** Bankbetrag; der Server teilt ihn in Netto und Steuer auf. */
+  gross_amount_eur?: string
+  /** Nettobetrag, nur in Aufträgen, die vor dem Bankbetrag begonnen wurden. */
+  amount_eur?: string
   coa_id: string | null
   counter_coa_id: string | null
   notes: string
@@ -155,6 +159,8 @@ export type KontierungPayload = {
   document_id: string | null
   /** Herleitung (Begründung, Kursrechnung). Nur beim Speichern gesendet; zählt zur Wiederholung, nicht zum Fingerprint. */
   rationale?: string
+  /** Bereich bei gemeinnützigen Körperschaften. Nur beim Speichern gesendet, wie die Herleitung. */
+  sphere?: Sphere
 } & Omit<TaxFields, "tax_model_version" | "tax_rule_version">
 
 /** Höchstlänge der Herleitung laut API (`bookings.rationale`). */
@@ -246,7 +252,7 @@ export type KontierungPreview = {
   positions: { coa_id: string; counter_coa_id: string; amount: number; amount_eur: string }[]
   can_save: boolean
   blocking_issues: { code: string; message: string }[]
-  warning_issues: { code: string; message: string }[]
+  warning_issues: RelatedIssue[]
   tax: Omit<TaxFields, "posting_kind">
 }
 

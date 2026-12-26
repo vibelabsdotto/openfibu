@@ -1,6 +1,6 @@
 "use client"
 
-import { useId } from "react"
+import { useId, type ReactNode } from "react"
 import { BookkeepingSelect } from "@/components/bookkeeping/bookkeeping-shared"
 import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
@@ -59,6 +59,8 @@ function countryName(code: string): string | null {
   if (!/^[A-Z]{2}$/.test(code)) return null
   try { const name = regionNames?.of(code); return name && name !== code ? name : null } catch { return null }
 }
+/** Only what fits the legal form, and whatever is already chosen. */
+const offered = (item: { id: string; offered?: boolean }, current: string) => item.offered !== false || item.id === current
 const rateLabel = (rate: number) => `${String(rate).replace(".", ",")} %`
 function contextValue(key: string, raw: string): { value?: string; problem?: string } {
   const kind = CONTEXT[key]
@@ -81,12 +83,15 @@ function decimal(value: string, label: string, max?: number): { value?: number; 
 }
 
 /** Only an SKR04 bank account against bank, transit, capital, payables, a
- * five-digit personal account or a settlement account (shareholder 1307/3510,
- * payroll 3720/3730/3740, VAT prepayment 3820) is a pure payment (server rule
+ * five-digit personal account or a settlement account (shareholder 1307 to
+ * 1309 and 3510 to 3518, other debts 3500/3700, provisions 3070 to 3099,
+ * loans, dividends and settlements with owners 2020–2029, 2070–2079, 3519,
+ * 3635, 3645, 3650, 3760, payroll 3720/3730/3740, VAT prepayment 3820, income
+ * taxes 1435/1450/3035/3040) is a pure payment (server rule
  * paymentPair). */
 export function isPaymentPair(debit: string, credit: string): boolean {
   const bank = (number: string) => /^18\d{2}$/.test(number)
-  const counterpart = (number: string) => /^[1-9]\d{4}$/.test(number) || bank(number) || ["1298", "1360", "1460", "3300", "1307", "3510", "3720", "3730", "3740", "3820"].includes(number)
+  const counterpart = (number: string) => /^[1-9]\d{4}$/.test(number) || bank(number) || ["1298", "1360", "1460", "3300", "3500", "3700", "3720", "3730", "3740", "3820", "1435", "1450", "3035", "3040", "3519", "3635", "3645", "3650", "3760"].includes(number) || /^(?:20[27]\d|130[789]|351[0-8]|30[7-9]\d)$/.test(number)
   return debit !== credit && ((bank(debit) && counterpart(credit)) || (bank(credit) && counterpart(debit)))
 }
 
@@ -107,8 +112,8 @@ export function deriveTax(input: TaxInput, catalog: TaxCaseCatalog | null, posti
   const selected = catalog?.cases.find((item) => item.id === input.taxCategory)
   if (!selected) return { ...emptyDerived, fields: { ...noTax, tax_rate_status: "unknown", input_tax_deduction: "unknown" }, taxDate, missing: [catalog ? "Steuerfall" : "Steuerfallkatalog"] }
   const missing: string[] = []
-  const subcaseOptions = selected.subcases.map((item) => ({ value: item.id, label: item.label }))
-  const subcase = selected.subcases.length === 1 ? selected.subcases[0].id : selected.subcases.some((item) => item.id === input.taxSubcase) ? input.taxSubcase : ""
+  const subcaseOptions = selected.subcases.filter((item) => offered(item, input.taxSubcase)).map((item) => ({ value: item.id, label: item.support?.posting === false ? `${item.label} (noch nicht buchbar)` : item.label }))
+  const subcase = subcaseOptions.length === 1 ? subcaseOptions[0].value : selected.subcases.some((item) => item.id === input.taxSubcase) ? input.taxSubcase : ""
   const required = [...new Set([...selected.required_fields, ...(selected.subcases.find((item) => item.id === subcase)?.required_fields ?? [])])]
   if (!subcase && required.includes("tax_subcase")) missing.push("Unterfall")
 
@@ -211,8 +216,9 @@ function Choice({ label, options, value, disabled, onChange, description }: { la
   </Field>
 }
 
-export function KontierungTaxFields({ value, derived, catalog, postingKind, disabled, onChange }: {
+export function KontierungTaxFields({ value, derived, catalog, postingKind, disabled, onChange, taxDateField }: {
   value: TaxInput; derived: DerivedTax; catalog: TaxCaseCatalog | null; postingKind: "manual" | "payment"; disabled: boolean; onChange: (patch: Partial<TaxInput>) => void
+  /** Replaces the date input where one form covers several days. */ taxDateField?: ReactNode
 }) {
   const id = useId()
   if (postingKind === "payment") return <FieldSet className="min-w-0">
@@ -220,13 +226,13 @@ export function KontierungTaxFields({ value, derived, catalog, postingKind, disa
     <FieldDescription>Reine Zahlung zwischen Bank und Bestandskonto. Dafür fällt keine Steuer an.</FieldDescription>
   </FieldSet>
   const { selected } = derived
-  const caseOptions = [{ value: "", label: catalog ? "Steuerfall wählen" : "Steuerfälle werden geladen" }, ...(catalog?.cases ?? []).map((item) => ({ value: item.id, label: item.support.posting ? item.label : `${item.label} (noch nicht buchbar)` }))]
+  const caseOptions = [{ value: "", label: catalog ? "Steuerfall wählen" : "Steuerfälle werden geladen" }, ...(catalog?.cases ?? []).filter((item) => offered(item, value.taxCategory)).map((item) => ({ value: item.id, label: item.support.posting ? item.label : `${item.label} (noch nicht buchbar)` }))]
   const singleRate = derived.rateOptions.length === 1 && derived.rateChoice !== "custom" ? derived.rateOptions[0] : null
   const singleDeduction = derived.deductionOptions.length === 1 ? derived.deductionOptions[0] : null
   const setContext = (key: string, next: string) => onChange({ context: { ...value.context, [key]: next } })
   return <FieldSet className="min-w-0">
     <FieldLegend>Steuer</FieldLegend>
-    <FieldGroup className="grid gap-4 @md/field-group:grid-cols-2">
+    <FieldGroup className="grid grid-cols-1 gap-4 @md/field-group:grid-cols-2">
       <Field className="@md/field-group:col-span-2"><FieldLabel>Steuerfall</FieldLabel>
         <BookkeepingSelect label="Steuerfall" disabled={disabled || !catalog} value={value.taxCategory} options={caseOptions} onChange={(taxCategory) => onChange({ taxCategory, taxSubcase: "" })} />
         {selected && !selected.support.posting && <FieldDescription>Diesen Steuerfall kann OpenFibu erfassen, aber noch nicht buchen. Speichern bleibt gesperrt.</FieldDescription>}
@@ -247,8 +253,8 @@ export function KontierungTaxFields({ value, derived, catalog, postingKind, disa
         <Field className="@md/field-group:col-span-2"><FieldLabel htmlFor={`${id}-basis`}>Grundlage der Aufteilung</FieldLabel><Input id={`${id}-basis`} disabled={disabled} placeholder="z. B. Flächenschlüssel laut Mietvertrag" value={value.deductionBasis} onChange={(event) => onChange({ deductionBasis: event.target.value })} /></Field>
         <Field className="@md/field-group:col-span-2"><FieldLabel htmlFor={`${id}-reason`}>Begründung der Aufteilung</FieldLabel><Input id={`${id}-reason`} disabled={disabled} value={value.deductionReason} onChange={(event) => onChange({ deductionReason: event.target.value })} /></Field>
       </>}
-      {selected && <Field><FieldLabel htmlFor={`${id}-tax-date`}>Steuerdatum</FieldLabel><Input id={`${id}-tax-date`} type="date" disabled={disabled} value={value.taxDate} onChange={(event) => onChange({ taxDate: event.target.value })} />
-        <FieldDescription>{derived.taxDateRequired ? "Für diesen Steuerfall erforderlich, meist das Leistungsdatum." : "Leer heißt: wie Buchungsdatum."}</FieldDescription></Field>}
+      {selected && (taxDateField ?? <Field><FieldLabel htmlFor={`${id}-tax-date`}>Steuerdatum</FieldLabel><Input id={`${id}-tax-date`} type="date" disabled={disabled} value={value.taxDate} onChange={(event) => onChange({ taxDate: event.target.value })} />
+        <FieldDescription>{derived.taxDateRequired ? "Für diesen Steuerfall erforderlich, meist das Leistungsdatum." : "Leer heißt: wie Buchungsdatum."}</FieldDescription></Field>)}
       {derived.contextKeys.map((key) => {
         const kind = CONTEXT[key]
         const raw = value.context[key] ?? ""
@@ -256,7 +262,7 @@ export function KontierungTaxFields({ value, derived, catalog, postingKind, disa
         if (kind.type === "enum") return <Field key={key}><FieldLabel>{kind.label}</FieldLabel><BookkeepingSelect label={kind.label} disabled={disabled} value={raw} options={[{ value: "", label: "Bitte wählen" }, ...kind.options]} onChange={(next) => setContext(key, next)} /></Field>
         if (kind.type === "long") return <Field key={key} className="@md/field-group:col-span-2"><FieldLabel htmlFor={fieldId}>{kind.label}</FieldLabel><Textarea id={fieldId} disabled={disabled} value={raw} onChange={(event) => setContext(key, event.target.value)} /></Field>
         const country = kind.type === "country" ? countryName(raw.trim().toUpperCase()) : null
-        const suggestion = derived.selected?.context_defaults?.[key]
+        const suggestion = (selected?.subcases.find((item) => item.id === derived.fields.tax_subcase)?.context_defaults ?? selected?.context_defaults)?.[key]
         return <Field key={key} className={kind.type === "text" ? "@md/field-group:col-span-2" : undefined}><FieldLabel htmlFor={fieldId}>{kind.label}</FieldLabel>
           <Input id={fieldId} disabled={disabled} type={kind.type === "date" ? "date" : "text"} maxLength={kind.type === "country" ? 2 : undefined} autoCapitalize={["country", "vat", "period"].includes(kind.type) ? "characters" : undefined}
             placeholder={kind.type === "country" ? "z. B. IE" : suggestion ?? kind.placeholder} value={raw} onChange={(event) => setContext(key, ["country", "vat", "period"].includes(kind.type) ? event.target.value.toUpperCase() : event.target.value)} />

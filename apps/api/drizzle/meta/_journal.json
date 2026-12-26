@@ -540,6 +540,62 @@
       "when": 1797290152259,
       "tag": "0076_vivid_bank_source",
       "breakpoints": true
+    },
+    {
+      "idx": 77,
+      "version": "7",
+      "when": 1798099662081,
+      "tag": "0077_legal_forms",
+      "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "7",
+      "when": 1798144813426,
+      "tag": "0078_fiscal_year_parts",
+      "breakpoints": true
+    },
+    {
+      "idx": 79,
+      "version": "7",
+      "when": 1798168284221,
+      "tag": "0079_gross_tax_amount",
+      "breakpoints": true
+    },
+    {
+      "idx": 80,
+      "version": "7",
+      "when": 1798226654721,
+      "tag": "0080_files_in_document_storage",
+      "breakpoints": true
+    },
+    {
+      "idx": 81,
+      "version": "7",
+      "when": 1798227544696,
+      "tag": "0081_gross_tax_rounded_once",
+      "breakpoints": true
+    },
+    {
+      "idx": 82,
+      "version": "7",
+      "when": 1798240666613,
+      "tag": "0082_whole_cents",
+      "breakpoints": true
+    },
+    {
+      "idx": 83,
+      "version": "7",
+      "when": 1798250258735,
+      "tag": "0083_closing_hash_in_api",
+      "breakpoints": true
+    },
+    {
+      "idx": 84,
+      "version": "7",
+      "when": 1798313879023,
+      "tag": "0084_refund_whole_cents",
+      "breakpoints": true
     }
   ]
 }

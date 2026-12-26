@@ -86,7 +86,7 @@ describe('EU-B2B-Dienstleistung in UStVA Kz 21', () => {
     const xml = buildUstvaElsterXml({
       form: form!,
       company: {
-        name: 'VibeLabs UG',
+        name: 'Beispiel UG',
         street: 'Teststraße 1',
         zip: '01067',
         city: 'Dresden',

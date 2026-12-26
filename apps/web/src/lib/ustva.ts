@@ -1,3 +1,4 @@
+import { apiFetch } from "@/lib/changes"
 import { taxModelIssueLabels, validTaxFields, type TaxFields } from "@/lib/tax-model"
 
 // Read-only UStVA contract: server-calculated amounts and exact source metadata.
@@ -13,7 +14,9 @@ export const ustvaMoneyFields = [
   "exempt_review_sum", "kz83_balance",
 ] as const
 export type UstvaMoneyField = typeof ustvaMoneyFields[number]
-export type UstvaMoneyTotals = Record<UstvaMoneyField, number>
+/** Nur da, wo es steuerfreie Umsätze ohne Vorsteuerabzug gibt. */
+type UstvaExempt = { kz48_exempt_basis?: number }
+export type UstvaMoneyTotals = Record<UstvaMoneyField, number> & UstvaExempt
 export type TaxMethod = "soll" | "ist"
 export type UstvaSource = TaxFields & {
   id: string
@@ -63,7 +66,7 @@ export type UstvaOfficialForm = {
   not_modelled: string[]
   notes: string[]
 }
-export type UstvaReport = Record<UstvaMoneyField, number> & {
+export type UstvaReport = Record<UstvaMoneyField, number> & UstvaExempt & {
   /** Formularjahr, gleich dem Jahr des Zeitraums (eines aus `supported_years`). */
   schema: string
   status: "preview"
@@ -100,7 +103,7 @@ export type UstvaReport = Record<UstvaMoneyField, number> & {
 export type UstvaSourceLabel = { document_number: string | null; notes: string | null; account: string | null; counter_account: string | null }
 export type TaxLine = {
   label: string
-  basis?: UstvaMoneyField
+  basis?: UstvaMoneyField | keyof UstvaExempt
   basisCode?: string
   tax?: UstvaMoneyField
   taxCode?: string
@@ -131,8 +134,11 @@ export const taxGroups: TaxGroup[] = [
     unsupported: "Sonderfälle für die Lieferung neuer Fahrzeuge werden noch nicht berechnet.",
   },
   {
-    id: "exempt", label: "Steuerfreie Umsätze ohne Vorsteuerabzug", lines: [],
-    unsupported: "Kennziffer 48 wird noch nicht unterstützt. Ungeklärte Steuerkategorien werden nicht automatisch als steuerfreie Umsätze eingeordnet.",
+    id: "exempt", label: "Steuerfreie Umsätze ohne Vorsteuerabzug",
+    lines: [
+      { label: "Zinsen und Vermietung ohne Umsatzsteuer (§ 4 Nr. 8 und 12 UStG)", basis: "kz48_exempt_basis", basisCode: "48" },
+    ],
+    unsupported: "Andere steuerfreie Umsätze, etwa Heilbehandlungen oder Unterricht, werden noch nicht unterstützt.",
   },
   {
     id: "acquisition", label: "Innergemeinschaftliche Erwerbe",
@@ -177,7 +183,7 @@ export const taxGroups: TaxGroup[] = [
 
 export function groupAmount(report: UstvaReport, group: TaxGroup, column: "basis" | "tax"): bigint | null {
   const fields = group.lines.flatMap((line) => line[column] ? [line[column]!] : [])
-  return fields.length ? fields.reduce((sum, field) => sum + BigInt(report[field]), BigInt(0)) : null
+  return fields.length ? fields.reduce((sum, field) => sum + BigInt(report[field] ?? 0), BigInt(0)) : null
 }
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -291,7 +297,7 @@ export function ustvaNotes(report: UstvaReport): string[] {
   const notes = [...(report.official_form?.notes ?? []), ...report.warn.filter((warning) => !report.blocking_issues.some((issue) => issue.reason === warning))]
   return [...new Set(notes.flatMap((note) => {
     if (REDUNDANT_NOTE.some((pattern) => pattern.test(note))) return []
-    if (note.includes("not_modelled")) return [`Nicht berechnet: Sondervorauszahlung (Kz 39), ${report.official_form?.not_modelled.includes("21") ? "nicht steuerbare Umsätze (Kz 21, 45)" : "übrige nicht steuerbare Umsätze (Kz 45)"} und steuerfreie Umsätze ohne Vorsteuerabzug (Kz 48). Trag sie bei Bedarf selbst in ELSTER ein.`]
+    if (note.includes("not_modelled")) return [`Nicht berechnet: Sondervorauszahlung (Kz 39)${report.kz48_exempt_basis === undefined ? "," : " und"} ${report.official_form?.not_modelled.includes("21") ? "nicht steuerbare Umsätze (Kz 21, 45)" : "übrige nicht steuerbare Umsätze (Kz 45)"}${report.kz48_exempt_basis === undefined ? " und steuerfreie Umsätze ohne Vorsteuerabzug (Kz 48)" : ""}. Trag sie bei Bedarf selbst in ELSTER ein.`]
     return [note.replace(/Perioden-Lock/g, "Monatssperre").replace(/Meldeakte/g, "Abgabeakte")]
   }))]
 }
@@ -387,7 +393,7 @@ export function ustvaUnavailableMessage(body: unknown): string | null {
 
 /** Jahre mit amtlichem Formular laut API (`GET /v1/ustva/cases`, Feld `supported_years`). */
 export async function fetchUstvaYears(signal: AbortSignal): Promise<string[]> {
-  const response = await fetch("/v1/ustva/cases", { method: "GET", credentials: "same-origin", mode: "same-origin", cache: "no-store", redirect: "error", signal })
+  const response = await apiFetch("/v1/ustva/cases", { method: "GET", credentials: "same-origin", mode: "same-origin", cache: "no-store", redirect: "error", signal })
   if (!response.ok) throw new Error("ustva_cases_unavailable")
   const data = await response.json() as { supported_years?: unknown }
   return Array.isArray(data.supported_years) ? data.supported_years.filter((year): year is string => typeof year === "string" && /^\d{4}$/.test(year)) : []
@@ -399,7 +405,7 @@ export async function downloadElsterXml(params: { period: string; method: TaxMet
   if (params.allowDrafts) query.set("allow_drafts", "true")
   if (params.corrected) query.set("corrected", "true")
   if (params.companyId) query.set("company_id", params.companyId)
-  const response = await fetch(`/v1/ustva/export?${query}`, { method: "GET", credentials: "same-origin", mode: "same-origin", redirect: "error", cache: "no-store", signal })
+  const response = await apiFetch(`/v1/ustva/export?${query}`, { method: "GET", credentials: "same-origin", mode: "same-origin", redirect: "error", cache: "no-store", signal })
   if (!response.ok) {
     const data = await response.json().catch(() => null) as { error?: unknown; candidates?: unknown } | null
     const candidates = Array.isArray(data?.candidates) ? data.candidates.filter((item): item is { id: string; name: string } => record(item) && typeof item.id === "string" && typeof item.name === "string") : []

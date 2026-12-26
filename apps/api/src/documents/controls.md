@@ -40,7 +40,7 @@ The tenant journal lock serializes booking-link/evidence writers with deletion. 
 
 - `KOSIT_VALIDATOR_JAR` and `KOSIT_SCENARIOS` enable real XML validation. The document service invokes this inspection independently of any malware service. `JAVA_BIN` defaults to `java`; `XMLLINT_BIN` defaults to `xmllint`.
 - The reviewed standalone KoSIT version is `1.6.3`, pinned to release SHA-256 `799e64befca97d4080e03608c80b85dd5a5ecc5f4ae4f35d1116ec2855b9a7c9`. Other binaries fail closed pending review. Version 1.6.0 is not approved for untrusted XML. JAXP external-access restrictions apply independently of the version pin.
-- `PDFDETACH_BIN` enables Poppler attachment extraction. Only one unambiguous, recognized invoice XML attachment is extracted. Extraction writes to bounded stdout rather than the embedded filename. The original PDF and extracted XML each retain their own hash and provenance. Extracted invoice XML goes through the same XML validator.
+- `PDFDETACH_BIN` enables Poppler attachment extraction. Only one unambiguous, recognized invoice XML attachment is extracted. Extraction writes to a size-limited file in a private temporary folder, never to the embedded filename. The original PDF and extracted XML each retain their own hash and provenance. Extracted invoice XML goes through the same XML validator.
 
 No tools are installed or enabled by these source changes. Deploy the reviewed binary, complete ruleset, Java, xmllint and Poppler explicitly where their validation or extraction is needed.
 

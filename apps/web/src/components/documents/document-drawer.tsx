@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
-import { ArrowLeftIcon, ChevronRightIcon, DownloadIcon, LinkIcon } from "lucide-react"
+import { ArrowLeftIcon, BookOpenIcon, ChevronRightIcon, DownloadIcon, LinkIcon } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
@@ -16,49 +16,53 @@ import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Textarea } from "@/components/ui/textarea"
-import { useSession } from "@/lib/use-session"
-import { confirmDocumentWrite, createDocument, currentDocumentOwner, documentError, documentErrorField, downloadDocument, linkDocument, pendingDocumentDelete, pendingDocumentWrite, readDocument, updateDocument, type DocumentOwner, type DocumentWrite } from "@/lib/document-api"
-import { DOCUMENT_CURRENCIES, documentAmountCents, documentAmountInput, documentAmountWire, documentDate, documentFileIssue, documentSize, hasDocumentOriginal, isDocumentDate, MAX_COUNTERPARTY_LENGTH, parseDocumentAmount, type DocumentBooking, type DocumentFields, type DocumentRecord, type DocumentView } from "@/lib/documents"
+import { bankDocumentAhead, documentAhead, linkAhead, useAhead, type Ahead } from "@/lib/ahead"
+import { documentQuery } from "@/lib/queries"
+import { useResourceQuery } from "@/lib/resources"
+import { useOwner } from "@/lib/use-session"
+import { confirmDocumentWrite, createDocument, documentError, documentErrorField, downloadDocument, linkDocument, pendingDocumentDelete, pendingDocumentWrite, updateDocument, type DocumentDeletion, type DocumentOwner, type DocumentWrite } from "@/lib/document-api"
+import { DOCUMENT_CURRENCIES, documentAmountCents, documentAmountInput, documentAmountWire, documentDate, documentFileIssue, documentReadyToBook, documentSize, hasDocumentOriginal, isDocumentDate, MAX_COUNTERPARTY_LENGTH, parseDocumentAmount, type DocumentBooking, type DocumentFields, type DocumentRecord, type DocumentView } from "@/lib/documents"
+import { shortReceiptNumber } from "@/lib/booking-labels"
 import { DocumentLinking, DocumentLinks } from "./document-linking"
 import { DocumentFileField } from "./document-file-field"
 import { DocumentPreview } from "./document-preview"
 
 import { DocumentDelete, type DocumentDeleteGuard } from "./document-delete"
+import { RelatedHints } from "@/components/bookkeeping/related-hints"
 
-type Guard = { dirty: boolean; busy: boolean; uncertain: boolean }
-export function DocumentDrawer({ documentId, userId, initialView, opener, onClosed, onSaved }: {
-  documentId?: string; userId: string; initialView: DocumentView; opener: HTMLElement; onClosed: () => void; onSaved: (message: string, deletedId?: string) => void
+const nobody: DocumentOwner = { userId: "", tenantId: "" }
+/** Open jobs of this sign-in; an unreadable one blocks the receipt. */
+function openWork(owner: DocumentOwner | null): { deletion: DocumentDeletion | null; error: string | null } {
+  try {
+    if (owner) pendingDocumentWrite(owner)
+    return { deletion: owner && pendingDocumentDelete(owner), error: null }
+  } catch (cause) {
+    return { deletion: null, error: documentError(cause) }
+  }
+}
+
+/** `aside`: the write is running and its result already shows below. */
+type Guard = { dirty: boolean; busy: boolean; uncertain: boolean; aside: boolean }
+export function DocumentDrawer({ documentId, userId, initialView, opener, onClosed, onSaved, onBook }: {
+  documentId?: string; userId: string; initialView: DocumentView; opener: HTMLElement; onClosed: () => void; onSaved: (message: string, deletedId?: string) => void; onBook?: (document: DocumentRecord, owner: DocumentOwner) => void
 }) {
   const [open, setOpen] = useState(true)
-  const [guard, setGuard] = useState<Guard>({ dirty: false, busy: false, uncertain: false })
+  const [guard, setGuard] = useState<Guard>({ dirty: false, busy: false, uncertain: false, aside: false })
   const [discard, setDiscard] = useState(false)
-  const [loaded, setLoaded] = useState<{ owner: DocumentOwner; document?: DocumentRecord } | null>(null)
-  const [error, setError] = useState<string | null>(null)
   const [revision, setRevision] = useState(0)
   const deleted = useRef(false)
-  const session = useSession()
-  const liveUser = session.data?.user as { id?: string; tenantId?: string } | undefined
-  // Mount the editor only for the document that was actually loaded. A stale
-  // `loaded` from the previous document would seed the form with old values
-  // and show a false "unsaved description" state.
-  const ready = !!loaded && (documentId ? loaded.document?.id === documentId : !loaded.document)
-  const identityChanged = (!session.isPending && !liveUser) || (!!liveUser && (liveUser.id !== userId || (!!loaded && (liveUser.tenantId !== loaded.owner.tenantId || session.data?.session.id !== loaded.owner.sessionId))))
-  useEffect(() => {
-    const controller = new AbortController()
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30000)])
-    async function load() {
-      try {
-        const owner = await currentDocumentOwner(userId, undefined, signal)
-        const deletion = pendingDocumentDelete(owner)
-        const document = documentId ? deletion?.document.id === documentId ? deletion.document : await readDocument(documentId, owner, signal) : undefined
-        await currentDocumentOwner(userId, owner, signal)
-        pendingDocumentWrite(owner)
-        if (!controller.signal.aborted) { setLoaded({ owner, document }); setError(null) }
-      } catch (error) { if (!controller.signal.aborted) { setLoaded(null); setError(documentError(error)) } }
-    }
-    void load()
-    return () => controller.abort()
-  }, [documentId, userId, revision])
+  const owner = useOwner(userId)
+  const identityChanged = !owner
+  const [work, setWork] = useState(() => openWork(owner))
+  const deletion = work.deletion?.document.id === documentId ? work.deletion : null
+  const detail = useResourceQuery(documentQuery(owner ?? nobody, documentId ?? ""), documentError, { revision, enabled: !!owner && !!documentId && !deletion })
+  const current = deletion?.document ?? detail.data
+  // The editor starts from a confirmed receipt. A later answer replaces it only while nothing is typed or running;
+  // a save compares the receipt with the stored one anyway.
+  const [shown, setDocument] = useState<DocumentRecord | null>(null)
+  if (current && current !== shown && !guard.dirty && !guard.busy && !guard.uncertain) setDocument(current)
+  const error = work.error ?? (shown ? null : detail.error)
+  const loaded = !owner || work.error || (documentId && !shown) ? null : { owner, document: documentId ? shown! : undefined }
   useEffect(() => {
     if (!guard.dirty && !guard.busy && !guard.uncertain) return
     const prevent = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = "" }
@@ -70,25 +74,26 @@ export function DocumentDrawer({ documentId, userId, initialView, opener, onClos
     if (guard.dirty || guard.uncertain) setDiscard(true)
     else setOpen(false)
   }
-  return <Drawer open={open} swipeDirection="right" onOpenChange={(next, details) => { if (!next) { details.cancel(); close() } }} onOpenChangeComplete={(next) => { if (!next) onClosed() }}>
-    <DrawerContent className="h-dvh w-full max-w-full sm:w-[min(54rem,calc(100vw-3rem))] motion-reduce:transition-none" finalFocus={() => !deleted.current && opener.isConnected ? opener : document.getElementById("create-document")}>
+  return <Drawer open={open && !guard.aside} swipeDirection="right" onOpenChange={(next, details) => { if (!next) { details.cancel(); close() } }} onOpenChangeComplete={(next) => { if (!next && !guard.aside) onClosed() }}>
+    <DrawerContent keepMounted={open} className="h-dvh w-full max-w-full sm:w-[min(54rem,calc(100vw-3rem))] motion-reduce:transition-none" finalFocus={() => !deleted.current && opener.isConnected ? opener : document.getElementById("create-document")}>
       <DrawerHeader className="gap-2 p-4 pb-2 sm:p-6 sm:pb-2">
-        <DrawerTitle className="break-words">{loaded?.document?.kind === "bank_source" ? "Bankimport-Nachweis" : documentId ? loaded?.document?.number ? `Beleg ${loaded.document.number}` : "Beleg" : "Beleg hochladen"}</DrawerTitle>
+        <DrawerTitle className="break-words">{loaded?.document?.kind === "bank_source" ? "Bankimport-Nachweis" : documentId ? loaded?.document?.number ? `Beleg ${shortReceiptNumber(loaded.document.number)}` : "Beleg" : "Beleg hochladen"}</DrawerTitle>
         <DrawerDescription className="sr-only">{loaded?.document?.filename || "Beleg"}</DrawerDescription>
       </DrawerHeader>
       {identityChanged ? <div className="flex flex-1 flex-col gap-4 p-4 sm:p-6"><Alert variant="destructive"><AlertTitle>Konto gewechselt</AlertTitle><AlertDescription>Der Beleg ist ausgeblendet. Öffne die Seite im ursprünglichen Konto erneut.</AlertDescription></Alert><Button type="button" variant="outline" onClick={close}>Schließen</Button></div>
-        : ready ? <DocumentEditor key={`${loaded.owner.tenantId}:${loaded.owner.userId}:${loaded.owner.sessionId}:${documentId ?? "new"}:${revision}`} initial={loaded.document} owner={loaded.owner} initialView={initialView} onGuard={setGuard} onClose={close} onSaved={(message) => { setOpen(false); onSaved(message) }} onDeleted={(message) => { deleted.current = true; setOpen(false); onSaved(message, documentId) }} />
-          : <><div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4 sm:p-6">{error ? <Alert variant="destructive"><AlertTitle>Beleg nicht geladen</AlertTitle><AlertDescription>{error}<Button type="button" variant="outline" onClick={() => { setError(null); setRevision((value) => value + 1) }}>Erneut laden</Button></AlertDescription></Alert> : <div role="status" aria-label="Beleg wird geladen" className="flex flex-col gap-6"><Skeleton className="h-10 w-2/3" /><Skeleton className="h-40 w-full" /><Skeleton className="h-28 w-full" /></div>}</div><Separator /><DrawerFooter className="flex-row justify-end p-4 sm:px-6"><Button variant="outline" onClick={close}>Schließen</Button></DrawerFooter></>}
+        : loaded ? <DocumentEditor key={`${loaded.owner.tenantId}:${loaded.owner.userId}:${loaded.owner.sessionId}:${documentId ?? "new"}:${loaded.document?.updated_at ?? ""}:${revision}`} initial={loaded.document} owner={loaded.owner} initialView={initialView} onGuard={setGuard} onClose={close} onBook={onBook && ((document) => { setOpen(false); onBook(document, loaded.owner) })} onSaved={(message, stepped, stay) => { if (!stay) setOpen(false); onSaved(message); if (stepped) onClosed() }} onDeleted={(message) => { deleted.current = true; setOpen(false); onSaved(message, documentId) }} />
+          : <><div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4 sm:p-6">{error ? <Alert variant="destructive"><AlertTitle>Beleg nicht geladen</AlertTitle><AlertDescription>{error}<Button type="button" variant="outline" onClick={() => { setWork(openWork(owner)); setRevision((value) => value + 1) }}>Erneut laden</Button></AlertDescription></Alert> : <div role="status" aria-label="Beleg wird geladen" className="flex flex-col gap-6"><Skeleton className="h-10 w-2/3" /><Skeleton className="h-40 w-full" /><Skeleton className="h-28 w-full" /></div>}</div><Separator /><DrawerFooter className="flex-row justify-end p-4 sm:px-6"><Button variant="outline" onClick={close}>Schließen</Button></DrawerFooter></>}
       <AlertDialog open={discard} onOpenChange={setDiscard}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{guard.uncertain ? "Ungeklärten Auftrag schließen?" : "Änderungen verwerfen?"}</AlertDialogTitle><AlertDialogDescription>{guard.uncertain ? "Der Auftrag ist vielleicht schon gespeichert. Er bleibt in diesem Browser gesperrt, bis du den gespeicherten Stand geprüft hast." : "Deine Eingaben gehen verloren. Gespeicherte Belege bleiben unverändert."}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Weiter bearbeiten</AlertDialogCancel><AlertDialogAction variant="destructive" onClick={() => { setDiscard(false); setOpen(false) }}>{guard.uncertain ? "Trotzdem schließen" : "Verwerfen"}</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
     </DrawerContent>
   </Drawer>
 }
-function DocumentEditor({ initial, owner, initialView, onGuard, onClose, onSaved, onDeleted }: {
-  initial?: DocumentRecord; owner: DocumentOwner; initialView: DocumentView; onGuard: (guard: Guard) => void; onClose: () => void; onSaved: (message: string) => void; onDeleted: (message: string) => void
+function DocumentEditor({ initial, owner, initialView, onGuard, onClose, onSaved, onDeleted, onBook }: {
+  initial?: DocumentRecord; owner: DocumentOwner; initialView: DocumentView; onGuard: (guard: Guard) => void; onClose: () => void; onSaved: (message: string, stepped: boolean, stay?: boolean) => void; onDeleted: (message: string) => void; onBook?: (document: DocumentRecord) => void
 }) {
   const bankSource = initial?.kind === "bank_source"
   const archived = initial?.archived === true
   const [view, setView] = useState<DocumentView>(() => !initial || pendingDocumentDelete(owner) || ((bankSource || archived) && initialView === "link") ? "data" : initialView)
+  const [uploaded, setUploaded] = useState<DocumentRecord | null>(null)
   const [file, setFile] = useState<File | null>(null)
   const [fileVersion, setFileVersion] = useState(0)
   const [date, setDate] = useState(initial?.date ?? "")
@@ -107,21 +112,23 @@ function DocumentEditor({ initial, owner, initialView, onGuard, onClose, onSaved
   const [issues, setIssues] = useState<{ file?: string; date?: string; counterparty?: string; amount?: string; currency?: string }>({})
   const action = useRef<AbortController | null>(null)
   const input = useRef<HTMLInputElement>(null)
+  const { aside, start, done, failed, active, gone } = useAhead()
   const downloads = useRef(new Map<string, ReturnType<typeof setTimeout>>())
   // Initialwerte normalisiert vergleichen (null und "" gelten gleich), sonst wirkt ein frisch geöffneter Beleg geändert.
   const amountCents = parseDocumentAmount(amount)
   const savedCents = current ? documentAmountCents(current) : null
   const amountChanged = amountCents !== savedCents || (amountCents !== null && currency !== (current?.currency ?? "EUR"))
   const fieldsDirty = current ? counterparty.trim() !== (current.counterparty ?? "") || amountChanged : !!counterparty.trim() || !!amount.trim()
-  const dirty = current ? info !== (current.info ?? "") || fieldsDirty : !!file || !!date || !!info || fieldsDirty
+  const dirty = uploaded ? false : current ? info !== (current.info ?? "") || fieldsDirty : !!file || !!date || !!info || fieldsDirty
   const currencies = [...new Set([...DOCUMENT_CURRENCIES, ...(current?.currency ? [current.currency] : [])])].map((value) => ({ value, label: value }))
   const actionBusy = busy || deletion.busy
   const locked = actionBusy || !!pending || deletion.uncertain || archived
-  useEffect(() => { onGuard({ dirty, busy: actionBusy, uncertain: !!pending || deletion.uncertain }) }, [dirty, actionBusy, pending, deletion.uncertain, onGuard])
+  const book = onBook && current && !locked && documentReadyToBook(current) ? () => onBook(current) : undefined
+  useEffect(() => { onGuard({ dirty, busy: actionBusy, uncertain: !!pending || deletion.uncertain, aside }) }, [dirty, actionBusy, pending, deletion.uncertain, aside, onGuard])
   useEffect(() => {
     const urls = downloads.current
-    return () => { action.current?.abort(); for (const [url, timer] of urls) { clearTimeout(timer); URL.revokeObjectURL(url) } }
-  }, [])
+    return () => { if (!active()) action.current?.abort(); for (const [url, timer] of urls) { clearTimeout(timer); URL.revokeObjectURL(url) } }
+  }, [active])
   async function download() {
     if (!initial || action.current) return
     const controller = new AbortController()
@@ -156,16 +163,24 @@ function DocumentEditor({ initial, owner, initialView, onGuard, onClose, onSaved
     setFileVersion((value) => value + 1)
     setError(null)
   }
-  async function run(work: (signal: AbortSignal) => Promise<DocumentRecord>, message: string | ((document: DocumentRecord) => string)) {
+  async function run(work: (signal: AbortSignal) => Promise<DocumentRecord>, message: string | ((document: DocumentRecord) => string), changes?: Ahead[]) {
     if (action.current) return
     const controller = new AbortController()
     action.current = controller
     setBusy(true)
     setError(null)
+    if (changes) start(controller, changes)
     try {
       const saved = await work(AbortSignal.any([controller.signal, AbortSignal.timeout(60000)]))
-      if (!controller.signal.aborted) { setPending(null); onSaved(typeof message === "function" ? message(saved) : message) }
+      if (!controller.signal.aborted) {
+        done(); setPending(null)
+        // A new receipt that looks like another one stays open to show both.
+        const twin = !initial && !!saved.duplicates?.length
+        if (twin) setUploaded(saved)
+        onSaved(typeof message === "function" ? message(saved) : message, !!changes && !gone(), twin)
+      }
     } catch (error) {
+      failed(documentError(error))
       if (!controller.signal.aborted) {
         const field = documentErrorField(error)
         if (field && view !== "link") setIssues((current) => ({ ...current, [field]: documentError(error) }))
@@ -194,6 +209,14 @@ function DocumentEditor({ initial, owner, initialView, onGuard, onClose, onSaved
     }
     return changes
   }
+  /** The document with what is typed. */
+  function edited(doc: DocumentRecord): DocumentRecord {
+    const changes = changedFields()
+    return {
+      ...doc, info, ...(changes.counterparty === undefined ? {} : { counterparty: changes.counterparty }),
+      ...(changes.total_amount_eur === undefined ? {} : { total_amount_eur: changes.total_amount_eur, total_amount: amountCents == null ? null : amountCents * 100, currency: changes.currency ?? null }),
+    }
+  }
   function save() {
     if (locked) return
     const found = fieldIssues()
@@ -210,18 +233,22 @@ function DocumentEditor({ initial, owner, initialView, onGuard, onClose, onSaved
           let base = current
           if (withInfo) { base = await updateDocument(current, edit, owner, signal); setCurrent(base) }
           return linkDocument(base, selected.id, owner, signal)
-        }, withInfo ? "Angaben gespeichert und Beleg verknüpft" : "Beleg verknüpft")
+        }, withInfo ? "Angaben gespeichert und Beleg verknüpft" : "Beleg verknüpft", [
+          ...(withInfo ? [documentAhead(owner, current.id, edited)] : []),
+          linkAhead(owner, current.id, { type: "booking", booking_type: selected.type, id: selected.id, number: selected.document_number, date: selected.booking_date, label: selected.notes }),
+          ...(selected.type === "bank" ? [bankDocumentAhead(owner, selected.id, current)] : []),
+        ])
       }
       return
     }
     if (current) {
-      if (dirty) { const edit = { info, ...changedFields() }; void run((signal) => updateDocument(current, edit, owner, signal), "Angaben gespeichert") }
+      if (dirty) { const edit = { info, ...changedFields() }; void run((signal) => updateDocument(current, edit, owner, signal), "Angaben gespeichert", [documentAhead(owner, current.id, edited)]) }
     } else {
       const next = { file: !file ? "Bitte eine Originaldatei auswählen." : documentFileIssue(file) ?? undefined, date: !isDocumentDate(date) ? "Bitte das tatsächliche Belegdatum angeben." : undefined }
       setIssues(next)
       if (next.file || next.date || !file) { setView("data"); return }
       const fields: Partial<DocumentFields> = { counterparty, total_amount_eur: documentAmountWire(amountCents ?? null), currency }
-      void run((signal) => createDocument(file, date, info, owner, signal, fields), (saved) => saved.number ? `Beleg ${saved.number} hochgeladen` : "Beleg hochgeladen")
+      void run((signal) => createDocument(file, date, info, owner, signal, fields), (saved) => saved.number ? `Beleg ${shortReceiptNumber(saved.number)} hochgeladen` : "Beleg hochgeladen")
     }
   }
   function clearFile() {
@@ -241,6 +268,7 @@ function DocumentEditor({ initial, owner, initialView, onGuard, onClose, onSaved
       <Field data-invalid={!!issues.amount}><FieldLabel htmlFor="document-amount">Betrag (brutto)</FieldLabel><Input id="document-amount" inputMode="decimal" autoComplete="off" className="tabular-nums" value={amount} disabled={locked} aria-invalid={!!issues.amount} aria-describedby={issues.amount ? "document-amount-error" : undefined} placeholder="0,00" onChange={(event) => { setAmount(event.target.value); setIssues((current) => ({ ...current, amount: undefined, currency: undefined })) }} onBlur={() => { if (parseDocumentAmount(amount) === undefined) setIssues((current) => ({ ...current, amount: "Bitte so eingeben: 1.234,56" })) }} />{issues.amount && <FieldError id="document-amount-error">{issues.amount}</FieldError>}</Field>
       <Field data-invalid={!!issues.currency}><FieldLabel htmlFor="document-currency">Währung</FieldLabel><Select items={currencies} value={currency} disabled={locked} onValueChange={(next) => { if (typeof next === "string") { setCurrency(next); setIssues((current) => ({ ...current, currency: undefined })) } }}><SelectTrigger id="document-currency" className="w-full min-w-0" aria-invalid={!!issues.currency}><SelectValue /></SelectTrigger><SelectContent alignItemWithTrigger={false}><SelectGroup>{currencies.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectGroup></SelectContent></Select>{issues.currency && <FieldError>{issues.currency}</FieldError>}</Field>
   </div>
+  const twins = !bankSource && !archived && <RelatedHints owner={owner} issues={(current ?? initial)?.duplicates} />
   const createFields = <FieldGroup>
     <DocumentFileField id="document-file" file={file} issue={issues.file} disabled={locked} inputRef={input} onChoose={choose} onClear={clearFile} />
     <Field data-invalid={!!issues.date}><FieldLabel htmlFor="document-date">Belegdatum</FieldLabel><Input id="document-date" type="date" className="sm:max-w-xs" required disabled={locked} value={date} aria-invalid={!!issues.date} aria-describedby={issues.date ? "document-date-error" : "document-date-help"} onChange={(event) => { setDate(event.target.value); setIssues((current) => ({ ...current, date: undefined })) }} />{issues.date ? <FieldError id="document-date-error">{issues.date}</FieldError> : <FieldDescription id="document-date-help">Datum auf dem Beleg. Die Belegnummer vergibt OpenFibu beim Speichern.</FieldDescription>}</Field>
@@ -249,6 +277,7 @@ function DocumentEditor({ initial, owner, initialView, onGuard, onClose, onSaved
     {file && <div className="flex min-h-96 flex-col overflow-hidden rounded-lg border"><DocumentPreview key={fileVersion} file={file} owner={owner} /></div>}
   </FieldGroup>
   const dataFields = initial && <div className="flex flex-col gap-6">
+    {twins}
     <dl className="grid gap-4 text-sm sm:grid-cols-3">
       {!bankSource && <div className="flex flex-col gap-1"><dt className="text-muted-foreground">Belegnummer</dt><dd className="break-all font-medium">{initial.number || "Ohne Nummer"}</dd></div>}
       <div className="flex flex-col gap-1"><dt className="text-muted-foreground">{bankSource ? "Nachweisdatum" : "Belegdatum"}</dt><dd>{documentDate(initial.date)}</dd></div>
@@ -257,16 +286,23 @@ function DocumentEditor({ initial, owner, initialView, onGuard, onClose, onSaved
     {(archived || bankSource) && <div className="flex flex-wrap gap-2">{archived && <Badge variant="outline">Archiviert</Badge>}{bankSource && <Badge variant="outline">Bankimport-Nachweis, keine Rechnung</Badge>}</div>}
     <FieldGroup>{structuredFields}{infoField}</FieldGroup>
     <Separator />
-    <DocumentLinks document={initial} onLink={!bankSource && !archived && hasDocumentOriginal(initial) && !locked ? () => setView("link") : undefined} />
+    <DocumentLinks document={initial} onLink={!bankSource && !archived && hasDocumentOriginal(initial) && !locked ? () => setView("link") : undefined} onBook={book} unsaved={dirty} />
     {!bankSource && !archived && !hasDocumentOriginal(initial) && <p className="text-xs text-muted-foreground">Ohne Originaldatei ist keine neue Verknüpfung möglich.</p>}
     {bankSource && <Collapsible>
       <CollapsibleTrigger render={<Button type="button" variant="ghost" size="sm" className="group/trigger -ml-2.5 w-fit" />}><ChevronRightIcon data-icon="inline-start" className="transition-transform group-data-[panel-open]/trigger:rotate-90" />Technische Angaben</CollapsibleTrigger>
       <CollapsibleContent><dl className="grid gap-3 pt-2 text-xs text-muted-foreground"><div className="flex flex-col gap-0.5"><dt>Nachweiskennung</dt><dd className="break-all font-mono">{initial.number}</dd></div><div className="flex flex-col gap-0.5"><dt>Dateiname</dt><dd className="break-all font-mono">{initial.filename || "Keine Datei"}</dd></div></dl></CollapsibleContent>
     </Collapsible>}
   </div>
+  if (uploaded) return <>
+    <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4 sm:p-6">
+      <p className="text-sm">Der Beleg ist als {shortReceiptNumber(uploaded.number) || uploaded.filename} gespeichert. Ist es derselbe wie unten, lösche einen von beiden.</p>
+      <RelatedHints owner={owner} issues={uploaded.duplicates} />
+    </div>
+    <Separator /><DrawerFooter className="flex-row justify-end p-4 sm:px-6"><Button type="button" onClick={onClose}>Fertig</Button></DrawerFooter>
+  </>
   return <form className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" noValidate onSubmit={(event) => { event.preventDefault(); save() }}>
     {!initial ? <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4 sm:p-6">{feedback}{createFields}</div>
-      : view === "link" && !bankSource && !archived ? <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4 sm:p-6">{feedback}{dirty && <p className="text-sm text-muted-foreground">Deine geänderten Angaben werden beim Verknüpfen mitgespeichert.</p>}<DocumentLinking document={current ?? initial} owner={owner} selected={selected} onSelect={setSelected} disabled={locked} /></div>
+      : view === "link" && !bankSource && !archived ? <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4 sm:p-6">{feedback}{dirty && <p className="text-sm text-muted-foreground">Deine geänderten Angaben werden beim Verknüpfen mitgespeichert.</p>}<DocumentLinking document={current ?? initial} owner={owner} selected={selected} onSelect={setSelected} onBook={dirty ? undefined : book} disabled={locked} /></div>
         : <PillTabs value={view} onValueChange={(value) => { if (!actionBusy && (value === "data" || value === "preview")) setView(value) }} className="min-h-0 flex-1 gap-0 overflow-hidden">
           <div className="flex shrink-0 px-4 pb-4 sm:px-6"><PillTabsList aria-label={bankSource ? "Nachweisansicht" : "Belegansicht"}><PillTabsTrigger value="data" disabled={actionBusy}>Angaben</PillTabsTrigger><PillTabsTrigger value="preview" disabled={actionBusy}>Vorschau</PillTabsTrigger></PillTabsList></div>
           <Separator />
@@ -281,6 +317,7 @@ function DocumentEditor({ initial, owner, initialView, onGuard, onClose, onSaved
       {initial && hasDocumentOriginal(initial) && view !== "link" && <Button type="button" variant="outline" disabled={actionBusy || deletion.uncertain} onClick={() => void download()}><DownloadIcon data-icon="inline-start" />Herunterladen</Button>}
       {initial && !bankSource && !archived && view === "preview" && <Button type="button" variant="outline" disabled={locked || !hasDocumentOriginal(initial)} onClick={() => setView("link")}><LinkIcon data-icon="inline-start" />Verknüpfen</Button>}
       <Button type="button" variant="outline" disabled={actionBusy} onClick={onClose}>{dirty ? "Abbrechen" : "Schließen"}</Button>
+      {book && !dirty && view !== "link" && <Button type="button" className="sm:hidden" onClick={book}><BookOpenIcon data-icon="inline-start" />Buchen</Button>}
       {!archived && (!initial || dirty || busy || view === "link") && <Button type="submit" disabled={locked || (view === "link" ? !selected || !initial || !hasDocumentOriginal(initial) : !!initial && !dirty)}>{busy ? <Spinner data-icon="inline-start" /> : view === "link" ? <LinkIcon data-icon="inline-start" /> : null}{busy ? "Wird gespeichert …" : view === "link" ? "Verknüpfen" : initial ? "Angaben speichern" : "Beleg hochladen"}</Button>}
     </DrawerFooter>
   </form>

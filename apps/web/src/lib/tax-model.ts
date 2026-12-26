@@ -17,7 +17,7 @@ export type TaxFields = {
   posting_kind: string
 }
 export type TaxCaseSupport = { capture: boolean; posting: boolean; correction: boolean; ustva: boolean; datev: boolean }
-export type TaxSubcase = { id: string; label: string; required_fields?: string[]; support?: TaxCaseSupport; blocking_reason?: string | null }
+export type TaxSubcase = { id: string; label: string; required_fields?: string[]; support?: TaxCaseSupport; blocking_reason?: string | null; context_defaults?: Record<string, string>; offered?: boolean }
 export type TaxCase = {
   id: string
   label: string
@@ -31,6 +31,8 @@ export type TaxCase = {
   blocking_reason: string | null
   /** Suggested values for required context fields; never sent unless chosen. */
   context_defaults?: Record<string, string>
+  /** false: does not fit the legal form; only shown where already stored. */
+  offered?: boolean
 }
 export type TaxCaseCatalog = { model_version: "datev-v1"; cases: TaxCase[] }
 export const taxSupportLabels: Record<keyof TaxCaseSupport, string> = {
@@ -104,18 +106,19 @@ function validSupport(value: unknown): value is TaxCaseSupport {
   return taxRecord(value) && Object.keys(taxSupportLabels).every((key) => typeof value[key] === "boolean")
 }
 export function parseTaxCaseCatalog(value: unknown): TaxCaseCatalog | null {
+  const defaults = (v: unknown) => v === undefined || (taxRecord(v) && Object.values(v).every((text) => typeof text === "string"))
   const textArray = (v: unknown) => Array.isArray(v) && v.every((item) => typeof item === "string")
   if (!taxRecord(value) || value.model_version !== "datev-v1" || !Array.isArray(value.cases) || !value.cases.length) return null
   for (const item of value.cases) {
     if (!taxRecord(item) || typeof item.id !== "string" || !item.id || typeof item.label !== "string" || !item.label
       || !["transaction", "correction"].includes(String(item.kind)) || !Array.isArray(item.subcases)
       || item.subcases.some((subcase) => !taxRecord(subcase) || typeof subcase.id !== "string" || !subcase.id || typeof subcase.label !== "string"
-        || (subcase.required_fields !== undefined && !textArray(subcase.required_fields)) || (subcase.support !== undefined && !validSupport(subcase.support)) || (subcase.blocking_reason !== undefined && !nullableText(subcase.blocking_reason)))
+        || (subcase.required_fields !== undefined && !textArray(subcase.required_fields)) || (subcase.support !== undefined && !validSupport(subcase.support)) || (subcase.blocking_reason !== undefined && !nullableText(subcase.blocking_reason)) || !defaults(subcase.context_defaults))
       || new Set(item.subcases.map((subcase) => subcase.id)).size !== item.subcases.length
       || !Array.isArray(item.allowed_rates) || item.allowed_rates.some((rate) => typeof rate !== "number" || !Number.isFinite(rate))
       || (item.rate_statuses !== undefined && (!Array.isArray(item.rate_statuses) || item.rate_statuses.some((status) => typeof status !== "string" || !Object.hasOwn(taxRateStatusLabels, status))))
       || !textArray(item.input_tax_deductions) || !textArray(item.required_fields) || !validSupport(item.support) || !nullableText(item.blocking_reason)
-      || (item.context_defaults !== undefined && (!taxRecord(item.context_defaults) || Object.values(item.context_defaults).some((v) => typeof v !== "string")))) return null
+      || !defaults(item.context_defaults)) return null
   }
   if (new Set(value.cases.map((item) => item.id)).size !== value.cases.length) return null
   return value as TaxCaseCatalog
@@ -128,6 +131,7 @@ export function taxCategoryText(category: string | null | undefined, catalog: Ta
 export const taxModelIssueLabels: Record<string, string> = {
   tax_case_unknown: "Der Steuerfall ist noch ungeklärt. Im Ursprungsablauf ausdrücklich zuordnen.",
   tax_rate_unknown: "Der Steuersatz ist noch ungeklärt. Nicht als Nullsteuersatz verwenden.",
+  euer_payable_payment: "Die Zahlung steht auf einem Konto für Forderungen oder Verbindlichkeiten. Die Einnahme oder Ausgabe dazu fehlt in der EÜR. Storniere beide Buchungen und buche die Zahlung direkt auf das Konto der Einnahme oder Ausgabe.",
   input_tax_deduction_unknown: "Die Vorsteuerbehandlung ist noch ungeklärt.",
   input_tax_apportionment_evidence_required: "Für die Aufteilung fehlen bestätigter Anteil, Berechnungsgrundlage oder Begründung.",
   input_tax_deduction_percent_mismatch: "Der bestätigte Vorsteueranteil passt nicht zur gewählten Abzugsbehandlung.",
@@ -150,8 +154,15 @@ export const taxModelIssueLabels: Record<string, string> = {
   payment_balance_pair_required: "Für die reine Zahlung fehlt das passende Bestandskontenpaar.",
   invalid_exchange_difference: "Die realisierte Kursdifferenz braucht eine manuelle EUR-Buchung im SKR04: Verlust 6880 oder Gewinn 4840 gegen Bank, Geldtransit, Verrechnung, Personenkonto oder 3300, ohne Umsatzsteuer.",
   exchange_difference_reversal_reference_required: "Eine negative Kursdifferenz braucht den belegten Stornobezug.",
+  invalid_exempt_income: "Zinsen oder Miete ohne Umsatzsteuer: Geldkonto an 7100 bis 7139 (Zinsen) oder 4860 bis 4869 (Miete). Einbehaltene Steuer: 7630 oder 7633 an 7100.",
+  exempt_income_legal_basis_mismatch: "Die Rechtsgrundlage passt nicht: Zinsen § 4 Nr. 8 UStG, Miete § 4 Nr. 12 UStG.",
+  exempt_income_reversal_reference_required: "Ein negativer Betrag braucht den belegten Stornobezug.",
   invalid_shareholder_clearing: "Die Gesellschafter-Verrechnung braucht eine manuelle EUR-Buchung im SKR04 zwischen 3510 und 1307, ohne Umsatzsteuer. Bankzahlungen sind reine Zahlungen.",
   shareholder_clearing_reversal_reference_required: "Eine negative Gesellschafter-Verrechnung braucht den belegten Stornobezug.",
+  invalid_capital_booking: "Die Konten passen nicht zur Einlage, Entnahme oder Ergebnisverwendung. Kapitalkonto und Geldkonto prüfen, ohne Umsatzsteuer.",
+  capital_reversal_reference_required: "Ein negativer Betrag braucht den belegten Stornobezug. Ein Nullbetrag ist kein Vorgang.",
+  invalid_closing_entry: "Die Konten passen nicht zu einer Abschlussbuchung. Rückstellung, Abgrenzung oder Rücklage prüfen, ohne Bank- und Personenkonten.",
+  closing_entry_reversal_reference_required: "Ein negativer Betrag braucht den belegten Stornobezug. Ein Nullbetrag ist keine Abschlussbuchung.",
   invalid_other_non_exchange: "Der sonstige nicht steuerbare Vorgang braucht eine manuelle EUR-Buchung im SKR04: Bank, Geldtransit, Verrechnung oder Personenkonto an 4830, 4835, 4837, 4839 oder 4970, beziehungsweise 6300 an eines dieser Konten, ohne Umsatzsteuer.",
   other_non_exchange_reason_required: "Die Begründung, warum kein Leistungsaustausch vorliegt, fehlt.",
   other_non_exchange_reason_too_short: "Die Begründung ist zu kurz (mindestens 10 Zeichen).",

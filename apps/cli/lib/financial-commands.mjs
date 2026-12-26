@@ -1,11 +1,11 @@
 import { connect, request, UsageError } from './client.mjs';
 import { booleanFlag, integerFlag, jsonFlag } from './fields.mjs';
 
-export const CLOSING_HELP = `openfibu closing: Vorbereitung, kein fertiger HGB-Abschluss
+export const CLOSING_HELP = `openfibu closing: festgehaltene Stände. Mit passender Unternehmensform enthält ein Stand den geführten Abschluss (artifact_type annual-close), sonst ist er eine Vorbereitung und kein fertiger HGB-Abschluss
   closings | closing list [--year YYYY --page 1 --limit 25 --archived true]
   closing show|get <id>
   closing rm <id>   Vorbereitung aus aktiver Liste entfernen, Akte bleibt im Archiv
-  closing add|package --year YYYY --reason <grund> [--replaces-id <uuid>]
+  closing add|package --year YYYY [--ends-on YYYY-MM-DD] --reason <grund> [--replaces-id <uuid>]
       [--decisions '[{"kind":"opening","document_id":"<uuid>","note":"Prüfung","amount":10000}]']
   Entscheidungen: fiscal_basis, opening, carryforward, result, reserve, notes,
       tax_reconciliation, reconciliations. amount sind sichere ganzzahlige
@@ -228,7 +228,17 @@ export const EU_REVERSE_CHARGE_HELP = `EU-Reverse-Charge (sonstige B2B-Leistung,
   nicht als XRechnung. Buchung: 10000 an 4336 im Steuerfall eu-b2b-service mit der USt-IdNr.
   des Empfängers; Kz 21 und ZM im Leistungszeitraum (Soll und Ist). Zahlungen vor dem
   Leistungsende sind gesperrt (prepayment_requires_separate_workflow). Storno, Gutschrift
-  und Rückzahlung sind noch nicht freigegeben (eu_reverse_charge_correction_unsupported).`;
+  und Rückzahlung sind noch nicht freigegeben (eu_reverse_charge_correction_unsupported).
+
+Kleinunternehmer (§ 19 UStG): Steht das Firmenprofil am Leistungstag auf Kleinunternehmer, legt
+  invoice add den Entwurf mit document_settings.tax_regime small_business an; alle Positionen
+  0 Prozent, die Rechnung trägt den Hinweis auf die Steuerbefreiung. Ausstellen als ZUGFeRD, XRechnung
+  oder PDF (--business-case domestic-standard --recipient-consent true), auch über 250 EUR und nach 2026.
+  Kunde im Ausland: nur, wenn der Ort der Leistung Deutschland ist. Im Entwurf ausdrücklich angeben:
+  document_settings.place_of_supply domestic (sonst small_business_invoice_requirements). Dienstleistungen
+  an Unternehmen im Ausland gehören nicht dazu (§ 3a Abs. 2 UStG, small_business_abroad_unsupported).
+  Nur EUR, keine Monatsleistungen. Buchung 10000 an 4185. Storno
+  einer unbezahlten Rechnung geht, Rückzahlung noch nicht (small_business_refund_unsupported).`;
 
 export const INVOICE_ZUGFERD_HELP = `ZUGFeRD im bestehenden Rechnungsweg:
   invoice finalize <invoice-id> --format zugferd
@@ -428,7 +438,7 @@ ${TAX_SUPPLEMENT_DRAFT_HELP}`;
 
 // Frozen producers: closings/contract.md, invoices/refund-contract.md,
 // assets/disposal-contract.md. No client accounting or authority inference.
-const createClosing = { method: 'POST', path: '/v1/closings', fields: ['year', 'reason', 'replaces-id', 'decisions'], required: ['year', 'reason'], integers: ['year'], contract: 'closing-create' };
+const createClosing = { method: 'POST', path: '/v1/closings', fields: ['year', 'ends-on', 'reason', 'replaces-id', 'decisions'], required: ['year', 'reason'], integers: ['year'], contract: 'closing-create' };
 const listClosings = { path: '/v1/closings', query: ['page', 'limit', 'year', 'archived'], contract: 'closing-list' };
 const getClosing = { path: '/v1/closings/:id', contract: 'closing-read' };
 const calculateClosing = { path: '', query: ['year'], required: ['year'], contract: 'closing-calculate' };
@@ -436,6 +446,16 @@ const taxSupplementFields = ['kind', 'value', 'reason', 'number-assignment-confi
 const taxSupplementRead = { tokenScopes: ['read'] };
 const taxSupplementWrite = { role: 'owner', tokenScopes: ['write', 'admin'] };
 const taxSupplementDraftParams = { draftId: 'draft-id' };
+/** A frozen closing in a few lines; --json keeps the whole snapshot. */
+export function closingText(d) {
+  const open = d.snapshot?.blocking_issues ?? [];
+  return [
+    `Jahresabschluss ${d.year}, Version ${d.version} [${d.status}] ${d.id}`,
+    `Festgehalten am ${String(d.created_at).slice(0, 10)}: ${d.reason}`,
+    ...(open.length ? ['Noch offen in diesem Stand:', ...open.map((i) => `  - ${i.action ?? i.message ?? i.code}`)] : ['Keine offenen Punkte.']),
+    `Nächster Schritt: openfibu closing year --year ${d.year}. Alle Angaben: openfibu closing show ${d.id} --json`,
+  ].join('\n');
+}
 export const FINANCIAL_ROUTES = {
   'invoice tax-supplement draft list': { path: '/v1/invoices/:id/tax-supplements/drafts', contract: 'tax-supplement-draft-read', permissions: taxSupplementRead },
   'invoice tax-supplement draft add': { method: 'POST', path: '/v1/invoices/:id/tax-supplements/drafts', fields: taxSupplementFields, required: taxSupplementFields, booleans: ['number-assignment-confirmed'], contract: 'tax-supplement-draft-create', permissions: taxSupplementWrite },
@@ -729,7 +749,10 @@ export function validateFinancial(spec, args, body) {
     if (args.kind === 'internal_exception' && body.no_input_vat !== true) throw new UsageError('Interne Ausnahme verlangt --no-input-vat true und ein geprüftes Original');
   }
   if (args.reference !== undefined) text(args.reference, 'reference', spec.contract === 'closing-event' ? 200 : 256);
-  if (spec.contract === 'closing-create') body.decisions = decisions(args.decisions);
+  if (spec.contract === 'closing-create') {
+    body.decisions = decisions(args.decisions);
+    if (args['ends-on'] !== undefined) dateFlag(args['ends-on'], 'ends-on');
+  }
   if (spec.contract === 'closing-event') choice(args.type, 'type', ['approved_preparation', 'rejected']);
   if (spec.contract === 'closing-original') uuid(args['document-id'], 'document-id');
   if (spec.contract === 'correction') {

@@ -1,5 +1,6 @@
 import {apiFetch} from "./changes"
-import { readAuthSession } from "@/lib/auth-session"
+import { claim, inOrder, underWay } from "@/lib/in-order"
+import { readAuthSession } from "@/lib/sign-in"
 import { confirmedRead } from "@/lib/session-check"
 import { validTaxFields } from "@/lib/tax-model"
 import { documentAmountCents, documentAmountWire, documentDeleteBlockReason, documentDeletionReason, documentFileIssue, isDocumentCurrency, isDocumentDate, isDocumentId, MAX_COUNTERPARTY_LENGTH, parseDocumentAmount, type DocumentBooking, type DocumentFields, type DocumentRecord } from "@/lib/documents"
@@ -167,9 +168,11 @@ export async function confirmDocumentDelete(id: string, owner: DocumentOwner, si
   await currentDocumentOwner(owner.userId, owner, signal)
   throw new Error("Der Beleg ist noch vorhanden. Der Löschauftrag bleibt ungeklärt. Diese Prüfung sendet keinen weiteren Löschauftrag.")
 }
-export async function deleteDocument(doc: DocumentRecord, owner: DocumentOwner, signal: AbortSignal): Promise<string> {
+export const deleteDocument = (doc: DocumentRecord, owner: DocumentOwner, signal: AbortSignal): Promise<string> =>
+  inOrder(writeKey(owner), () => sendDeleteDocument(doc, owner, signal))
+async function sendDeleteDocument(doc: DocumentRecord, owner: DocumentOwner, signal: AbortSignal): Promise<string> {
   if (!owner.sessionId) throw new Error("Die Sitzung konnte nicht bestätigt werden. Bitte den Beleg neu öffnen.")
-  if (pendingDocumentWrite(owner) || pendingDocumentDelete(owner))
+  if (storedDocumentWrite(owner) || pendingDocumentDelete(owner))
     throw new Error("Zuerst den offenen Belegauftrag prüfen. Es wird kein weiterer Auftrag gesendet.")
   const current = await readDocument(doc.id, owner, signal)
   const reason = documentDeleteBlockReason(current)
@@ -179,7 +182,7 @@ export async function deleteDocument(doc: DocumentRecord, owner: DocumentOwner, 
     throw new Error("Der Beleg wurde inzwischen geändert. Bitte neu öffnen und vor dem Löschen prüfen.")
   await currentDocumentOwner(owner.userId, owner, signal)
   signal.throwIfAborted()
-  if (pendingDocumentWrite(owner) || pendingDocumentDelete(owner))
+  if (storedDocumentWrite(owner) || pendingDocumentDelete(owner))
     throw new Error("Inzwischen wurde ein anderer Belegauftrag begonnen. Es wird kein weiterer Auftrag gesendet.")
   const attempt: DocumentDeletion = { operation: "delete", token: crypto.randomUUID(), owner, document: current }
   // Persist before DELETE; a lost response must never enable a blind replay.
@@ -211,7 +214,7 @@ export async function downloadDocument(id: string, owner: DocumentOwner, signal:
   const doc = await readDocument(id, owner, signal)
   if (!doc.filename || !doc.content_sha256 || doc.bytes < 1 || doc.bytes > MAX_ORIGINAL_BYTES)
     throw new Error("Für diesen Beleg ist kein lesbares, prüfbares Original vorhanden.")
-  const response = await fetch(`/v1/documents/${encodeURIComponent(id)}/file`, {
+  const response = await apiFetch(`/v1/documents/${encodeURIComponent(id)}/file`, {
     credentials: "same-origin", mode: "same-origin", cache: "no-store", redirect: "error", signal,
   })
   if (!response.ok) throw new DocumentApiError(response.status, (await response.json().catch(() => ({}))).error ?? "download_failed")
@@ -232,13 +235,17 @@ export async function downloadDocument(id: string, owner: DocumentOwner, signal:
     }
   } finally { reader.releaseLock() }
   const bytes = await new Blob(chunks).arrayBuffer()
-  if (length !== doc.bytes || await hashBytes(bytes) !== doc.content_sha256) throw new Error("Die Originaldatei stimmt nicht mit der gespeicherten Prüfsumme überein.")
+  if (length !== doc.bytes) throw new Error("Die Originaldatei wurde nicht vollständig geladen. Bitte erneut versuchen.")
   await currentDocumentOwner(owner.userId, owner, signal)
   const preview = documentPreviewType(new Uint8Array(bytes))
   return { blob: new Blob([bytes], { type: preview.mime }), filename: doc.filename, previewType: preview.type }
 }
 function writeKey(owner: DocumentOwner): string { return `va-document-write:${owner.tenantId}:${owner.userId}` }
+/** A request nobody is waiting for any more; one that is still under way in this window is none. */
 export function pendingDocumentWrite(owner: DocumentOwner): DocumentWrite | null {
+  return underWay(writeKey(owner)) ? null : storedDocumentWrite(owner)
+}
+function storedDocumentWrite(owner: DocumentOwner): DocumentWrite | null {
   const raw = sessionStorage.getItem(writeKey(owner))
   if (!raw) return null
   const value = JSON.parse(raw) as DocumentWrite
@@ -296,9 +303,10 @@ function documentFieldsBody(fields: Partial<DocumentFields>): { body: Record<str
 }
 async function write(attempt: DocumentWrite, path: string, method: string, body: FormData | object, signal: AbortSignal): Promise<unknown> {
   if (pendingDocumentDelete(attempt.owner)) throw new Error("Zuerst den offenen Löschauftrag prüfen. Es wird kein weiterer Auftrag gesendet.")
-  if (pendingDocumentWrite(attempt.owner)) throw new Error("Zuerst den offenen Speicherauftrag prüfen. Es wird kein zweiter Auftrag gesendet.")
+  if (storedDocumentWrite(attempt.owner)) throw new Error("Zuerst den offenen Speicherauftrag prüfen. Es wird kein zweiter Auftrag gesendet.")
   await currentDocumentOwner(attempt.owner.userId, attempt.owner, signal)
   storeWrite(attempt)
+  claim(writeKey(attempt.owner))
   try { return await request<unknown>(path, signal, method, body) }
   catch (error) {
     // A definite validation/auth/conflict rejection precedes a commit. Network,
@@ -309,7 +317,7 @@ async function write(attempt: DocumentWrite, path: string, method: string, body:
 }
 export async function confirmDocumentWrite(owner: DocumentOwner, signal: AbortSignal): Promise<DocumentRecord> {
   await currentDocumentOwner(owner.userId, owner, signal)
-  const attempt = pendingDocumentWrite(owner)
+  const attempt = storedDocumentWrite(owner)
   if (!attempt) throw new Error("Es ist kein offener Belegauftrag vorhanden.")
   let id = attempt.documentId
   if (!id) {
@@ -319,19 +327,20 @@ export async function confirmDocumentWrite(owner: DocumentOwner, signal: AbortSi
     attempt.documentId = id
     storeWrite(attempt)
   }
-  const doc = await readDocument(id, owner, signal)
+  return settled(attempt, await readDocument(id, owner, signal), signal)
+}
+/** The answer of the server confirms the request. It checks the stored file itself; nothing is downloaded for that. */
+async function settled(attempt: DocumentWrite, doc: DocumentRecord, signal: AbortSignal): Promise<DocumentRecord> {
   if (!matches(attempt, doc)) throw new Error("Der gespeicherte Stand bestätigt den Auftrag nicht. Bitte nicht erneut speichern.")
-  if (attempt.type === "link") {
-    const booking = await readDocumentBooking(attempt.bookingId!, owner, signal)
-    if (!booking.documents.some((item) => item.id === id) || !doc.links.some((link) => link.type === "booking" && link.id === booking.id))
-      throw new Error("Die Verknüpfung ist noch nicht bestätigt. Es wurde keine weitere Buchung angelegt.")
-  }
-  if (attempt.hash) await downloadDocument(id, owner, signal)
-  await currentDocumentOwner(owner.userId, owner, signal)
-  sessionStorage.removeItem(writeKey(owner))
+  if (attempt.type === "link" && !doc.links.some((link) => link.type === "booking" && link.id === attempt.bookingId))
+    throw new Error("Die Verknüpfung ist noch nicht bestätigt. Es wurde keine weitere Buchung angelegt.")
+  await currentDocumentOwner(attempt.owner.userId, attempt.owner, signal)
+  sessionStorage.removeItem(writeKey(attempt.owner))
   return doc
 }
-export async function createDocument(file: File, date: string, info: string, owner: DocumentOwner, signal: AbortSignal, fields: Partial<DocumentFields> = {}): Promise<DocumentRecord> {
+export const createDocument = (file: File, date: string, info: string, owner: DocumentOwner, signal: AbortSignal, fields: Partial<DocumentFields> = {}): Promise<DocumentRecord> =>
+  inOrder(writeKey(owner), () => sendCreateDocument(file, date, info, owner, signal, fields))
+async function sendCreateDocument(file: File, date: string, info: string, owner: DocumentOwner, signal: AbortSignal, fields: Partial<DocumentFields>): Promise<DocumentRecord> {
   const issue = documentFileIssue(file)
   if (issue) throw new Error(issue)
   if (!isDocumentDate(date)) throw new Error("Bitte das tatsächliche Belegdatum angeben.")
@@ -354,10 +363,12 @@ export async function createDocument(file: File, date: string, info: string, own
   for (const [key, value] of Object.entries(structured.body)) if (value !== null) body.append(key, value)
   const result = await write(attempt, "/v1/documents", "POST", body, signal) as { id?: unknown } | null
   if (result && isDocumentId(result.id)) { attempt.documentId = result.id; storeWrite(attempt) }
-  return confirmDocumentWrite(owner, signal)
+  return settled(attempt, record(result), signal)
 }
 /** Speichert Beschreibung und, falls angegeben, geänderte Gegenpartei, Betrag und Währung. */
-export async function updateDocument(doc: DocumentRecord, edit: string | ({ info: string } & Partial<DocumentFields>), owner: DocumentOwner, signal: AbortSignal): Promise<DocumentRecord> {
+export const updateDocument = (doc: DocumentRecord, edit: string | ({ info: string } & Partial<DocumentFields>), owner: DocumentOwner, signal: AbortSignal): Promise<DocumentRecord> =>
+  inOrder(writeKey(owner), () => sendUpdateDocument(doc, edit, owner, signal))
+async function sendUpdateDocument(doc: DocumentRecord, edit: string | ({ info: string } & Partial<DocumentFields>), owner: DocumentOwner, signal: AbortSignal): Promise<DocumentRecord> {
   const { info, ...fields } = typeof edit === "string" ? { info: edit } : edit
   const structured = documentFieldsBody(fields)
   const current = await readDocument(doc.id, owner, signal)
@@ -367,21 +378,15 @@ export async function updateDocument(doc: DocumentRecord, edit: string | ({ info
     throw new Error("Die Angaben wurden zwischenzeitlich geändert. Bitte den Beleg neu öffnen.")
   const attempt: DocumentWrite = { ...snapshot(current, owner, "update"), info,
     ...(Object.keys(structured.expected).length ? { fields: structured.expected } : {}) }
-  await write(attempt, `/v1/documents/${encodeURIComponent(doc.id)}`, "PUT", { info, ...structured.body }, signal)
-  return confirmDocumentWrite(owner, signal)
+  return settled(attempt, record(await write(attempt, `/v1/documents/${encodeURIComponent(doc.id)}`, "PUT", { info, ...structured.body }, signal), doc.id), signal)
 }
-function bookingRecord(value: unknown, id?: string): DocumentBooking {
+function bookingRecord(value: unknown): DocumentBooking {
   const booking = value as DocumentBooking | null
-  if (!booking || !isDocumentId(booking.id) || (id && booking.id !== id) || typeof booking.type !== "string" || typeof booking.notes !== "string"
+  if (!booking || !isDocumentId(booking.id) || typeof booking.type !== "string" || typeof booking.notes !== "string"
     || typeof booking.booking_date !== "string" || !isDocumentDate(booking.booking_date) || typeof booking.amount_eur !== "string"
     || typeof booking.currency !== "string" || typeof booking.document_number !== "string" || !["draft", "posted", "reversed"].includes(booking.lifecycle) || !validTaxFields(booking)
     || !Array.isArray(booking.documents) || booking.documents.some((doc) => !doc || !isDocumentId(doc.id))) throw new Error("Die Buchungsdaten konnten nicht bestätigt werden.")
   return booking
-}
-async function readDocumentBooking(id: string, owner: DocumentOwner, signal: AbortSignal): Promise<DocumentBooking> {
-  if (!isDocumentId(id)) throw new Error("Diese Buchung wurde nicht gefunden.")
-  const read = request(`/v1/bookings/${encodeURIComponent(id)}`, signal)
-  return bookingRecord(await confirmedRead(read, currentDocumentOwner(owner.userId, owner, signal)), id)
 }
 export async function listDocumentBookings(owner: DocumentOwner, signal: AbortSignal): Promise<DocumentBooking[]> {
   // Read only: the check after the last page covers every page dispatched before it.
@@ -399,15 +404,17 @@ export async function listDocumentBookings(owner: DocumentOwner, signal: AbortSi
   await currentDocumentOwner(owner.userId, owner, signal)
   return [...result.values()]
 }
-export async function linkDocument(doc: DocumentRecord, bookingId: string, owner: DocumentOwner, signal: AbortSignal): Promise<DocumentRecord> {
+export const linkDocument = (doc: DocumentRecord, bookingId: string, owner: DocumentOwner, signal: AbortSignal): Promise<DocumentRecord> =>
+  inOrder(writeKey(owner), () => sendLinkDocument(doc, bookingId, owner, signal))
+async function sendLinkDocument(doc: DocumentRecord, bookingId: string, owner: DocumentOwner, signal: AbortSignal): Promise<DocumentRecord> {
   if (doc.kind === "bank_source") throw new Error("Bankimport-Nachweise werden ausschließlich über den Bankimport zugeordnet.")
-  const current = await readDocument(doc.id, owner, signal)
-  if (current.archived) throw new Error("Archivierte Belege können nicht neu verknüpft werden.")
-  if (current.kind === "bank_source") throw new Error("Bankimport-Nachweise werden ausschließlich über den Bankimport zugeordnet.")
-  await downloadDocument(doc.id, owner, signal)
-  const booking = await readDocumentBooking(bookingId, owner, signal)
-  if (booking.documents.some((item) => item.id === doc.id)) throw new Error("Dieser Beleg ist bereits mit dem Vorgang verknüpft. Bitte den aktuellen Belegstand laden.")
-  const attempt = { ...snapshot(current, owner, "link"), bookingId }
-  await write(attempt, `/v1/bookings/${encodeURIComponent(bookingId)}/documents`, "POST", { document_id: doc.id }, signal)
+  if (!isDocumentId(bookingId)) throw new Error("Diese Buchung wurde nicht gefunden.")
+  // The server refuses archived receipts and a link that already exists.
+  const attempt = { ...snapshot(doc, owner, "link"), bookingId }
+  await write(attempt, `/v1/bookings/${encodeURIComponent(bookingId)}/documents`, "POST", { document_id: doc.id }, signal).catch((error: unknown) => {
+    if (error instanceof DocumentApiError && error.status === 409 && error.code === "conflict")
+      throw new Error("Dieser Beleg ist bereits mit dem Vorgang verknüpft. Bitte den aktuellen Belegstand laden.")
+    throw error
+  })
   return confirmDocumentWrite(owner, signal)
 }

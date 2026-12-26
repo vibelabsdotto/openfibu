@@ -1,5 +1,17 @@
 import { BadRequestException } from '@nestjs/common';
-import { multiply, roundMinor, taxFromGross, taxFromNet } from '../money';
+import {
+  multiply,
+  roundMinor,
+  taxCentsFromGross,
+  taxFromGross,
+  taxFromNet,
+} from '../money';
+import {
+  CAPITAL_CASES,
+  capitalCase,
+  isOwnerSettlementAccount,
+  PARTNER_REMUNERATION,
+} from './capital-cases';
 
 export const TAX_MODEL_VERSION = 'datev-v1';
 export const TAX_RULE_VERSION = 'datev-v1-2026.1';
@@ -104,6 +116,10 @@ export interface TaxSubcase {
   id: string;
   label: string;
   required_fields?: string[];
+  /** Only where it differs from the case. */
+  support?: TaxCase['support'];
+  /** As on the case, where the value depends on the subcase. */
+  context_defaults?: Record<string, string>;
 }
 export interface TaxCase {
   id: string;
@@ -135,6 +151,10 @@ export interface TaxCase {
   reporting?: { ustva?: string[]; zm?: 'L' | 'D' | 'S' };
 }
 export const EU_PURCHASE_MARGIN_LEGAL_BASIS = '§ 25a Abs. 7 Nr. 2 UStG';
+/** The pair 6300/4830 takes what rounding leaves on another account. */
+export const ROUNDING_DIFFERENCE_SUBCASE = 'rounding-difference';
+/** 5 EUR. More than that is no rounding and needs its own case. */
+export const ROUNDING_DIFFERENCE_LIMIT = 50000;
 /** Minimum length of the stated reason for other-non-exchange. */
 export const OTHER_NON_EXCHANGE_REASON_MIN = 10;
 
@@ -189,6 +209,13 @@ function entry(
   }
   return result;
 }
+const CAPTURE_ONLY: TaxCase['support'] = {
+  capture: true,
+  posting: false,
+  correction: false,
+  ustva: false,
+  datev: false,
+};
 const CORE_SUPPORT: TaxCase['support'] = {
   capture: true,
   posting: true,
@@ -227,6 +254,9 @@ const EU_B2B_SERVICE_RELEASE: Partial<TaxCase> = {
     'DATEV-Kontenrahmen SKR 04: 4336 Erlöse aus im anderen EU-Land steuerpflichtigen sonstigen Leistungen, für die der Leistungsempfänger die Umsatzsteuer schuldet',
   ],
 };
+/** Domestic supply of a small business. Tax-free, no input tax deduction and
+ * not part of the advance return; revenue SKR04 4185 only. */
+export const SMALL_BUSINESS_LEGAL_BASIS = '§ 19 Abs. 1 UStG';
 const incoming = (legalBasis: string): Partial<TaxCase> => ({
   allowed_rates: [7, 19],
   rate_statuses: ['known'],
@@ -302,20 +332,42 @@ export const TAX_CASES: TaxCase[] = [
     'Steuerfreier Umsatz ohne Vorsteuerabzugsrecht',
     {
       subcases: [
-        sub('section-4-nos-8-following', 'Steuerbefreiung nach § 4 Nr. 8 ff.'),
-        sub('section-4-no-12', 'Grundstücksvermietung nach § 4 Nr. 12'),
-        sub(
-          'included-in-total-turnover',
-          'In den Gesamtumsatz einzubeziehender steuerfreier Umsatz',
-        ),
-        sub(
-          'excluded-from-total-turnover',
-          'Nicht in den Gesamtumsatz einzubeziehender steuerfreier Umsatz',
-        ),
+        {
+          ...sub(
+            'section-4-nos-8-following',
+            'Zinsen, Steuerbefreiung nach § 4 Nr. 8',
+          ),
+          context_defaults: { legal_basis: '§ 4 Nr. 8 UStG' },
+        },
+        {
+          ...sub('section-4-no-12', 'Grundstücksvermietung nach § 4 Nr. 12'),
+          context_defaults: { legal_basis: '§ 4 Nr. 12 UStG' },
+        },
+        {
+          ...sub(
+            'included-in-total-turnover',
+            'In den Gesamtumsatz einzubeziehender steuerfreier Umsatz',
+            context('total_turnover_treatment'),
+          ),
+          support: CAPTURE_ONLY,
+        },
+        {
+          ...sub(
+            'excluded-from-total-turnover',
+            'Nicht in den Gesamtumsatz einzubeziehender steuerfreier Umsatz',
+            context('total_turnover_treatment'),
+          ),
+          support: CAPTURE_ONLY,
+        },
       ],
-      required_fields: [
-        'tax_subcase',
-        ...context('legal_basis', 'total_turnover_treatment'),
+      required_fields: ['tax_subcase', ...context('legal_basis')],
+      // Advance return Kz 48.
+      support: CORE_SUPPORT,
+      blocking_reason: null,
+      sources: [
+        SOURCE,
+        'UStG § 4 Nr. 8, Nr. 12',
+        'DATEV-Kontenrahmen SKR 04: 7100 Sonstige Zinsen und ähnliche Erträge, 4860 Grundstückserträge, 7630 Kapitalertragsteuer, 7633 Solidaritätszuschlag darauf',
       ],
     },
   ),
@@ -330,12 +382,21 @@ export const TAX_CASES: TaxCase[] = [
     ],
     required_fields: [
       'tax_subcase',
-      ...context(
-        'legal_basis',
-        'tax_profile_id',
-        'tax_profile_valid_from',
-        'tax_profile_valid_to',
-      ),
+      ...context('legal_basis', 'tax_profile_id', 'tax_profile_valid_from'),
+    ],
+    support: { ...CORE_SUPPORT },
+    blocking_reason: null,
+    context_defaults: { legal_basis: SMALL_BUSINESS_LEGAL_BASIS },
+    field_hints: {
+      'tax_context.tax_profile_id':
+        'id des Unternehmensprofils mit vat_status small_business (GET /v1/company-tax/vat, defaults.sale).',
+      'tax_context.tax_profile_valid_from': 'valid_from dieses Profils.',
+      'tax_context.legal_basis': 'Muss § 19 UStG nennen.',
+    },
+    sources: [
+      SOURCE,
+      'UStG § 19 Abs. 1, UStDV § 34a',
+      'DATEV-Kontenrahmen SKR 04: 4185 Erlöse als Kleinunternehmer nach § 19 Abs. 1 UStG',
     ],
   }),
   entry('eu-supply', 'Innergemeinschaftliche Lieferung', {
@@ -1115,12 +1176,22 @@ export const TAX_CASES: TaxCase[] = [
         ),
         sub(
           'shareholder-clearing',
-          'Verrechnung von Forderung und Verbindlichkeit gegenüber dem Gesellschafter',
+          'Verrechnung mit dem Gesellschafter: Forderung, Verbindlichkeit, Darlehen oder von ihm bezahlte Rechnung',
         ),
+        sub(
+          'closing-entry',
+          'Abschlussbuchung: Steuern, Rückstellung, Abgrenzung oder Rücklage',
+        ),
+        sub(ROUNDING_DIFFERENCE_SUBCASE, 'Rundungsdifferenz bis 5 Euro'),
         sub(
           'other-non-exchange',
           'Sonstiger nicht steuerbarer Vorgang ohne Leistungsaustausch',
           context('reason'),
+        ),
+        ...CAPITAL_CASES.map((c) => sub(c.id, c.label)),
+        sub(
+          'member-contribution',
+          'Mitgliedsbeitrag, Spende, Zuschuss oder Hausgeld ohne Gegenleistung',
         ),
       ],
       required_fields: ['tax_subcase'],
@@ -1144,6 +1215,7 @@ export const TAX_CASES: TaxCase[] = [
           'payroll-accrual',
           'Lohn- und Gehaltsabrechnung (Aufwand an Verbindlichkeit)',
         ),
+        sub(PARTNER_REMUNERATION.id, PARTNER_REMUNERATION.label),
       ],
       required_fields: ['tax_subcase'],
       support: { ...CORE_SUPPORT },
@@ -1303,6 +1375,9 @@ const CONTEXT_ENUMS: Record<string, readonly string[]> = {
   correction_direction: ['increase', 'decrease'],
   asset_type: ['movable', 'immovable', 'other-service', 'other'],
   total_turnover_treatment: ['included', 'excluded'],
+  // Set by the server only (bookings/tax-input): the deductible share of the
+  // VAT is rounded to cents. Bookings without it keep their finer share.
+  deduction_rounding: ['cent'],
 };
 const CONTEXT_TEXT = new Set([
   'legal_basis',
@@ -1599,11 +1674,12 @@ export function isNoVatPurchaseFields(fields: Partial<TaxFields>): boolean {
     fields.input_tax_deduction === 'not-deductible'
   );
 }
-/** Ordinary expense only, not assets, tax accounts or pure exchange differences. */
+/** Ordinary expense or a fixed asset, never tax accounts or pure exchange
+ * differences. */
 function noVatExpensePair(row: TaxCaseRow): boolean {
   return (
     sameFramework(row, '04') &&
-    /^[5-7]\d{3}$/.test(row.coa_number ?? '') &&
+    /^(?:[5-7]\d{3}|0\d{3}|470|500|670)$/.test(row.coa_number ?? '') &&
     !['6880', '6881'].includes(row.coa_number ?? '') &&
     /^(?:[0-3]\d{3}|[1-9]\d{4})$/.test(row.counter_coa_number ?? '') &&
     !['1401', '1406', '1407', '3801', '3806', '3837'].includes(
@@ -1738,20 +1814,66 @@ function bank(number: string | null | undefined, framework: string): boolean {
 }
 /** SKR04 balance accounts settled by a pure bank payment, besides transit,
  * clearing, capital and payables: receivable from and liability to the GmbH
- * shareholder (1307, 3510), payroll liabilities (3720 net pay, 3730 wage and
- * church tax incl. solidarity surcharge, 3740 social security) and VAT
- * prepayments (3820). DATEV-Kontenrahmen SKR 04, Art.-Nr. 11175. The tax
+ * shareholder (1307 to 1309, 3510 to 3518 incl. an own loan account), other
+ * liabilities (3500), taxes and duties (3700), payroll liabilities (3720 net pay, 3730 wage and
+ * church tax incl. solidarity surcharge, 3740 social security), VAT
+ * prepayments (3820), and income taxes against their provision or refund claim
+ * (3035, 3040, 1435, 1450). DATEV-Kontenrahmen SKR 04, Art.-Nr. 11175. The tax
  * effect lies in the booking that created the item, never in its settlement.
  */
 export const SETTLEMENT_ACCOUNTS_SKR04 = [
   '1307',
+  '1435',
+  '1450',
+  '3035',
+  '3040',
+  '3500',
   '3510',
+  '3700',
   '3720',
   '3730',
   '3740',
   '3820',
 ] as const;
 const SETTLEMENT_SKR04 = new Set<string>(SETTLEMENT_ACCOUNTS_SKR04);
+/** Receivables from and debts to the GmbH shareholder, DATEV SKR04: 1307 to
+ * 1309 and 3510 to 3518. 3519 is the distribution of profit. */
+const isShareholderAccount = (number: string | null | undefined): boolean =>
+  /^(?:130[789]|351[0-8])$/.test(number ?? '');
+/** An unpaid supplier bill: 3300 or a creditor's personal account. */
+const isPayable = (number: string | null | undefined): boolean =>
+  /^(?:3300|[7-9]\d{4})$/.test(number ?? '');
+/** Provisions other than income taxes, DATEV SKR04 3070 to 3099. */
+const isOtherProvision = (number: string | null | undefined): boolean =>
+  /^30[7-9]\d$/.test(number ?? '');
+/** Between two accounts of the shareholder, or a bill the shareholder paid. */
+function shareholderClearingPair(row: TaxCaseRow): boolean {
+  const [debit, credit] = [row.coa_number, row.counter_coa_number];
+  return (
+    sameFramework(row, '04') &&
+    debit !== credit &&
+    ((isShareholderAccount(debit) &&
+      (isShareholderAccount(credit) || isPayable(credit))) ||
+      (isPayable(debit) && isShareholderAccount(credit)))
+  );
+}
+/** What rounding leaves on an account goes to 6300 or 4830. Whole cents only
+ * against a balance account other than money; the bank statement is right.
+ * Less than one cent may sit on any account, from times before 0082. */
+function roundingDifferencePair(row: TaxCaseRow): boolean {
+  if (!sameFramework(row, '04')) return false;
+  const [debit, credit] = [row.coa_number ?? '', row.counter_coa_number ?? ''];
+  if (debit === credit) return false;
+  const difference = (n: string) => n === '6300' || n === '4830';
+  const other = difference(debit) ? credit : debit;
+  if (!difference(debit) && !difference(credit)) return false;
+  if (Math.abs(row.amount) < 100) return true;
+  return (
+    Math.abs(row.amount) <= ROUNDING_DIFFERENCE_LIMIT &&
+    /^(?:[0-3]\d{3}|[1-9]\d{4})$/.test(other) &&
+    !/^1[678]\d{2}$/.test(other)
+  );
+}
 /** Only a bank/clearing or bank/personal-account balance pair is a payment.
  * Account numbers/frameworks are supplied by same-tenant DB joins, not a DTO.
  */
@@ -1770,7 +1892,10 @@ function paymentPair(row: TaxCaseRow): boolean {
       bank(number, framework) ||
       (framework === '04'
         ? ['1298', '1360', '1460', '3300'].includes(number) ||
-          SETTLEMENT_SKR04.has(number)
+          SETTLEMENT_SKR04.has(number) ||
+          isShareholderAccount(number) ||
+          isOtherProvision(number) ||
+          isOwnerSettlementAccount(number)
         : ['1360'].includes(number)));
   return (
     (bank(row.coa_number, framework) && counterpart(row.counter_coa_number)) ||
@@ -1809,6 +1934,80 @@ function otherNonExchangePair(row: TaxCaseRow): boolean {
       counterpart(row.coa_number)) ||
     (expense.includes(row.coa_number ?? '') &&
       counterpart(row.counter_coa_number))
+  );
+}
+/** Year-end entries without money and without a supply, DATEV SKR04: income
+ * taxes against provisions or refund claims, provisions against expenses,
+ * deferrals against expenses or revenue (VAT stays with the invoice), and
+ * appropriation of the result against reserves. Never a bank or a personal
+ * account, never revenue against anything but the deferral 3900.
+ */
+const CLOSING_PAIRS_SKR04: ReadonlyArray<
+  readonly [readonly [number, number][], readonly [number, number][]]
+> = [
+  [
+    [[7600, 7649]],
+    [
+      [3020, 3060],
+      [1434, 1435],
+      [1450, 1450],
+    ],
+  ],
+  [[[6000, 6969]], [[3070, 3099]]],
+  // The bill for a provision arrives: it becomes a debt.
+  [
+    [[3070, 3099]],
+    [
+      [3300, 3300],
+      [3500, 3500],
+    ],
+  ],
+  [[[1900, 1940]], [[5000, 6969]]],
+  [[[3900, 3900]], [[4000, 4999]]],
+  [
+    [[7730, 7780]],
+    [
+      [2920, 2928],
+      [2930, 2966],
+    ],
+  ],
+];
+function closingPair(row: TaxCaseRow): boolean {
+  if (!sameFramework(row, '04')) return false;
+  const within = (
+    number: string | null | undefined,
+    ranges: readonly [number, number][],
+  ) =>
+    typeof number === 'string' &&
+    /^\d{4}$/.test(number) &&
+    ranges.some(([from, to]) => Number(number) >= from && Number(number) <= to);
+  return CLOSING_PAIRS_SKR04.some(
+    ([a, b]) =>
+      (within(row.coa_number, a) && within(row.counter_coa_number, b)) ||
+      (within(row.coa_number, b) && within(row.counter_coa_number, a)),
+  );
+}
+/** Income without a supply in return: genuine membership fees, donations,
+ * grants (Abschn. 1.4 and 10.2 UStAE) and payments of co-owners to their
+ * community. Accounts are created with the legal form (legal-forms/accounts). */
+export const MEMBER_CONTRIBUTION_SKR04 = [
+  '4090',
+  '4091',
+  '4092',
+  '4093',
+  '4094',
+  '4095',
+] as const;
+function memberContributionPair(row: TaxCaseRow): boolean {
+  const debit = row.coa_number ?? '';
+  const credit: string = row.counter_coa_number ?? '';
+  return (
+    sameFramework(row, '04') &&
+    (MEMBER_CONTRIBUTION_SKR04 as readonly string[]).includes(credit) &&
+    (bank(debit, '04') ||
+      /^16[0-2]\d$/.test(debit) ||
+      ['1360', '1460'].includes(debit) ||
+      /^[1-9]\d{4}$/.test(debit))
   );
 }
 /** Payroll accrual, DATEV SKR04 (Art.-Nr. 11175): Gehälter, Geschäftsführer-
@@ -1900,7 +2099,11 @@ function commercialAccountPair(row: TaxCaseRow, sale: boolean): boolean {
 }
 
 /** Released cases whose revenue account is credited (Erlöse). */
-const OUTGOING_CASES = new Set(['domestic-sale', 'eu-b2b-service']);
+const OUTGOING_CASES = new Set([
+  'domestic-sale',
+  'eu-b2b-service',
+  'small-business-sale',
+]);
 /** VAT-ID prefix per member state; Greece uses EL, not its ISO code. */
 export const vatIdPrefix = (country: string): string =>
   country === 'GR' ? 'EL' : country;
@@ -1998,6 +2201,129 @@ function euB2bServiceIssues(row: TaxCaseRow, fields: TaxFields): TaxIssue[] {
   if (row.amount === 0 || (row.amount < 0 && !text(row.reversal_of)))
     add(
       'eu_b2b_service_reversal_reference_required',
+      'Ein negativer Erlös benötigt den belegten Stornobezug; ein Nullbetrag ist keine Leistung.',
+    );
+  return issues;
+}
+
+/** Interest and rent without VAT, SKR04. Tax the bank keeps back is income as
+ * well (§ 20 EStG counts the full amount): 7630 or 7633 then stands in place
+ * of the money. */
+const INTEREST_SKR04 = /^71[0-3]\d$/;
+const RENT_SKR04 = /^486\d$/;
+const WITHHELD_SKR04 = ['7630', '7633'];
+/** Withheld tax against its interest: income and tax without a payment. */
+export const isWithheldInterest = (
+  debit: string | null | undefined,
+  credit: string | null | undefined,
+): boolean =>
+  WITHHELD_SKR04.includes(debit ?? '') && INTEREST_SKR04.test(credit ?? '');
+function exemptIncomeIssues(row: TaxCaseRow, fields: TaxFields): TaxIssue[] {
+  const issues: TaxIssue[] = [];
+  const add = (code: string, message: string) => issues.push({ code, message });
+  const interest = fields.tax_subcase === 'section-4-nos-8-following';
+  if (!interest && fields.tax_subcase !== 'section-4-no-12') {
+    add(
+      'tax_subcase_capture_only',
+      'Buchbar sind Zinsen (§ 4 Nr. 8 UStG) und Grundstücksvermietung (§ 4 Nr. 12 UStG).',
+    );
+    return issues;
+  }
+  const debit = row.coa_number ?? '';
+  if (
+    row.type !== 'entry' ||
+    row.posting_kind !== 'manual' ||
+    row.currency !== 'EUR' ||
+    fields.tax_rate_status !== 'not-applicable' ||
+    fields.input_tax_deduction !== 'not-applicable' ||
+    row.tax_amount !== 0 ||
+    !sameFramework(row, '04') ||
+    !(interest ? INTEREST_SKR04 : RENT_SKR04).test(
+      row.counter_coa_number ?? '',
+    ) ||
+    !(
+      bank(debit, '04') ||
+      /^16[0-2]\d$/.test(debit) ||
+      ['1300', '1350', '1360', '1460'].includes(debit) ||
+      /^[1-9]\d{4}$/.test(debit) ||
+      isWithheldInterest(debit, row.counter_coa_number)
+    )
+  )
+    add(
+      'invalid_exempt_income',
+      interest
+        ? 'Zinsen erfordern eine manuelle EUR-Buchung im SKR04 ohne Umsatzsteuer: Soll Bank, Kasse, 1300, 1350, 1360, 1460 oder Personenkonto an Haben 7100 bis 7139. Von der Bank einbehaltene Steuer: Soll 7630 oder 7633 an dasselbe Zinskonto.'
+        : 'Miete und Pacht erfordern eine manuelle EUR-Buchung im SKR04 ohne Umsatzsteuer: Soll Bank, Kasse, 1300, 1350, 1360, 1460 oder Personenkonto an Haben 4860 bis 4869.',
+    );
+  const legal = (
+    typeof fields.tax_context.legal_basis === 'string'
+      ? fields.tax_context.legal_basis
+      : ''
+  )
+    .replace(/\s/g, '')
+    .toLowerCase();
+  if (legal && !(interest ? /4nr\.?8/ : /4nr\.?12/).test(legal))
+    add(
+      'exempt_income_legal_basis_mismatch',
+      `Die Rechtsgrundlage muss ${interest ? '§ 4 Nr. 8' : '§ 4 Nr. 12'} UStG nennen.`,
+    );
+  if (row.amount === 0 || (row.amount < 0 && !text(row.reversal_of)))
+    add(
+      'exempt_income_reversal_reference_required',
+      'Ein negativer Betrag benötigt den belegten Stornobezug; ein Nullbetrag ist kein Vorgang.',
+    );
+  return issues;
+}
+
+export const SMALL_BUSINESS_REVENUE: Record<string, string> = {
+  '04': '4185',
+};
+/** Small business sale (§ 19 Abs. 1 UStG): the consideration is the revenue,
+ * credited to 4185 against a balance account, without any tax. */
+function smallBusinessIssues(row: TaxCaseRow, fields: TaxFields): TaxIssue[] {
+  const issues: TaxIssue[] = [];
+  const add = (code: string, message: string) => issues.push({ code, message });
+  if (fields.tax_subcase === 'eu-abroad')
+    add(
+      'tax_subcase_capture_only',
+      'Die Kleinunternehmerregelung in einem anderen EU-Staat (§ 19a UStG) kann noch nicht gebucht werden.',
+    );
+  const revenue = SMALL_BUSINESS_REVENUE[row.coa_framework ?? ''];
+  // As above: the invoice writer checks its legs before accounts are resolved.
+  const accounts =
+    row.posting_kind === 'manual' ||
+    row.coa_number != null ||
+    row.counter_coa_number != null;
+  if (
+    row.type !== 'entry' ||
+    !EU_B2B_SERVICE_KINDS.has(row.posting_kind) ||
+    row.currency !== 'EUR' ||
+    fields.tax_rate_status !== 'not-applicable' ||
+    fields.input_tax_deduction !== 'not-applicable' ||
+    row.tax_amount !== 0 ||
+    (accounts &&
+      (!revenue ||
+        !sameFramework(row, row.coa_framework ?? '') ||
+        row.coa_number === revenue ||
+        (row.counter_coa_number === revenue) ===
+          (row.posting_kind === 'invoice-payment')))
+  )
+    add(
+      'invalid_small_business_sale',
+      'Ein Kleinunternehmerumsatz erfordert eine Buchung in EUR ohne Umsatzsteuer: Soll Bank/Forderung an Haben 4185, Steuersatz und Vorsteuerabzug nicht anwendbar, Steuer 0.',
+    );
+  const legal = fields.tax_context.legal_basis;
+  if (
+    typeof legal === 'string' &&
+    !/§19(?!\d|a(?!bs))/.test(legal.replace(/\s/g, '').toLowerCase())
+  )
+    add(
+      'small_business_legal_basis_mismatch',
+      'Die Rechtsgrundlage muss § 19 UStG nennen.',
+    );
+  if (row.amount === 0 || (row.amount < 0 && !text(row.reversal_of)))
+    add(
+      'small_business_reversal_reference_required',
       'Ein negativer Erlös benötigt den belegten Stornobezug; ein Nullbetrag ist keine Leistung.',
     );
   return issues;
@@ -2252,18 +2578,82 @@ export function taxCaseIssues(row: TaxCaseRow, step: TaxStep): TaxIssue[] {
         );
       return issues;
     }
-    if (fields.tax_subcase === 'shareholder-clearing') {
-      // Offsetting the shareholder's debt against the company's debt to him.
-      // Bank settlements of 1307/3510 stay pure payments (SETTLEMENT_SKR04).
+    const capital = capitalCase(fields.tax_subcase);
+    if (capital) {
       if (
         !nonTaxable ||
         row.posting_kind !== 'manual' ||
         !sameFramework(row, '04') ||
-        !(pair(row, '3510', '1307') || pair(row, '1307', '3510'))
+        !capital.pair(row.coa_number ?? '', row.counter_coa_number ?? '')
+      )
+        add(
+          'invalid_capital_booking',
+          `${capital.label}: ${capital.message} Manuelle EUR-Buchung im SKR04 ohne Umsatzsteuer.`,
+        );
+      if (row.amount === 0 || (row.amount < 0 && !text(row.reversal_of)))
+        add(
+          'capital_reversal_reference_required',
+          'Ein negativer Betrag benötigt den belegten Stornobezug; ein Nullbetrag ist kein Vorgang.',
+        );
+      return issues;
+    }
+    if (fields.tax_subcase === 'member-contribution') {
+      if (
+        !nonTaxable ||
+        row.posting_kind !== 'manual' ||
+        !memberContributionPair(row)
+      )
+        add(
+          'invalid_member_contribution',
+          `Beiträge, Spenden, Zuschüsse und Hausgeld erfordern eine manuelle EUR-Buchung im SKR04: Soll Bank, Kasse, Geldtransit 1360, Verrechnung 1460 oder Personenkonto an Haben ${MEMBER_CONTRIBUTION_SKR04.join(', ')}, ohne Umsatzsteuer.`,
+        );
+      if (row.amount === 0 || (row.amount < 0 && !text(row.reversal_of)))
+        add(
+          'member_contribution_reversal_reference_required',
+          'Ein negativer Betrag benötigt den belegten Stornobezug; ein Nullbetrag ist kein Vorgang.',
+        );
+      return issues;
+    }
+    if (fields.tax_subcase === 'closing-entry') {
+      if (!nonTaxable || row.posting_kind !== 'manual' || !closingPair(row))
+        add(
+          'invalid_closing_entry',
+          'Eine Abschlussbuchung erfordert eine manuelle EUR-Buchung im SKR04 ohne Umsatzsteuer: Ertragsteuern gegen Steuerrückstellung (3020–3060) oder Erstattung (1434, 1435, 1450), Aufwand gegen Rückstellung (3070–3099), Rückstellung gegen Verbindlichkeit (3300, 3500), Aufwand gegen aktive Abgrenzung (1900), Erlös gegen passive Abgrenzung (3900) oder Rücklagen gegen 7730–7780. Bank- und Personenkonten sind ausgeschlossen.',
+        );
+      if (row.amount === 0 || (row.amount < 0 && !text(row.reversal_of)))
+        add(
+          'closing_entry_reversal_reference_required',
+          'Ein negativer Betrag benötigt den belegten Stornobezug; ein Nullbetrag ist keine Abschlussbuchung.',
+        );
+      return issues;
+    }
+    if (fields.tax_subcase === ROUNDING_DIFFERENCE_SUBCASE) {
+      if (
+        !nonTaxable ||
+        row.posting_kind !== 'manual' ||
+        !roundingDifferencePair(row)
+      )
+        add(
+          'invalid_rounding_difference',
+          'Eine Rundungsdifferenz erfordert eine manuelle EUR-Buchung im SKR04 ohne Umsatzsteuer, höchstens 5,00 €: 6300 (Aufwand) oder 4830 (Ertrag) gegen ein Bestandskonto, zum Beispiel 3806, 1406, 3820 oder 3300. Bank- und Kassenkonten sind ausgeschlossen, dort gilt der Kontoauszug.',
+        );
+      if (row.amount === 0 || (row.amount < 0 && !text(row.reversal_of)))
+        add(
+          'rounding_difference_reversal_reference_required',
+          'Ein negativer Betrag benötigt den belegten Stornobezug; ein Nullbetrag ist keine Differenz.',
+        );
+      return issues;
+    }
+    if (fields.tax_subcase === 'shareholder-clearing') {
+      // Bank settlements of these accounts stay pure payments.
+      if (
+        !nonTaxable ||
+        row.posting_kind !== 'manual' ||
+        !shareholderClearingPair(row)
       )
         add(
           'invalid_shareholder_clearing',
-          'Die Gesellschafter-Verrechnung erfordert eine manuelle EUR-Buchung im SKR04 zwischen 3510 (Verbindlichkeiten gegenüber Gesellschaftern) und 1307 (Forderungen gegen GmbH-Gesellschafter), ohne Umsatzsteuer. Zahlungen über die Bank sind die Rolle payment ohne Steuerfall.',
+          'Die Gesellschafter-Verrechnung erfordert eine manuelle EUR-Buchung im SKR04 ohne Umsatzsteuer: zwischen zwei Gesellschafterkonten (3510 bis 3518, 1307 bis 1309, zum Beispiel Verrechnungskonto 3510 und Darlehen 3511) oder zwischen einem davon und 3300 oder einem Kreditor (70000 bis 99999). Zahlungen über die Bank sind die Rolle payment ohne Steuerfall.',
         );
       if (row.amount === 0 || (row.amount < 0 && !text(row.reversal_of)))
         add(
@@ -2299,15 +2689,17 @@ export function taxCaseIssues(row: TaxCaseRow, step: TaxStep): TaxIssue[] {
     // security is a pure payment (SETTLEMENT_SKR04), without a tax case.
     const debit = row.coa_number ?? '',
       credit = row.counter_coa_number ?? '';
-    const accrual =
-      (PAYROLL_EXPENSE_SKR04.includes(debit) &&
-        PAYROLL_LIABILITY_SKR04.includes(credit)) ||
-      (debit === PAYROLL_SOCIAL_EXPENSE_SKR04 && credit === '3740');
+    const remuneration = fields.tax_subcase === PARTNER_REMUNERATION.id;
+    const accrual = remuneration
+      ? PARTNER_REMUNERATION.pair(debit, credit)
+      : (PAYROLL_EXPENSE_SKR04.includes(debit) &&
+          PAYROLL_LIABILITY_SKR04.includes(credit)) ||
+        (debit === PAYROLL_SOCIAL_EXPENSE_SKR04 && credit === '3740');
     if (
       row.type !== 'entry' ||
       row.posting_kind !== 'manual' ||
       row.currency !== 'EUR' ||
-      fields.tax_subcase !== 'payroll-accrual' ||
+      (!remuneration && fields.tax_subcase !== 'payroll-accrual') ||
       fields.tax_rate_status !== 'not-applicable' ||
       fields.input_tax_deduction !== 'not-applicable' ||
       row.tax_amount !== 0 ||
@@ -2316,7 +2708,9 @@ export function taxCaseIssues(row: TaxCaseRow, step: TaxStep): TaxIssue[] {
     )
       add(
         'invalid_payroll_accrual',
-        'Lohn- und Gehaltsaufwand erfordert eine manuelle EUR-Buchung im SKR04: Soll 6020, 6024 oder 6027 an Haben 3720, 3730 oder 3740, beziehungsweise Soll 6110 an Haben 3740, ohne Umsatzsteuer. Auszahlung und Abführung sind die Rolle payment ohne Steuerfall.',
+        remuneration
+          ? 'Die Vergütung an einen Mitunternehmer erfordert eine manuelle EUR-Buchung im SKR04: Soll 6028 an Haben Kapital-, Privat- oder Verrechnungskonto des Gesellschafters, Verbindlichkeit oder Bank, ohne Umsatzsteuer.'
+          : 'Lohn- und Gehaltsaufwand erfordert eine manuelle EUR-Buchung im SKR04: Soll 6020, 6024 oder 6027 an Haben 3720, 3730 oder 3740, beziehungsweise Soll 6110 an Haben 3740, ohne Umsatzsteuer. Auszahlung und Abführung sind die Rolle payment ohne Steuerfall.',
       );
     if (row.amount === 0 || (row.amount < 0 && !text(row.reversal_of)))
       add(
@@ -2335,6 +2729,8 @@ export function taxCaseIssues(row: TaxCaseRow, step: TaxStep): TaxIssue[] {
       'Die Konten 4840/6880 sind realisierten Kursdifferenzen vorbehalten. Steuerfall non-taxable-outside-exchange mit Unterfall realized-exchange-difference wählen.',
     );
   if (purePayment) return issues;
+  if (selected.id === 'exempt-sale-without-deduction')
+    return [...issues, ...exemptIncomeIssues(row, fields)];
   if (fields.tax_category === 'eu-purchase-margin-scheme') {
     // The gross price is the expense; there is no tax leg to post or report.
     const ctx = fields.tax_context;
@@ -2396,7 +2792,7 @@ export function taxCaseIssues(row: TaxCaseRow, step: TaxStep): TaxIssue[] {
     if (!noVatExpensePair(row))
       add(
         'tax_case_account_effect_mismatch',
-        'Eingangsaufwand ohne Umsatzsteuer benötigt Soll Aufwand an Haben Bestandskonto im SKR04. Reine Kursdifferenzen sind kein Eingangsaufwand.',
+        'Ein Einkauf ohne Umsatzsteuer benötigt Soll Aufwand oder Anlagenkonto (470, 500, 670) an Haben Bestandskonto im SKR04. Reine Kursdifferenzen sind kein Eingangsaufwand.',
       );
     if (row.amount === 0 || (row.amount < 0 && !text(row.reversal_of)))
       add(
@@ -2550,6 +2946,8 @@ export function taxCaseIssues(row: TaxCaseRow, step: TaxStep): TaxIssue[] {
   }
   if (selected.id === 'eu-b2b-service')
     issues.push(...euB2bServiceIssues(row, fields));
+  if (selected.id === 'small-business-sale')
+    issues.push(...smallBusinessIssues(row, fields));
   if (
     typeof ctx.tax_profile_valid_from === 'string' &&
     dateValid(effectiveDate) &&
@@ -2579,9 +2977,22 @@ export function taxCaseIssues(row: TaxCaseRow, step: TaxStep): TaxIssue[] {
       row.posting_kind === 'import' && !isPairedReverseCharge(selected.id)
         ? taxFromGross(row.amount, fields.tax_rate)
         : taxFromNet(row.amount, fields.tax_rate);
+    // A receipt that only states gross yields net plus tax from the gross, both
+    // in full cents (§ 35 Abs. 1 UStDV): 9,99 EUR is 8,39 plus 1,60. Until 0081
+    // the tax was rounded twice, 0,72 EUR gave 0,12 instead of 0,11; those
+    // bookings stay valid.
+    const gross = row.amount + row.tax_amount;
+    const fromGross =
+      row.posting_kind === 'manual' && !isPairedReverseCharge(selected.id)
+        ? [
+            taxCentsFromGross(gross, fields.tax_rate),
+            roundMinor(taxFromGross(gross, fields.tax_rate), 2),
+          ]
+        : [];
     if (
       row.tax_amount !== expected &&
-      row.tax_amount !== roundMinor(expected, 2)
+      row.tax_amount !== roundMinor(expected, 2) &&
+      !fromGross.includes(row.tax_amount)
     )
       add(
         'tax_amount_inconsistent',
@@ -2606,13 +3017,15 @@ export function taxCaseIssues(row: TaxCaseRow, step: TaxStep): TaxIssue[] {
   return issues;
 }
 
-/** SCALE=4, exact decimal factor, ROUND_HALF_UP. Unknown is never zero. */
+/** Exact decimal factor, ROUND_HALF_UP, in cents unless the booking is older
+ * than `deduction_rounding`. Unknown is never zero. Same rule as the SQL
+ * `booking_tax_component_plan` since 0082. */
 export function deductibleTaxAmount(
   tax: number,
   fields: Pick<
     TaxFields,
     'input_tax_deduction' | 'input_tax_deduction_percent'
-  >,
+  > & { tax_context?: Record<string, unknown> },
 ): number {
   if (!Number.isSafeInteger(tax)) throw new RangeError('unsafe_money_amount');
   const percent = fields.input_tax_deduction_percent;
@@ -2652,7 +3065,10 @@ export function deductibleTaxAmount(
   const [whole, fraction = ''] = String(percent).split('.');
   const digits = whole.padStart(3, '0');
   const factor = `${digits.slice(0, -2)}.${digits.slice(-2)}${fraction}`;
-  return multiply(tax, factor);
+  const share = multiply(tax, factor);
+  return fields.tax_context?.deduction_rounding === 'cent'
+    ? roundMinor(share, 2)
+    : share;
 }
 
 export interface ReverseChargeAmounts {

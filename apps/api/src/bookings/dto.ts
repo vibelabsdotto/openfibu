@@ -21,6 +21,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
+import { SPHERE_KEYS, type Sphere } from '../nonprofit/rules';
 
 export class PostingPreviewDto {
   @IsArray()
@@ -38,6 +39,19 @@ export class PostingDto extends PostingPreviewDto {
 
   @IsUUID()
   idempotency_key!: string;
+}
+
+export class WholeCentsDto {
+  @IsString()
+  @Matches(/^[a-f0-9]{64}$/)
+  expected_fingerprint!: string;
+}
+
+export class RoundingDifferenceDto extends WholeCentsDto {
+  /** Booked on the last day of this month. */
+  @IsString()
+  @Matches(/^\d{4}-(0[1-9]|1[0-2])$/)
+  period!: string;
 }
 
 export class CapitalClassificationDto {
@@ -112,6 +126,11 @@ export class BookingTaxDto {
 }
 
 export class CreateBookingDto extends BookingTaxDto {
+  /** Bereich gemeinnütziger Organisationen (Tabelle booking_spheres). */
+  @IsOptional()
+  @IsIn([...SPHERE_KEYS])
+  sphere?: Sphere;
+
   @IsOptional()
   @IsUUID()
   document_id?: string;
@@ -192,6 +211,11 @@ export class CreateBookingDto extends BookingTaxDto {
 
 /** Split-Kind: erbt Datum vom Bank-Kopf, wenn keins mitkommt. */
 export class CreateBookingEntryDto extends BookingTaxDto {
+  /** Bereich gemeinnütziger Organisationen (Tabelle booking_spheres). */
+  @IsOptional()
+  @IsIn([...SPHERE_KEYS])
+  sphere?: Sphere;
+
   @IsOptional()
   @IsUUID()
   document_id?: string;
@@ -455,6 +479,10 @@ export class KontierungPreviewDto extends BookingTaxDto {
   @IsInt()
   amount?: number;
 
+  /** Bankbetrag statt Netto; der Server teilt ihn in Netto und Steuer auf. */
+  @IsOptional()
+  gross_amount_eur?: string | number;
+
   @IsOptional()
   @IsDateString()
   booking_date?: string;
@@ -477,6 +505,59 @@ export class KontierungPreviewDto extends BookingTaxDto {
 }
 
 export class KontierungDto extends KontierungPreviewDto {
+  /** Bereich gemeinnütziger Organisationen (Tabelle booking_spheres). */
+  @IsOptional()
+  @IsIn([...SPHERE_KEYS])
+  sphere?: Sphere;
+
+  @IsString()
+  @Matches(/^[a-f0-9]{64}$/)
+  expected_fingerprint!: string;
+
+  @IsUUID()
+  idempotency_key!: string;
+}
+
+/** Gleiche Kontierung für mehrere Bankumsätze. Bankseite, Richtung und
+ * Betrag bestimmt der Server je Umsatz. */
+export class BulkKontierungPreviewDto extends BookingTaxDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(100)
+  @ArrayUnique()
+  @IsUUID(undefined, { each: true })
+  bank_ids!: string[];
+
+  /** Das Konto neben der Bank. */
+  @IsUUID()
+  account_id!: string;
+
+  @IsOptional()
+  @IsUUID()
+  document_id?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  notes?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  rationale?: string;
+
+  /** Ein Steuerdatum für alle, oder `booking_date`: je Umsatz sein Tag. */
+  @IsOptional()
+  @Matches(/^(\d{4}-\d{2}-\d{2}|booking_date)$/)
+  tax_date?: string | null;
+}
+
+export class BulkKontierungDto extends BulkKontierungPreviewDto {
+  /** Bereich gemeinnütziger Organisationen (Tabelle booking_spheres). */
+  @IsOptional()
+  @IsIn([...SPHERE_KEYS])
+  sphere?: Sphere;
+
   @IsString()
   @Matches(/^[a-f0-9]{64}$/)
   expected_fingerprint!: string;
@@ -527,4 +608,9 @@ export class ReverseBookingDto {
   @IsOptional()
   @IsString()
   reason?: string;
+
+  /** Tag des Stornos. Ohne Angabe: Tag der Buchung, sonst erster offener Tag. */
+  @IsOptional()
+  @IsDateString()
+  date?: string;
 }

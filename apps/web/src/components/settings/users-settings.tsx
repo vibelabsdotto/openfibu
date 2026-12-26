@@ -1,6 +1,7 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import { apiFetch } from "@/lib/changes"
+import { useRef, useState } from "react"
 import { MailPlusIcon, UsersIcon } from "lucide-react"
 import { cn } from "cn"
 import { CopyField } from "@/components/settings/copy-field"
@@ -28,7 +29,8 @@ import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
-import { useSession } from "@/lib/use-session"
+import { readList, useResourceQuery, type ResourceQuery } from "@/lib/resources"
+import { useSession, useSignedIn, type SessionOwner } from "@/lib/use-session"
 import { formatDate, formatDateTime } from "@/lib/format"
 
 type Role = "owner" | "member"
@@ -62,6 +64,11 @@ function parseUsers(value: unknown): TenantUser[] | null {
 function errorCode(value: unknown): string | null {
   return isRecord(value) && typeof value.error === "string" ? value.error : null
 }
+
+export const usersQuery = (owner: SessionOwner): ResourceQuery<TenantUser[]> => ({
+  queryKey: ["settings", owner, "/v1/users"],
+  load: (signal) => readList("/v1/users", signal, parseUsers),
+})
 
 export function UsersSettings() {
   const session = useSession()
@@ -114,38 +121,22 @@ function UsersSection({ action, children }: { action?: React.ReactNode; children
 }
 
 function UserManagement({ currentUserId }: { currentUserId: string }) {
-  const [users, setUsers] = useState<TenantUser[] | null>(null)
-  const [loadError, setLoadError] = useState(false)
   const [revision, setRevision] = useState(0)
+  const list = useResourceQuery(usersQuery(useSignedIn()), String, { revision })
+  const loadError = !!list.error
+  const users = loadError ? [] : list.data
   const [inviting, setInviting] = useState(false)
   const [confirm, setConfirm] = useState<TenantUser | null>(null)
   const [updating, setUpdating] = useState(false)
   const [updateError, setUpdateError] = useState<string | null>(null)
   const inviteButton = useRef<HTMLButtonElement>(null)
 
-  useEffect(() => {
-    const controller = new AbortController()
-    fetch("/v1/users", { credentials: "same-origin", cache: "no-store", redirect: "error", signal: controller.signal })
-      .then(async (response) => (response.ok ? parseUsers(await response.json().catch(() => null)) : null))
-      .then((list) => {
-        if (controller.signal.aborted) return
-        setLoadError(list === null)
-        setUsers(list ?? [])
-      })
-      .catch(() => {
-        if (controller.signal.aborted) return
-        setLoadError(true)
-        setUsers([])
-      })
-    return () => controller.abort()
-  }, [revision])
-
   async function setDisabled(target: TenantUser, disabled: boolean) {
     if (updating) return
     setUpdating(true)
     setUpdateError(null)
     try {
-      const response = await fetch(`/v1/users/${encodeURIComponent(target.id)}`, {
+      const response = await apiFetch(`/v1/users/${encodeURIComponent(target.id)}`, {
         method: "PATCH",
         credentials: "same-origin",
         cache: "no-store",
@@ -188,7 +179,7 @@ function UserManagement({ currentUserId }: { currentUserId: string }) {
         <Alert variant="destructive">
           <AlertDescription className="flex flex-wrap items-center gap-3">
             Die Benutzer ließen sich nicht laden.
-            <Button variant="outline" size="sm" onClick={() => { setUsers(null); setRevision((value) => value + 1) }}>Erneut laden</Button>
+            <Button variant="outline" size="sm" onClick={list.reload}>Erneut laden</Button>
           </AlertDescription>
         </Alert>
       )}
@@ -319,7 +310,7 @@ function InviteDrawer({ open, onOpenChange, opener, onInvited }: {
     setEmailError(null)
     setError(null)
     try {
-      const response = await fetch("/v1/users/invite", {
+      const response = await apiFetch("/v1/users/invite", {
         method: "POST",
         credentials: "same-origin",
         cache: "no-store",

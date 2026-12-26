@@ -44,7 +44,6 @@ export async function fixture(t, options = {}) {
   const env = { ...process.env, HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: path.join(home, '.config') };
   delete env.ACCOUNTING_INSTANCE;
   delete env.NODE_OPTIONS;
-  delete env.VIVID_API_KEY;
   Object.assign(env, options.env);
   async function run(args) {
     const child = spawn(process.execPath, [bin, ...args], { cwd, env });

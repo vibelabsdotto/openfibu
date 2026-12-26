@@ -2,7 +2,14 @@ import { sql } from 'drizzle-orm';
 import type { DatabaseService } from '../database/database.service';
 import { tenantId } from '../common/tenant';
 import { workflowRecordFilter } from '../common/workflow-removal';
+import { bankLifecycleSql } from '../bookings/booking-states';
 import { USTVA_FORM_YEARS } from '../ustva/form-years';
+import { computeDeadlines, stateOn } from '../deadlines/rules';
+import {
+  type CompanyProfile,
+  LegalFormsService,
+} from '../legal-forms/legal-forms.service';
+import { addDays, explainingProfile } from '../legal-forms/profile';
 
 /** Read-only counters for the overview's "Zu erledigen" and setup checklist. */
 export interface DashboardWorklist {
@@ -14,8 +21,15 @@ export interface DashboardWorklist {
   draft_months: Array<{ period: string; drafts: number; locked: boolean }>;
   /** Sum of draft_months[].drafts. */
   draft_count: number;
-  /** Last ended quarter. Assumption: quarterly filing, not stored anywhere. */
+  /** Last ended advance return period. From the company profile; without one
+   * the last ended quarter and `soll`, as an assumption. */
   ustva: {
+    /** False: small business, exempt or yearly returns only. */
+    required: boolean;
+    interval: 'monthly' | 'quarterly' | 'yearly';
+    method: 'soll' | 'ist';
+    /** Settings come from the company profile. */
+    profile: boolean;
     period: string;
     due_date: string;
     supported: boolean;
@@ -52,6 +66,54 @@ function lastEndedQuarter(today: string) {
   return { period: `${y}-Q${q}`, year: y, end, due };
 }
 
+/** Due date and period of the return that ended last, from the same rules as
+ * GET /v1/deadlines. */
+function lastReturn(profiles: CompanyProfile[], today: string) {
+  const current = stateOn(profiles, today)?.profile;
+  const profile = current
+    ? profiles.find((p) => p === current)
+    : explainingProfile(profiles, today);
+  if (!profile) return null;
+  const settings = {
+    interval: profile.vat_period,
+    method: profile.vat_method,
+    profile: true,
+  };
+  const found = computeDeadlines(
+    {
+      today,
+      profiles,
+      state: profile.federal_state,
+      recapitulative_quarters: [],
+      distributions: [],
+    },
+    addDays(today, -100),
+    addDays(today, 75),
+  )
+    .filter((d) => d.key === 'vat_return' && periodEnd(d.period) < today)
+    .sort((a, b) => periodEnd(a.period).localeCompare(periodEnd(b.period)))
+    .at(-1);
+  // The last return stays due after a change to a small business.
+  if (!found) return { ...settings, required: false };
+  return {
+    ...settings,
+    required: true,
+    period: found.period,
+    year: Number(found.period.slice(0, 4)),
+    end: periodEnd(found.period),
+    due: found.due_date!,
+    method: explainingProfile(profiles, periodEnd(found.period))!.vat_method,
+  };
+}
+
+function periodEnd(period: string): string {
+  const quarter = /-Q([1-4])$/.exec(period)?.[1];
+  const month = quarter ? Number(quarter) * 3 : Number(period.slice(5, 7));
+  return new Date(Date.UTC(Number(period.slice(0, 4)), month, 0))
+    .toISOString()
+    .slice(0, 10);
+}
+
 export async function readDashboardWorklist(
   database: DatabaseService,
 ): Promise<DashboardWorklist> {
@@ -61,19 +123,33 @@ export async function readDashboardWorklist(
     sql`select to_char((now() at time zone 'Europe/Berlin')::date, 'YYYY-MM-DD') as today`,
   );
   const today = todayRow.rows[0].today;
-  const quarter = lastEndedQuarter(today);
+  const profiles = await new LegalFormsService(database).profiles();
+  const quarter = {
+    required: true,
+    interval: 'quarterly' as const,
+    method: 'soll' as const,
+    profile: false,
+    ...lastEndedQuarter(today),
+    ...lastReturn(profiles, today),
+  };
 
   const [bank, drafts, locks, filing, activity, policy, setup] =
     await Promise.all([
       db.execute<Record<string, unknown>>(
-        sql`select count(*)::int as total,
-            count(*) filter (where l->>'allocation_status' = 'unassigned')::int as unassigned,
-            count(*) filter (where l->>'allocation_status' = 'partial')::int as partial
-          from (select booking_bank_lifecycle(b) as l from bookings b
+        // Materialized, otherwise every reference to l computes it again.
+        sql`with heads as materialized (
+            select l.allocation_status as allocation from ${bankLifecycleSql(
+              tid,
+              sql`select b.id from bookings b
             where b.tenant_id = ${tid} and b.type = 'bank'
               and b.parent_booking_id is null and b.reversal_of is null
               and b.reversed_by is null and b.status <> 'reversed'
-              and ${workflowRecordFilter('booking', sql`b.id`)}) s`,
+              and ${workflowRecordFilter('booking', sql`b.id`)}`,
+            )} l)
+          select count(*)::int as total,
+            count(*) filter (where allocation = 'unassigned')::int as unassigned,
+            count(*) filter (where allocation = 'partial')::int as partial
+          from heads`,
       ),
       db.execute<{ period: string; drafts: number }>(
         sql`select to_char(b.booking_date, 'YYYY-MM') as period, count(*)::int as drafts
@@ -143,6 +219,10 @@ export async function readDashboardWorklist(
     draft_months: draftMonths,
     draft_count: draftMonths.reduce((sum, month) => sum + month.drafts, 0),
     ustva: {
+      required: quarter.required,
+      interval: quarter.interval,
+      method: quarter.method,
+      profile: quarter.profile,
       period: quarter.period,
       due_date: quarter.due,
       // Years with a checked official form, as the UStVA preview accepts them.

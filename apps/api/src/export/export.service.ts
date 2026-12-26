@@ -30,7 +30,9 @@ import {
   EXCLUDED_TABLES,
   FIELD_MEANINGS,
   GLOBAL_CATALOG_TABLES,
+  missingIssuedFiles,
   type BackupFilePart,
+  type BackupStoredFile,
   readMigrationFiles,
   readStoredFile,
 } from './export-backup';
@@ -52,6 +54,20 @@ interface ExecResult {
 interface RawDb {
   execute(query: unknown): Promise<ExecResult>;
   resolveMigrationDirectory?(): string;
+}
+
+/** Eight files at a time instead of one after the other. */
+async function readAll(paths: readonly unknown[]) {
+  const files: Awaited<ReturnType<typeof readStoredFile>>[] = [];
+  for (let i = 0; i < paths.length; i += 8)
+    files.push(
+      ...(await Promise.all(
+        paths
+          .slice(i, i + 8)
+          .map((path) => readStoredFile(typeof path === 'string' ? path : '')),
+      )),
+    );
+  return files;
 }
 
 @Injectable()
@@ -291,10 +307,10 @@ export class ExportService {
       throw new ConflictException({
         error: 'bank_source_export_integrity_failed',
       });
-    for (const row of rows.filter((row) => row.path !== '')) {
-      const file = await readStoredFile(
-        typeof row.path === 'string' ? row.path : '',
-      );
+    const stored = rows.filter((row) => row.path !== '');
+    const files = await readAll(stored.map((row) => row.path));
+    for (const [index, row] of stored.entries()) {
+      const file = files[index];
       if (!file)
         throw new ConflictException(`Originalbeleg fehlt: ${String(row.id)}`);
       if (row.content_sha256 && row.content_sha256 !== file.sha256) {
@@ -334,6 +350,28 @@ export class ExportService {
       });
     }
     return originals;
+  }
+
+  /** Issued files by hash; a missing or changed file stops the export. */
+  private async issuedFiles(
+    rows: Record<string, unknown>[],
+  ): Promise<BackupStoredFile[]> {
+    const files = await readAll(rows.map((row) => row.path));
+    return rows.map((row, index) => {
+      const file = files[index];
+      const sha256 = String(row.sha256);
+      if (!file)
+        throw new ConflictException(`Ausgestellte Datei fehlt: ${sha256}`);
+      if (file.sha256 !== sha256 || String(row.bytes) !== String(file.bytes))
+        throw new ConflictException(`Datei-Hash stimmt nicht: ${sha256}`);
+      return {
+        sha256,
+        backup_path: `files/${sha256}`,
+        media_type: String(row.media_type),
+        bytes: file.bytes,
+        base64: file.base64,
+      };
+    });
   }
 
   /** Production exports share one MVCC snapshot across rows, metadata and counts. */
@@ -437,6 +475,12 @@ export class ExportService {
       }));
 
     const belege = await this.originalDocuments(daten.documents ?? []);
+    const missing = missingIssuedFiles(daten);
+    if (missing.length)
+      throw new ConflictException(
+        `Ausgestellte Datei fehlt: ${missing.join(', ')}`,
+      );
+    const dateien = await this.issuedFiles(daten.stored_files ?? []);
 
     const journal = daten['bookings'] ?? [];
     const stammdatenTabellen = tables.filter(
@@ -453,7 +497,7 @@ export class ExportService {
         dateiformat:
           'JSON; BIGINT/NUMERIC und JSON/JSONB bleiben verlustfreie PostgreSQL-Textwerte, SQL NULL bleibt null.',
         beschreibung:
-          'Vollständiger Datenzugriff je GoBD-Z3: alle Fachdaten des Mandanten inkl. Feldbeschreibung, Historie und Originalbelegen.',
+          'Vollständiger Datenzugriff je GoBD-Z3: alle Fachdaten des Mandanten inkl. Feldbeschreibung, Historie, Originalbelegen und ausgestellten Dateien.',
         tabellen: tables,
         felder: feldbeschreibung,
       },
@@ -472,7 +516,7 @@ export class ExportService {
       audit_events: daten['audit_events'] ?? [],
       audit: {
         beschreibung:
-          'Historische Ereignisse behalten IDs und volle Snapshots. Gelöschte Entitäten bleiben in der Historie; entity_id ist kein garantierter Live-Fremdschlüssel. restore.* sind getrennte Wiederherstellungsbeobachtungen, keine ursprünglichen Geschäftsereignisse.',
+          'Historische Ereignisse behalten IDs und Snapshots; Dateien stehen darin mit ihrem SHA-256. Gelöschte Entitäten bleiben in der Historie; entity_id ist kein garantierter Live-Fremdschlüssel. restore.* sind getrennte Wiederherstellungsbeobachtungen, keine ursprünglichen Geschäftsereignisse.',
         source_provenance: this.sourceProvenance(daten.audit_events ?? []),
         entity_links: Object.fromEntries<{
           table: string;
@@ -561,6 +605,7 @@ export class ExportService {
       },
       beziehungen,
       originalbelege: belege,
+      ausgestellte_dateien: dateien,
       manifest: {},
     };
     const manifest = {
@@ -576,6 +621,7 @@ export class ExportService {
       source_provenance: bundle.audit.source_provenance,
       zeilenzahl_je_tabelle: counts,
       beleg_anzahl: belege.length,
+      datei_anzahl: dateien.length,
       teile: Object.fromEntries(
         Object.entries(bundle)
           .filter(([name]) => name !== 'manifest')

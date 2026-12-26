@@ -1,4 +1,58 @@
-# Annual-close preparation contract v1
+# Annual closing contract
+
+Two stages share the same tables, versions, events and hashes. The guided closing covers every legal form that draws up a balance sheet, by the properties of the form catalogue (`annual-accounts/traits.ts`). Companies without one get the same closing with other papers, see "Without a balance sheet". Every other tenant keeps the preparation package below, unchanged. Old versions stay readable as they were written.
+
+## Guided closing of a fiscal year
+
+`GET /v1/closings/years/:year` (without `:year`: the last finished fiscal year, in the founding year the current one; `?ends_on=YYYY-MM-DD` picks one of several fiscal years ending in the year) returns `supported:false` with `code` and `message`, or:
+
+- `period`, `company`, `partners`, `statements` (§§ 266, 275 HGB), `previous_statements`, `asset_schedule`, `size`, `notes`, `taxes`, `reserve`, `resolution`, `carried_forward`
+- `items`: work list. `status` is `open`, `done` or `not_applicable`. `check:'books'` is settled only by the books, `check:'person'` by a confirmation with the current `fingerprint`. A confirmation lapses when its figures change (`changed:true`).
+  What the documents need about the company and its owners is asked in `company`, not first in a package. `payroll`, `depreciation` and `asset_additions` count drafts of the year and stay open until they are posted. `asset_additions` also stays open while a fixed-asset account differs from the register, or while account 6260 shows more than the register wrote off (§ 6 Abs. 2 EStG).
+- `choices`: last days of the fiscal years ending in the year, empty for a single one
+- `labels.resolution`: what the form for signature and resolution asks for this legal form
+- `traits`, `partner_income` (owners and partners), `charity` (areas of a charitable body)
+- `links`, `earlier`: only where a fiscal year does not stand alone. `links.assessment` is the period taxed together with `final` on its last fiscal year, `links.vat` the calendar year of the VAT return or null, `links.liquidation` the winding up. `earlier` holds what the fiscal years before contribute to the same assessment.
+- `questions`, `answers`, `suggestions` (previous year, never applied by itself), `deferrals`, `adjustments`, `account_positions`, `position_options`. Each option has `suggestions`, up to five positions that fit the number and the name of the account, best first, and `options`, the whole list. Only a changed position is checked against the taxonomy.
+- `proposals`: `status` `open`, `waiting` (see `note`) or `draft`
+- `packages`: per recipient `needed`, `ready`, `missing`, `place`, `due_on`, `access`, `steps`, `files`
+- `closing`: latest frozen version with `current`. False as well for a version frozen with open points: it cannot be signed and needs a successor. It compares figures, answers and decisions, not wording or layout, so a new release does not void a signed version.
+  On a server without ERiC its E-Bilanz packages name another program as `place`, like the ones of the draft.
+- `submissions`, `documents`, `next`, `over`, `submission_ready`
+
+Receivables and debts are never netted, § 246 Abs. 2 HGB: `statements` and everything built on them (E-Bilanz, size class, list of accounts) split trade receivables and payables by business partner. A partner with the opposite balance moves to the other side; nothing is posted. Entries without a partner are named in `statements.issues`.
+
+Papers that are not signed say so. `Festgestellt am` and `Unterschrieben am` appear in the balance sheet for the register only once the frozen version has its signed original; until then it carries a draft note.
+
+Amounts are minor units in the response and EUR in `inputs`.
+
+1. `PUT years/:year/inputs` `{kind,data}`, kinds `answers`, `adjustments`, `deferrals`, `account_positions`, `resolution`. `answers` merges by key, `null` removes an answer. An adjustment is `{label,amount,position?,earlier?}`; the E-Bilanz needs `position`. `{"items":[]}` states that there are none; nothing stored means not answered.
+2. `PUT years/:year/items` `{key,status,reason?,fingerprint?}`. `not_applicable` needs a reason. `package:<key>` only where `can_skip`.
+3. `POST years/:year/proposals` with `{reason?,expected?}` books everything that is ready in one transaction: vouchers, accounts, entries, lock of their months. It repeats until nothing is left (closing costs, then taxes, then reserve). A locked month is opened and locked again; the reason is then required (`period_reason_required`). `expected` lists `key:amount` of the entries the person confirmed; other entries stop it with `closing_proposals_changed`. One audit event `closing.book` names reason, months and entries. Points before the taxes that a person has confirmed stay confirmed if only these entries changed their figures. Other drafts of the year (`closing_drafts_open`), a draft with another amount (`closing_draft_differs`) or a month that cannot be locked (`period_lock_blocked`) stop it and nothing is written.
+   `POST years/:year/proposals/:key` creates own voucher, missing account and draft. Posting stays with the period lock. Taxes wait for everything before them, the reserve waits for the taxes. A reserve draft of the use of the result shows up as `draft` with its `booking_id`; a second one is refused (`409 closing_proposal_draft`).
+4. `POST /v1/closings` `{year,ends_on?,reason,replaces_id?}` freezes the year. The snapshot carries `annual`, including all file contents' source data.
+5. `POST :id/events` `approved_preparation` records the signed annual accounts. Refused while anything is open or once the figures differ. A changed readiness of packages alone does not block it.
+6. `POST :id/submissions` `{package,submitted_on,document_id,reference?,note?}` freezes the handed-in files and the evidence. Needs the signature and a ready package. A submission of a newer version marks the older one `replaced`. A version with a submission cannot be deleted.
+
+Files: `years/:year/files/:name` (draft), `:id/files/:name` (frozen version), `submissions/:id/files/:name` (as handed in, hash-checked).
+
+`submission_ready` is true only when every item is settled, every needed package is ready and the current version is signed. Only the E-Bilanz can be transmitted, by the owner in a web session (`ebilanz/`, docs/CONTRACT.md section E-Bilanz). After a correction every needed package is asked for again, also when its files did not change.
+
+Not covered: insurance associations (`insurance_unsupported`), the E-Bilanz of a KGaA, of a company that opted for corporate tax, of a branch and of single businesses of a body, special and supplementary balance sheets (asked for, stay open), the notes (Anhang), E-Bilanz and VAT return for years without a stored taxonomy or form (`can_skip`; a skip from before the taxonomy was stored stays valid and can be taken back).
+
+### Without a balance sheet
+
+`kind:'cash'` marks the response and the frozen `annual`; versions without `kind` have a balance sheet. Composed by `composeCashClosing` from `cash-facts.ts`, which reads the cash report, areas, reserves and community plans inside the same transaction. `base()` in `annual.service.ts` holds everything both kinds share. Instead of `statements`, `proposals` and `resolution` it carries:
+
+- `profit` (lines of the Anlage EÜR, null where no profit is taxed), `entries`, `entry_rules`, `partner_amounts`, `partners` with their shares, `register` and `asset_groups`, `withdrawals`, `contributions`
+- `charity` (areas, reserves, limits), `body` (areas and kinds of income of an association or foundation that is not charitable; the key is absent for everybody else, so older versions still compare equal) or `community` (resolved annual statement)
+- `proposals`: only together with `body`, the tax the bank kept back from interest (`kapest`, `soli`) as long as the certificate names more than is booked. Same endpoint and states as above.
+- `taxes`: trade tax only, unless the company itself owes corporate tax
+- `signature`: the document to sign with `label`, `title`, `text`, or null. With null a frozen version can be handed in at once; `POST :id/submissions` then checks that it is the newest and still matches the books.
+
+Inputs: `answers`, `euer_lines`, `partner_amounts`, `account_positions` (`{account: asset group}`). Balance-sheet-only steps, and proposals of a closing without `body`, return `409 closing_without_balance_sheet`. `frozen_tax_rules` keeps the rounding of the trade tax base a version was frozen with, for both kinds.
+
+## Preparation package (v1)
 
 Frozen integration contract for API, Web, CLI and export. This is an owner-reviewed preparation package, never a completed HGB annual account, E-Bilanz, taxonomy filing or transmission receipt.
 
@@ -8,13 +62,13 @@ Frozen integration contract for API, Web, CLI and export. This is an owner-revie
 - `GET /v1/closings/:id` returns the immutable package and its events.
 - `POST /v1/closings` accepts `{year,reason,replaces_id?,decisions?:ClosingDecision[]}`. Year 1900–9998. Supported periods are calendar years only, not an inferred company fact. The `fiscal_basis` original must confirm this before approval. Future/incomplete years may be prepared but never approved.
 - `POST /v1/closings/:id/events` accepts `{type:'approved_preparation'|'rejected',document_id,reference,note}`. One terminal owner declaration per version. Approval requires the current version, unchanged live source fingerprint, all required decisions, valid originals and no calculator blockers. Rejection records an owner decision without claiming correctness. A correction creates a new version referring to the immediate predecessor.
-- `GET /v1/closings/:id/documents/:documentId` returns the frozen original bytes from the package, not a regenerated document. Event evidence is included.
+- `GET /v1/closings/:id/documents/:documentId` reads the stored original of the package from the document storage and checks its hash. It is never regenerated. Event evidence is included.
 
 Writes require owner role and, for tokens, both write/admin scopes. Reads require read scope. Authentication is the application's real global guard. Cross-tenant identifiers return 404. DTO unknown properties are rejected. No PATCH, DELETE or automatic journal postings.
 
 ## Decisions
 
-Each decision is `{kind,document_id,note,amount?}`. No duplicate kinds. Every supplied original must exist in the same tenant and hash/length match readable bytes. Originals are copied into immutable `closing_documents`, with SHA-256, byte length and source metadata. `amount` is a safe integer in SCALE=4 minor units, not EUR text.
+Each decision is `{kind,document_id,note,amount?}`. No duplicate kinds. Every supplied original must exist in the same tenant and have a stored file. Immutable `closing_documents` rows name them with SHA-256, byte length and source metadata; a named document can no longer be deleted. `amount` is a safe integer in SCALE=4 minor units, not EUR text.
 
 Required kinds:
 
@@ -69,8 +123,7 @@ original invoice. Both archived PDFs must pass their hashes, and both XML fields
 must be null for the PDF path. Missing XML on an XML invoice remains invalid.
 Archived closing packages are not rewritten; recalculation uses current evidence.
 
-The bounded rollback rehearsal is retained under
-`.hermes/scripts/verify-ordinary-rollback.cjs`. It exercises issuance before
+A bounded rollback rehearsal exercised issuance before
 service, partial early receipt, January lock, rest receipt, March settlement
 lock, PDF correction, partial refund and April lock, with closing collection
 before and after correction. This is service-level verification, not HTTP/auth,
@@ -82,10 +135,10 @@ existing scope. Direct SQL closing capture still uses its historical classifier.
 
 ## Export/restore tables
 
-New migration `0021_annual_closing.sql` adds `closing_records`, `closing_sources`, `closing_documents`, `closing_events`. All contain `tenant_id`; composite FKs retain tenant identity. `closing_sources.booking_id` references actual journal rows. `closing_documents` has `(tenant_id,closing_id,document_id)` identity, immutable `content_base64`, `content_sha256`, `bytes`, `metadata` and original document FK. No disk path should be reconstructed by export; use the copied bytes. `closing_events` references a frozen document in the same package. Decisions and mappings live inside the immutable snapshot.
+New migration `0021_annual_closing.sql` adds `closing_records`, `closing_sources`, `closing_documents`, `closing_events`. All contain `tenant_id`; composite FKs retain tenant identity. `closing_sources.booking_id` references actual journal rows. `closing_documents` has `(tenant_id,closing_id,document_id)` identity, immutable `content_sha256`, `bytes`, `metadata` and original document FK. `content_base64` only holds copies of older versions until `files-move` has moved them; the export reads the file through the document. `closing_events` references a frozen document in the same package. Decisions and mappings live inside the immutable snapshot.
 
 Restore order: existing documents/bookings, closing records ascending version, sources, closing documents, then events, all under the existing explicit restricted restore capability. Source and evidence sets are deferred-checked at commit. Every write is audited, and audit failure aborts the transaction. `closings/schema.ts` exports `closingRecords`, `closingSources`, `closingDocuments`, `closingEvents` and `closingSchema`. The mirrors include all migrated columns, FKs, uniqueness and checks. PostgreSQL functions/deferred triggers remain migration-owned. Parent imports/spreads `closingSchema` into `databaseSchema`, integrates export allowlists and imports `ClosingsModule` into AppModule. The actual disposal reporting path uses migration 0023. A newly appended event may add its frozen evidence document, but cannot change the initial originals manifest or existing bytes.
 
 ## Mandatory work not claimed
 
-Automatic closing/opening/appropriation journal execution, complete HGB presentation and legal approval, non-calendar/short fiscal years, versioned official E-Bilanz taxonomy and schema validation, structured tax-adjustment calculator, disclosure artifacts and external verification remain separate work. The Ledger reply reports a calendar year and activity starting 2026-08-24, but this lane has not independently examined those originals. Opening bank/capital originals and the actual opening package remain externally open. No company facts or opening entries are seeded by this implementation. Actual transmission is excluded by user; external DATEV acceptance stays open. Legacy asset review, unsupported asset movements and missing general-ledger evidence block preparation approval rather than being invented.
+Automatic closing/opening/appropriation journal execution, complete HGB presentation and legal approval, non-calendar/short fiscal years, versioned official E-Bilanz taxonomy and schema validation, structured tax-adjustment calculator, disclosure artifacts and external verification remain separate work. The Ledger reply reports a calendar year and activity starting 2026-08-24, but this lane has not independently examined those originals. Opening bank/capital originals and the actual opening package remain externally open. No company facts or opening entries are seeded by this implementation. This preparation package is never transmitted; external DATEV acceptance stays open. Legacy asset review, unsupported asset movements and missing general-ledger evidence block preparation approval rather than being invented.

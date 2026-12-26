@@ -12,20 +12,27 @@ import { AuthRateLimiter } from './common/security/auth-rate-limit';
 import { AuthService } from './auth/auth.service';
 import { BankAccountsModule } from './bank-accounts/bank-accounts.module';
 import { BankingModule } from './banking/banking.module';
+import { AppropriationsModule } from './appropriations/appropriations.module';
 import { BilanzModule } from './bilanz/bilanz.module';
 import { BookingsModule } from './bookings/bookings.module';
 import { CategoriesModule } from './categories/categories.module';
 import { ClosingsModule } from './closings/closings.module';
+import { CompanyTaxModule } from './company-tax/company-tax.module';
 import { ContactsModule } from './contacts/contacts.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { DatabaseModule } from './database/database.module';
 import { DatabaseService } from './database/database.service';
+import { DeadlinesModule } from './deadlines/deadlines.module';
 import { DocumentsModule } from './documents/documents.module';
+import { EBilanzModule } from './ebilanz/ebilanz.module';
 import { EuerModule } from './euer/euer.module';
 import { ExportModule } from './export/export.module';
 import { FilingsModule } from './filings/filings.module';
 import { HealthController } from './health/health.controller';
 import { InvoicesModule } from './invoices/invoices.module';
+import { LegalFormsModule } from './legal-forms/legal-forms.module';
+import { MembersModule } from './members/members.module';
+import { NonprofitModule } from './nonprofit/nonprofit.module';
 import { NumberRangesModule } from './number-ranges/number-ranges.module';
 import { OpenItemsModule } from './open-items/open-items.module';
 import { PeriodsModule } from './periods/periods.module';
@@ -36,12 +43,13 @@ import { StatsModule } from './stats/stats.module';
 import { TokensController } from './tokens/tokens.controller';
 import { UsersModule } from './users/users.module';
 import { UstvaModule } from './ustva/ustva.module';
+import { ReadCacheInterceptor } from './common/read-cache.interceptor';
 import { TenantInterceptor } from './common/tenant.interceptor';
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
-    ThrottlerModule.forRoot([{ ttl: 60_000, limit: 100 }]),
+    ThrottlerModule.forRoot([{ ttl: 60_000, limit: 600 }]),
     DatabaseModule,
     ArticlesModule,
     AssetCategoriesModule,
@@ -52,13 +60,20 @@ import { TenantInterceptor } from './common/tenant.interceptor';
     BookingsModule,
     CategoriesModule,
     ClosingsModule,
+    CompanyTaxModule,
     ContactsModule,
     DashboardModule,
+    DeadlinesModule,
     DocumentsModule,
+    EBilanzModule,
     EuerModule,
     ExportModule,
     FilingsModule,
     InvoicesModule,
+    LegalFormsModule,
+    AppropriationsModule,
+    MembersModule,
+    NonprofitModule,
     NumberRangesModule,
     OpenItemsModule,
     PeriodsModule,
@@ -86,6 +101,8 @@ import { TenantInterceptor } from './common/tenant.interceptor';
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     // Mandantenkontext pro Request (P0-01) — läuft nach dem Guard.
     { provide: APP_INTERCEPTOR, useClass: TenantInterceptor },
+    // Innerhalb des Mandantenkontexts: gleiche Lesezugriffe aus dem Speicher.
+    { provide: APP_INTERCEPTOR, useClass: ReadCacheInterceptor },
   ],
 })
 export class AppModule {}

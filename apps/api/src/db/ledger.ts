@@ -7,6 +7,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
+import { auditMentions } from './audit-mentions';
 import { contacts } from './sales';
 import {
   bigint,
@@ -147,7 +148,7 @@ export const numberRanges = pgTable(
     ),
     check(
       'number_ranges_values_check',
-      sql`${t.kind} IN ('invoice', 'quote', 'receipt') AND ${t.current} >= 0 AND (${t.year} IS NULL OR ${t.year} BETWEEN 1900 AND 9999)`,
+      sql`${t.kind} IN ('invoice', 'quote', 'receipt', 'donation') AND ${t.current} >= 0 AND (${t.year} IS NULL OR ${t.year} BETWEEN 1900 AND 9999)`,
     ),
   ],
 );
@@ -293,6 +294,10 @@ export const bookings = pgTable(
       .on(t.tenantId, t.reversalOf)
       .where(sql`${t.reversalOf} IS NOT NULL`),
     index('bookings_journal_group_idx').on(t.tenantId, t.journalGroupId),
+    index('bookings_tenant_date_idx').on(t.tenantId, t.bookingDate, t.id),
+    index('bookings_invoice_idx')
+      .on(t.tenantId, t.invoiceId)
+      .where(sql`${t.invoiceId} IS NOT NULL`),
     check(
       'bookings_journal_draft_check',
       sql`(${t.journalDraftVersion} IS NULL AND ${t.journalGroupId} IS NULL) OR (${t.journalDraftVersion} IS NOT NULL AND ${t.journalDraftVersion} = 'period-lock-v1' AND ${t.journalGroupId} IS NOT NULL AND ${t.type} = 'entry')`,
@@ -402,6 +407,7 @@ export const bookingDocuments = pgTable(
   },
   (t) => [
     primaryKey({ columns: [t.bookingId, t.documentId] }),
+    index('booking_documents_document_idx').on(t.tenantId, t.documentId),
     foreignKey({
       name: 'booking_documents_tenant_booking_fk',
       columns: [t.tenantId, t.bookingId],
@@ -446,7 +452,19 @@ export const auditEvents = pgTable(
     before: jsonb('before'),
     after: jsonb('after'),
   },
-  (t) => [index('audit_events_entity_idx').on(t.entity, t.entityId)],
+  (t) => [
+    index('audit_events_entity_idx').on(t.entity, t.entityId),
+    index('audit_events_record_idx').on(
+      t.tenantId,
+      t.entityId,
+      t.occurredAt,
+      t.id,
+    ),
+    index('audit_events_mentions_idx').using(
+      'gin',
+      auditMentions(sql`${t.before}`, sql`${t.after}`),
+    ),
+  ],
 );
 
 /** Gesamtes Ledger-Schema (fuer den Integrator: Spread in databaseSchema). */

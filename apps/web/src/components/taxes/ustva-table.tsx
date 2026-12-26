@@ -64,7 +64,7 @@ export function UstvaTable({ report, label }: { report: UstvaReport; label: stri
                 <TableBody id={`ustva-${group.id}-details`} hidden={!open} className="bg-muted/30">
                   {group.lines.map((line) => <TableRow key={line.label}>
                     <TableCell className="whitespace-normal py-3 pr-4 pl-11 text-muted-foreground hyphens-auto">{line.label}</TableCell>
-                    <TableCell className="text-right">{line.basis ? <Amount value={formatMinor(report[line.basis])} code={line.basisCode} /> : "–"}</TableCell>
+                    <TableCell className="text-right">{line.basis ? <Amount value={formatMinor(report[line.basis] ?? 0)} code={line.basisCode} /> : "–"}</TableCell>
                     <TableCell className="pr-4 text-right max-sm:pr-3">{line.tax ? <Amount value={formatMinor(report[line.tax])} code={line.taxCode} /> : "–"}</TableCell>
                   </TableRow>)}
                   {group.unsupported && <TableRow><TableCell colSpan={3} className="whitespace-normal py-3 pr-4 pl-11 text-xs text-muted-foreground">{group.unsupported}</TableCell></TableRow>}

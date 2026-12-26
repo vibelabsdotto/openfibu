@@ -42,7 +42,7 @@ Typische Angaben:
 - Verwendungszweck
 - Bankreferenz
 
-Banktransaktionen können über eine Bank-API, Open Banking, Kontoauszüge, CSV, MT940 oder CAMT erfasst werden. Eine vorgemerkte oder lediglich angekündigte Bewegung ist noch keine bestätigte Kontobewegung. Importvorschau und ausdrückliche Übernahme bleiben getrennt.
+Banktransaktionen können über eine Bank-API, Open Banking, Kontoauszüge, CSV, MT940 oder CAMT erfasst werden. Eine vorgemerkte oder lediglich angekündigte Bewegung ist noch keine bestätigte Kontobewegung. Ein Abruf übernimmt eindeutige neue Umsätze direkt. Unklare Umsätze und Kontoauszüge aus Dateien werden erst nach ausdrücklicher Bestätigung übernommen.
 
 Die Banktransaktion belegt zunächst den Geldfluss. Sie bestimmt nicht automatisch den Geschäftsvorfall, das passende Buchungskonto oder die Steuerbehandlung. Der Name eines Zahlungsempfängers ist keine ausreichende Kontierung.
 
@@ -77,7 +77,7 @@ Dateiformat und fachliche Rolle sind getrennt. XML kann eine Rechnung, einen Ban
 
 ## Bankimport-Nachweis
 
-Ein Bankimport-Nachweis ist die gespeicherte Originalquelle eines Bankabrufs oder Imports. Beim FinTS-Abruf sind das derzeit CAMT-XML oder MT940-Daten. Diese Quelle bleibt mit Prüfsumme, Importlauf und den daraus gelesenen Banktransaktionen verbunden.
+Ein Bankimport-Nachweis ist die gespeicherte Originalquelle eines Bankabrufs oder Imports. Beim Abruf sind das je nach Bank CAMT-XML, MT940-Daten oder die JSON-Antwort der Bank-API. Diese Quelle bleibt mit Prüfsumme, Importlauf und den daraus gelesenen Banktransaktionen verbunden.
 
 Der Nachweis dient der Herkunfts- und Integritätsprüfung. Er ist kein zusätzlich zu kontierender Geschäftsvorfall und keine Eingangsrechnung. Eine Quelldatei kann mehrere Banktransaktionen enthalten. Ein Importlauf kann mehrere Quelldateien enthalten.
 
@@ -114,6 +114,52 @@ Rechnungsbetrag, bereits buchhalterisch realisierter Betrag und Zahlungsstand si
 **Zuordnung** verbindet vorhandene Objekte. Eine Belegverknüpfung erzeugt nicht automatisch eine Buchung. Wird beim Rechnungsausgleich zusätzlich eine Zahlungsbuchung benötigt, muss der Bedienweg diese wirtschaftliche Wirkung ausdrücklich benennen und genau einmal ausführen. Eine bereits erfasste Zahlungsbuchung darf nicht erneut entstehen, nur weil ihr Bankbezug ergänzt wird.
 
 **Festschreibung** übernimmt einen geprüften Buchungsentwurf unveränderbar ins Journal. Historische Buchungen werden über den vorgesehenen Storno- oder Korrekturweg berichtigt, nicht durch heimliches Überschreiben.
+
+## Unternehmensprofil und Beteiligte
+
+**Unternehmensform** (Rechtsform) ist ein Eintrag im Katalog der API mit Eigenschaften wie Register, Kapital, Steuern und Fristen. **Unternehmensprofil** ist der Stand des eigenen Unternehmens ab einem Datum („gilt ab“). Eine Änderung ist ein neuer Stand und deutet frühere Vorgänge nicht um.
+
+**Tätigkeit** (Gewerbe, freier Beruf, Vermögensverwaltung …) ist unabhängig von der Form und entscheidet zum Beispiel über die Gewerbesteuer. **Beteiligte** sind Inhaber, Gesellschafter, Mitglieder, Wohnungseigentümer oder stille Beteiligte. **Vollhafter** haften unbegrenzt, **Kommanditisten** nur mit ihrer Haftsumme. **Rumpfjahr** ist ein Geschäftsjahr mit weniger als zwölf Monaten.
+
+**Einrichtung** ist der geführte Ablauf nach der ersten Anmeldung. Er speichert Unternehmensprofil, Firmenprofil und Beteiligte zusammen. **Firmenprofil** ist der eigene Kontakt mit Name, Anschrift und Steuernummern, der auf Rechnungen steht.
+
+**Mandant** ist ein Unternehmen mit eigenen Daten auf einem Server. **Selbst gehostet** heißt ein Mandant je Server, **gehostet** ein Mandant je Registrierung.
+
+## Jahresabschluss, Stand, Mappe und Einreichung
+
+- **Stand:** festgehaltene Version des Jahresabschlusses mit allen Zahlen, Antworten und Unterlagen. Sie ändert sich nicht mehr. Ändern sich danach Buchungen oder Antworten, gilt sie nicht mehr und eine neue Version ist nötig.
+- **E-Bilanz:** Bilanz, GuV und Konten eines Stands als Datei nach der amtlichen Taxonomie. Sie rechnet nicht neu.
+- **Testsendung:** Sendung mit Testmerker. Sie gilt beim Finanzamt nicht als Abgabe und erzeugt keine Einreichung.
+- **Unklare Sendung:** Niemand weiß, ob die E-Bilanz angekommen ist. Vor der Klärung wird nicht noch einmal gesendet.
+- **Besteuerungszeitraum:** die Geschäftsjahre, die zusammen eine Steuererklärung ergeben. Meist eines, bei zwei Geschäftsjahren mit Ende im selben Jahr beide, bei der Auflösung einer Körperschaft bis zu drei Jahre.
+- **Rumpfjahr:** Geschäftsjahr mit weniger als zwölf Monaten, zum Beispiel nach der Gründung oder bei einem Wechsel des Geschäftsjahres.
+- **Auflösung:** Zeit vom Beschluss, die Firma zu beenden, bis alles verkauft, bezahlt und verteilt ist. Sie beginnt mit einer Eröffnungsbilanz und endet mit der **Schlussbilanz**.
+- **Buchungsvorschlag:** berechnete Abschlussbuchung, zum Beispiel Rückstellung, Steuern oder Rücklage. Er ist erst nach Auftrag ein Entwurf und erst nach der Periodensperre festgeschrieben.
+- **Abschluss ohne Bilanz:** derselbe geführte Weg für Unternehmen mit EÜR oder einfachen Aufzeichnungen. **Ausfüllblatt** nennt je Vordruck Zeile, Wert und Herkunft; eingetragen wird es in Mein ELSTER.
+- **Mappe:** alles, was ein Empfänger braucht, mit Ort, Frist, Zugang und Schritten.
+- **Einreichung:** Vermerk, dass eine Mappe außerhalb von OpenFibu abgegeben wurde, mit Datum, Beleg und den eingereichten Dateien. Sie ist keine Bestätigung der Behörde.
+
+**Kapitalkonto** zeigt, was einer Person am Unternehmen gehört: Einlagen, Entnahmen und Ergebnisanteil. Das **Verrechnungskonto** eines Kommanditisten ist davon getrennt und eine Schuld der Gesellschaft. **Einlage** und **Entnahme** sind keine Umsätze.
+
+**Ergebnisverwendung** ist die Entscheidung, was mit dem Gewinn oder Verlust eines Geschäftsjahres geschieht: Rücklage, Anteile der Gesellschafter, Ausschüttung oder Vortrag. Sie besteht aus mehreren Buchungen und wird nur als Ganzes gebucht und storniert. Der **Beschluss** ist ihr Beleg. Ein Vorschlag ist noch keine Verwendung.
+
+**Termin** ist eine gesetzliche Frist, die aus Profil und Zeitraum folgt. Abhaken ist eine eigene Notiz und keine Übermittlung an ein Amt. **Voranmeldungszeitraum** ist der Monat oder das Vierteljahr der Umsatzsteuervoranmeldung.
+
+**Kleinunternehmer** ist ein Umsatzsteuerstatus nach § 19 UStG und keine Unternehmensform. **Grenze** ist ein Schwellenwert, ab dem eine andere Regel gilt. **Steuervorschau** ist eine Schätzung aus den Buchungen und keine Steuererklärung.
+
+## Gemeinnützigkeit, Mitglieder und WEG
+
+**Einkunftsart** sagt, nach welcher Regel eine Einnahme besteuert wird: Gewerbebetrieb, Kapitalvermögen, Vermietung oder sonstige Einkünfte. Vereine und Stiftungen ohne Gemeinnützigkeit versteuern jede für sich. **Grundstockvermögen** ist das Vermögen, das eine Stiftung dauerhaft behalten muss (§ 83c BGB). **Jahresrechnung** heißt der Rechenschaftsbericht der Stiftung an die Stiftungsaufsicht.
+
+**Bereich** ordnet Einnahmen und Ausgaben gemeinnütziger Organisationen zu: ideeller Bereich, Vermögensverwaltung, Zweckbetrieb oder wirtschaftlicher Geschäftsbetrieb. Vereine und Stiftungen ohne Gemeinnützigkeit haben drei: Mitglieder und Satzung (Stiftung: Stiftungszweck), Vermögensverwaltung und wirtschaftlicher Betrieb. Er ist weder Konto noch Kategorie noch Steuerfall. **Rücklage nach § 62 AO** hält Mittel fest, die nicht zeitnah verwendet werden müssen; sie ist eine Nebenrechnung und keine Buchung.
+
+**Zuwendungsbestätigung** ist die amtliche Spendenquittung. Einmal ausgestellt, bleibt sie unverändert und kann nur **ungültig** werden.
+
+**Beitragslauf** berechnet Beiträge oder Hausgeld für alle Mitglieder oder Eigentümer eines Zeitraums. **Fällig** heißt: Der Betrag ist offen. Erst die Zahlung ist Geldeingang.
+
+**Wirtschaftsplan** legt die Vorschüsse eines Jahres fest, die **Jahresabrechnung** die Abweichung davon: **Nachschuss** oder Guthaben. **Verteilschlüssel** ist der Maßstab je Kostenart. Der **Vermögensbericht** zeigt Erhaltungsrücklage und Vermögen zum Jahresende.
+
+**Eigentümer mit Umsatzsteuer** zahlt sein Hausgeld netto zuzüglich Umsatzsteuer und bekommt eine Rechnung, weil die Gemeinschaft für ihn auf die Steuerbefreiung verzichtet hat. Das ist eine Eigenschaft des Eigentümers, keine Unternehmensform.
 
 ## Zusammenspiel
 

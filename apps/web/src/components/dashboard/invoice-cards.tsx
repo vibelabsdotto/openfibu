@@ -26,8 +26,9 @@ import {
   ItemGroup,
   ItemTitle,
 } from "@/components/ui/item"
-import { lazy,Suspense } from "react"
-const Ranking=lazy(()=>import("./ranking"))
+import { Suspense } from "react"
+import { onDemand } from "@/lib/on-demand"
+const Ranking = onDemand(() => import("./ranking").then((module) => module.default))
 import { NoData, ResourceContent } from "./dashboard-parts"
 import { formatDate, formatMinor } from "@/lib/format"
 import { sumMoney } from "./dashboard-format"

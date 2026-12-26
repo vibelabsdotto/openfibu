@@ -1,5 +1,6 @@
 "use client"
 
+import { useQueryClient } from "@tanstack/react-query"
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react"
 import Link from "@/lib/navigation"
 import { ChevronRightIcon, DownloadIcon, FilePlusIcon, RefreshCwIcon } from "lucide-react"
@@ -24,15 +25,14 @@ import {
   closingError,
   createClosing,
   downloadClosingDocument,
-  latestBookingYear,
-  listClosings,
-  listEvidenceDocuments,
-  readClosing,
   type ClosingEventType,
   type ClosingRecord,
   type ClosingStatus,
   type EvidenceDocument,
 } from "@/lib/closings"
+import type { BookkeepingOwner } from "@/lib/bookkeeping-api"
+import { closingListQuery, closingQuery, evidenceQuery, latestYearQuery } from "@/lib/closing-queries"
+import { useResourceQuery } from "@/lib/resources"
 import { documentSize } from "@/lib/documents"
 import { formatDate, formatDateTime, formatMinor } from "@/lib/format"
 
@@ -105,39 +105,15 @@ function Facts({ rows }: { rows: [string, ReactNode][] }) {
   </dl>
 }
 
-export function ClosingsSection() {
-  const [list, setList] = useState<{ items: ClosingRecord[]; total: number } | null>(null)
-  const [error, setError] = useState<string | null>(null)
+export function ClosingsSection({ owner }: { owner: BookkeepingOwner }) {
   const [revision, setRevision] = useState(0)
-  const [suggestedYear, setSuggestedYear] = useState<number | null>(null)
+  const { data: list, error } = useResourceQuery(closingListQuery(owner, LIST_LIMIT), closingError, { revision })
+  // Only a suggestion. Without it the form falls back to the current year.
+  const { data: suggestedYear } = useResourceQuery(latestYearQuery(owner), closingError)
   const [create, setCreate] = useState<{ opener: HTMLElement; predecessor: ClosingRecord | null } | null>(null)
   const [detail, setDetail] = useState<{ id: string; opener: HTMLElement } | null>(null)
 
-  useEffect(() => {
-    const controller = new AbortController()
-    void listClosings(AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]), { limit: LIST_LIMIT })
-      .then((result) => {
-        if (controller.signal.aborted) return
-        setList({ items: result.data, total: result.total })
-        setError(null)
-      })
-      .catch((cause) => {
-        if (controller.signal.aborted) return
-        setError(closingError(cause))
-      })
-    return () => controller.abort()
-  }, [revision])
-
-  useEffect(() => {
-    const controller = new AbortController()
-    // Only a suggestion. Without it the form falls back to the current year.
-    void latestBookingYear(AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]))
-      .then((year) => { if (!controller.signal.aborted) setSuggestedYear(year) })
-      .catch(() => undefined)
-    return () => controller.abort()
-  }, [])
-
-  const items = list?.items ?? []
+  const items = list?.data ?? []
   const latestByYear = new Map<number, ClosingRecord>()
   for (const closing of items) {
     const current = latestByYear.get(closing.year)
@@ -217,6 +193,7 @@ export function ClosingsSection() {
     />}
 
     {detail && <ClosingDetailDrawer
+      owner={owner}
       key={detail.id}
       id={detail.id}
       opener={detail.opener}
@@ -324,7 +301,8 @@ function CreateClosingDrawer({ opener, initialPredecessor, suggestedYear, latest
   </BookkeepingDrawer>
 }
 
-function ClosingDetailDrawer({ id, opener, items, onChanged, onClosed }: {
+function ClosingDetailDrawer({ owner, id, opener, items, onChanged, onClosed }: {
+  owner: BookkeepingOwner
   id: string
   opener: HTMLElement
   items: ClosingRecord[]
@@ -332,9 +310,9 @@ function ClosingDetailDrawer({ id, opener, items, onChanged, onClosed }: {
   onClosed: (followUp: ClosingRecord | null) => void
 }) {
   const formId = useId()
-  const [closing, setClosing] = useState<ClosingRecord | null>(null)
-  const [loadError, setLoadError] = useState<string | null>(null)
   const [revision, setRevision] = useState(0)
+  const client = useQueryClient()
+  const { data: closing, error: loadError } = useResourceQuery(closingQuery(owner, id), closingError, { revision })
   const [followUp, setFollowUp] = useState<ClosingRecord | null>(null)
 
   const [type, setType] = useState<ClosingEventType>("approved_preparation")
@@ -343,34 +321,14 @@ function ClosingDetailDrawer({ id, opener, items, onChanged, onClosed }: {
   const [note, setNote] = useState("")
   const [eventBusy, setEventBusy] = useState(false)
   const [eventError, setEventError] = useState<string | null>(null)
-  const [docs, setDocs] = useState<{ list?: EvidenceDocument[]; error?: string }>({})
   const [docsRevision, setDocsRevision] = useState(0)
   const [downloadBusy, setDownloadBusy] = useState<string | null>(null)
   const [downloadError, setDownloadError] = useState<string | null>(null)
   const action = useRef<AbortController | null>(null)
   useEffect(() => () => action.current?.abort(), [])
 
-  useEffect(() => {
-    const controller = new AbortController()
-    void readClosing(id, AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]))
-      .then((record) => {
-        if (controller.signal.aborted) return
-        setClosing(record)
-        setLoadError(null)
-      })
-      .catch((cause) => { if (!controller.signal.aborted) setLoadError(closingError(cause)) })
-    return () => controller.abort()
-  }, [id, revision])
-
   const needsEvidence = !!closing && closing.events.length === 0
-  useEffect(() => {
-    if (!needsEvidence) return
-    const controller = new AbortController()
-    void listEvidenceDocuments(AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]))
-      .then((list) => { if (!controller.signal.aborted) setDocs({ list }) })
-      .catch((cause) => { if (!controller.signal.aborted) setDocs({ error: closingError(cause) }) })
-    return () => controller.abort()
-  }, [needsEvidence, docsRevision])
+  const docs = useResourceQuery(evidenceQuery(owner), closingError, { revision: docsRevision, enabled: needsEvidence })
 
   const predecessor = closing?.replaces_id ? items.find((item) => item.id === closing.replaces_id) ?? null : null
   const successor = closing ? items.find((item) => item.replaces_id === closing.id) ?? null : null
@@ -395,7 +353,7 @@ function ClosingDetailDrawer({ id, opener, items, onChanged, onClosed }: {
     void addClosingEvent(closing.id, { type: decided, document_id: evidence.id, reference, note }, AbortSignal.any([controller.signal, AbortSignal.timeout(60000)]))
       .then((record) => {
         if (controller.signal.aborted) return
-        setClosing(record)
+        client.setQueryData(closingQuery(owner, id).queryKey, record)
         setEvidence(null)
         setReference("")
         setNote("")
@@ -506,10 +464,10 @@ function ClosingDetailDrawer({ id, opener, items, onChanged, onClosed }: {
             </Field>
             <Field>
               <FieldLabel htmlFor={`${formId}-evidence`}>Nachweisbeleg</FieldLabel>
-              {!docs.list && !docs.error ? <Skeleton className="h-9 w-full" />
-                : docs.error ? <Alert variant="destructive"><AlertTitle>Belege nicht geladen</AlertTitle><AlertDescription>{docs.error}<Button type="button" variant="outline" className="w-fit" onClick={() => { setDocs({}); setDocsRevision((value) => value + 1) }}>Erneut laden</Button></AlertDescription></Alert>
-                  : !docs.list?.length ? <p className="text-sm text-muted-foreground">Noch keine Belege vorhanden.</p>
-                    : <Combobox items={docs.list} value={evidence} disabled={eventBusy} onValueChange={(value) => { setEvidence(value); setEventError(null) }}
+              {!docs.data && !docs.error ? <Skeleton className="h-9 w-full" />
+                : docs.error ? <Alert variant="destructive"><AlertTitle>Belege nicht geladen</AlertTitle><AlertDescription>{docs.error}<Button type="button" variant="outline" className="w-fit" onClick={() => { setDocsRevision((value) => value + 1) }}>Erneut laden</Button></AlertDescription></Alert>
+                  : !docs.data?.length ? <p className="text-sm text-muted-foreground">Noch keine Belege vorhanden.</p>
+                    : <Combobox items={docs.data} value={evidence} disabled={eventBusy} onValueChange={(value) => { setEvidence(value); setEventError(null) }}
                       itemToStringValue={(doc) => doc.id} itemToStringLabel={(doc) => `${doc.number} ${doc.filename}`} isItemEqualToValue={(a, b) => a.id === b.id}
                       filter={(doc, query) => `${doc.number} ${doc.filename} ${doc.info} ${formatDate(doc.date)}`.toLocaleLowerCase("de-DE").includes(query.toLocaleLowerCase("de-DE"))}>
                       <ComboboxInput id={`${formId}-evidence`} placeholder="Belegnummer oder Dateiname" showClear />

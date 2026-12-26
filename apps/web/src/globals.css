@@ -84,6 +84,7 @@
 }
 
 .dark {
+    color-scheme: dark;
     --background: oklch(0.145 0 0);
     --foreground: oklch(0.985 0 0);
     --card: oklch(0.205 0 0);
@@ -133,5 +134,15 @@
 @media (max-width: 767px) {
   [data-slot="sidebar-wrapper"]:has(> [data-slot="mobile-topbar"]) {
     flex-direction: column;
+  }
+}
+/* A report marked as print area prints alone, in dark mode as well. */
+@media print {
+  body:has([data-print-area]) :not(:has([data-print-area]), [data-print-area], [data-print-area] *) {
+    display: none;
+  }
+  [data-print-area] * {
+    color: black;
+    background: none;
   }
 }

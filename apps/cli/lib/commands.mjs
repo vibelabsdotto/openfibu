@@ -7,7 +7,7 @@
 import { ApiError, UsageError, connect, download, request, upload } from "./client.mjs";
 import { booleanFlag, integerFlag, jsonFlag, LIST_FLAGS, listQuery } from "./fields.mjs";
 import { dateFlag, invoiceCorrectionSendBody, invoiceFinalizeBody, invoiceSendBody, invoiceTracking, invoiceDeliveryLabel, INVOICE_PDF_HELP, TAX_SUPPLEMENT_HELP, PENDING_TAX_FLAGS, positiveEuroFlag } from "./financial-commands.mjs";
-import { BOOKING_TAX_HELP, BOOKING_TAX_FLAGS, bookingLifecycleLabel, bookingTaxFields, bookingTaxLines, copyBookingTax, sameBookingId, validateBookingFilters, writeBooking } from "./booking-tax.mjs";
+import { BOOKING_TAX_HELP, BOOKING_TAX_FLAGS, bookingLifecycleLabel, bookingTaxFields, bookingTaxLines, copyBookingTax, printWarnings, sameBookingId, validateBookingFilters, writeBooking } from "./booking-tax.mjs";
 import { draftDetails, draftFields, draftItemInput, invoiceVersion, INVOICE_REQUIRED_FIELDS_HELP } from "./invoice-inputs.mjs";
 import { monthlyFinalizeBody, monthlyPaymentBody, MONTHLY_PAYMENT_FLAGS, MONTHLY_SERVICE_HELP } from "./invoice-monthly-commands.mjs";
 import { removeWorkflowRecord, WORKFLOW_REMOVAL_HELP } from "./workflow-removal.mjs";
@@ -131,10 +131,10 @@ export const COMMAND_FLAGS = {
   health: GLOBAL_FLAGS,
   bookings: [...GLOBAL_FLAGS, "type", "from", "to", "coa", "contact", "currency", "min", "max", "limit", "page"],
   "booking show": [...GLOBAL_FLAGS, "id"],
-  "booking add": [...GLOBAL_FLAGS, "type", "date", "amount", "tax-date", "tax-rate", "tax-amount", "currency", "coa", "counter-coa", "contact", "category", "doc-number", "document-number", "iban", "notes", "rationale", "status"],
+  "booking add": [...GLOBAL_FLAGS, "type", "date", "amount", "tax-date", "tax-rate", "tax-amount", "currency", "coa", "counter-coa", "contact", "category", "doc-number", "document-number", "iban", "notes", "rationale", "status", "sphere"],
   "booking update": [...GLOBAL_FLAGS, "id", "type", "date", "amount", "tax-date", "tax-rate", "tax-amount", "currency", "coa", "counter-coa", "contact", "category", "doc-number", "document-number", "iban", "notes", "rationale", "status"],
   "booking rm": [...GLOBAL_FLAGS, "id"],
-  "booking reverse": [...GLOBAL_FLAGS, "id", "reason"],
+  "booking reverse": [...GLOBAL_FLAGS, "id", "reason", "date"],
   "booking link-doc": [...GLOBAL_FLAGS, "id", "document-id"],
   "booking unlink-doc": [...GLOBAL_FLAGS, "id", "document-id"],
   "booking suggest": [...GLOBAL_FLAGS, "bank-id"],
@@ -198,7 +198,7 @@ export const COMMAND_FLAGS = {
   setup: [...GLOBAL_FLAGS, "display-name", "entity-type", "legal-name", "tax-id", "tax-number", "first-name", "last-name", "email", "phone", "website", "street", "zip", "city", "country", "address-kind", "bank-name", "iban", "bic", "holder", "receipt-prefix", "receipt-letter", "categories", "skip-categories", "skip-bank", "skip-range"]
 };
 
-for (const key of ["bookings", "documents", "accounts", "skr", "contacts", "articles", "invoices", "quotes", "assets", "categories", "category list", "reminders", "open-items"]) {
+for (const key of ["documents", "accounts", "skr", "contacts", "articles", "invoices", "quotes", "assets", "categories", "category list", "reminders", "open-items"]) {
   COMMAND_FLAGS[key] = [...new Set([...COMMAND_FLAGS[key], ...LIST_FLAGS])];
 }
 for (const key of ["contact add", "contact update"]) COMMAND_FLAGS[key].push("addresses", "types", "roles", "role", "logo-path");
@@ -219,13 +219,13 @@ COMMAND_FLAGS["article update"].push("expected-version");
 COMMAND_FLAGS["invoice finalize"].push("monthly-services");
 COMMAND_FLAGS["invoice payment add"].push(...MONTHLY_PAYMENT_FLAGS);
 for (const key of ["booking add", "booking update"]) COMMAND_FLAGS[key] = [...new Set([...COMMAND_FLAGS[key], ...BOOKING_TAX_FLAGS])];
-COMMAND_FLAGS.bookings.push("include-counter");
+COMMAND_FLAGS.bookings.push("include-counter", "flat");
 COMMAND_FLAGS["booking add"].push("document-id");
 for (const key of ["asset add", "asset update"]) COMMAND_FLAGS[key].push("parent-id", "booking-id");
 COMMAND_FLAGS.assets.push("parent-id");
 for (const key of ["bookings", "documents", "accounts", "skr", "contacts", "articles", "invoices", "quotes", "assets", "categories", "category list", "reminders", "number-ranges", "number-ranges list"]) COMMAND_FLAGS[key].push("archived");
 COMMAND_FLAGS.setup.push("invoice-prefix", "invoice-letter", "quote-prefix", "quote-letter", "skr-account");
-COMMAND_FLAGS["asset add"].push("movable-asset", "independently-usable", "fixed-asset-coa-id", "depreciation-coa-id", "declining-rate");
+COMMAND_FLAGS["asset add"].push("extra-booking-ids", "movable-asset", "independently-usable", "fixed-asset-coa-id", "depreciation-coa-id", "declining-rate");
 COMMAND_FLAGS["asset update"].push("declining-rate");
 
 /**
@@ -246,6 +246,9 @@ export function checkUnknownFlags(key, flags) {
 }
 
 // ------------------------------------------------------------------- bookings
+
+export const BOOKINGS_LIST_HELP = `Aufbau: Jede Zeile ist eine Buchung, ein Bankkopf (type bank) oder eine Teilbuchung (type entry). Ein Bankkopf enthält seine Teilbuchungen zusätzlich unter entries, dort zeigt parent_booking_id auf den Bankkopf. Teilbuchungen mit dem Bankkonto im Soll stehen ohne Weiteres nur unter entries; --include-counter true zeigt sie auch als eigene Zeile.
+--flat liefert jede Buchung genau einmal als eigene Zeile, ohne entries. Zusammengehöriges findet parent_booking_id. Für Skripte und Summen diese Form nehmen.`;
 
 export const BOOKING_STATUS_HELP = `Ein Bankkopf ist die importierte Bankquelle, keine Journalbuchung. allocation_status beschreibt die Zuordnung: unassigned|partial|complete. journal_status beschreibt die Festschreibung der verknüpften Entries: unposted|partial|posted. Diese Felder gelten nur für Bankköpfe; Entries liefern null und behalten ihren eigenen lifecycle draft|posted|reversed.
 status open|linked|ok und lifecycle bleiben getrennt erhalten. linked bedeutet keine Festschreibung. Fehlende oder unbekannte Statusfelder älterer Server bleiben unbekannt; keine Ableitung aus linked, Konten oder Bankkopf-lifecycle. --json erhält alle API-Felder unverändert.
@@ -271,6 +274,7 @@ export async function cmdBookings(args, ctx) {
     path: "/v1/bookings",
     query: { ...listQuery(args),
       type: flag(args, "type"), include_counter: flag(args, "include-counter"),
+      ...(args.flat === true ? { flat: "true" } : {}),
       from: flag(args, "from"),
       to: flag(args, "to"),
       coa: flag(args, "coa"),
@@ -283,7 +287,11 @@ export async function cmdBookings(args, ctx) {
     },
     token: key
   });
-  const { rows, total } = asList(data, "bookings");
+  const { rows } = asList(data, "bookings");
+  // The list carries no total. A full page may continue, also for --json readers.
+  const page = Number(flag(args, "page") ?? 1);
+  if (rows.length === Number(flag(args, "limit") ?? 50))
+    console.error(`Hinweis: Seite ${page} ist voll. Weitere Buchungen mit --page ${page + 1}, je Seite höchstens --limit 100.`);
   if (ctx.json) return emit(ctx, "", data);
   if (rows.length === 0) return console.log("Keine Buchungen gefunden.");
   console.log(
@@ -297,15 +305,16 @@ export async function cmdBookings(args, ctx) {
         status: b.status ?? "",
         ...bookingStatusFields(b),
         doc: b.document_number ?? "",
+        ...(args.flat === true ? { bankkopf: b.parent_booking_id ? short(b.parent_booking_id) : "" } : {}),
         notes: (b.notes ?? "").slice(0, 40)
       })),
-      ["id", "date", "type", "amount", ...Object.keys(bookingTaxFields({})), "status", "lifecycle", "Zuordnung", "Journal", "doc", "notes"]
+      ["id", "date", "type", "amount", ...Object.keys(bookingTaxFields({})), "status", "lifecycle", "Zuordnung", "Journal", "doc", ...(args.flat === true ? ["bankkopf"] : []), "notes"]
     )
   );
-  console.log(`\n${rows.length}/${total} Buchung(en) auf ${url}`);
+  console.log(`\n${rows.length} Buchung(en) auf ${url}`);
 }
 
-export const BOOKING_HELP = `openfibu booking — show | add | update | entry add | journal | journal show | tax-cases | rm | reverse | link-doc | unlink-doc | suggest
+export const BOOKING_HELP = `openfibu booking — show | add | update | bulk | cents | rounding-difference | entry add | journal | journal show | tax-cases | rm | reverse | link-doc | unlink-doc | suggest
 
 Usage:
   openfibu booking show --id <id>
@@ -314,19 +323,24 @@ Usage:
   openfibu booking journal show --id <entry-id>
   openfibu booking add --type bank|entry --date <iso> --amount <eur>
                               [--tax-date <iso>] [--tax-rate <n>] [--coa <id>] [--counter-coa <id>]
-                              [--contact <id>] [--category <id>] [--doc-number <v>]
+                              [--contact <id>] [--category <id>] [--document-number <v>] (auch --doc-number)
                               [--iban <v>] [--currency EUR] [--notes <buchungstext>]
                               [--rationale <herleitung>] [--status draft]
+                              [--sphere ideal|assets|purpose|business] (Vereine und Stiftungen, purpose nur gemeinnützig)
                               (standardmäßig draft, auch mit beiden Konten)
   --notes ist der Buchungstext: kurz und lesbar, höchstens etwa 60 Zeichen mit
   Leerzeichen. Kursrechnung, Rechtsgrundlage und Begründung gehören in --rationale.
   openfibu booking update --id <id> [--amount <eur> ...] [--tax-date <iso>]
-  openfibu booking rm --id <id>   (nur drafts; sonst reverse)
-  openfibu booking reverse --id <id> [--reason <v>]   (Storno per Gegenbuchung)
+  openfibu booking rm --id <id>   (nur drafts, auch ein Storno-Entwurf; sonst reverse)
+  openfibu booking reverse --id <id> --reason <v> [--date <iso>]   (Storno per Gegenbuchung;
+                              ohne --date am Tag der Buchung, sonst am ersten offenen Tag danach)
   openfibu booking link-doc --id <bookingId> --document-id <docId>
   openfibu booking unlink-doc --id <bookingId> --document-id <docId>
   openfibu booking suggest --bank-id <id>
   openfibu booking entry add --id <bankkopf-id> --amount <eur> [--tax-date <iso>] [--tax-category <kategorie> ...]
+  openfibu booking bulk preview|apply|status   (mehrere Bankumsätze gleich kontieren)
+  openfibu booking cents [apply]   (Entwürfe auf ganze Cent stellen)
+  openfibu booking rounding-difference [book] --period YYYY-MM
   --tax-date ist das Steuerdatum (Leistungszeitpunkt). Reverse Charge (rc-incoming-*) und
   jeder Fall mit tax_date in den Pflichtfeldern braucht es ausdrücklich, sonst 422
   reverse_charge_tax_date_required bzw. tax_context_required.
@@ -351,7 +365,8 @@ const BOOKING_FIELDS = [
   ["iban", "foreign_iban"],
   ["notes", "notes"],
   ["rationale", "rationale"],
-  ["status", "status"]
+  ["status", "status"],
+  ["sphere", "sphere"]
 ];
 
 /** Stored tax date, or the derived one marked as not stored. */
@@ -431,6 +446,7 @@ export async function cmdBookingReverse(args, ctx) {
   const id = need(args, "id", "openfibu booking reverse needs --id <id>");
   const body = {};
   if (args.reason) body.reason = args.reason;
+  if (args.date) body.date = args.date;
   const data = await writeBooking(url, { key, method: "POST", path: `/v1/bookings/${encodeURIComponent(id)}/reverse`, body });
   const b = data?.booking ?? data;
   const originalData = await request(url, { path: `/v1/bookings/${encodeURIComponent(id)}`, token: key });
@@ -438,7 +454,7 @@ export async function cmdBookingReverse(args, ctx) {
   const historical = original?.lifecycle === "reversed" && sameBookingId(original.reversed_by, b.id);
   const pending = b.lifecycle === "draft" && original?.lifecycle === "posted" && (original.reversed_by === null || sameBookingId(original.reversed_by, b.id));
   if (!sameBookingId(original?.id, id) || !sameBookingId(b.reversal_of, id) || (!historical && !pending)) throw new UsageError(`Stornorücklesung nicht bestätigt. booking show ${id} --json lesen; nicht erneut stornieren.`);
-  emit(ctx, `✓ Gegenbuchung ${b.id} zu ${id}, beide zurückgelesen${b.lifecycle === "draft" ? "; geschützter Entwurf bis zur Periodensperre" : ""}\n${bookingTaxLines(b)}\n${bookingStatusLines(b)}`, data);
+  emit(ctx, `✓ Gegenbuchung ${b.id} zu ${id}, beide zurückgelesen${b.lifecycle === "draft" ? "; Entwurf bis zur Periodensperre" : ""}\n${b.reversal?.message ? `${b.reversal.message}\n` : ""}${bookingTaxLines(b)}\n${bookingStatusLines(b)}`, data);
 }
 
 export async function cmdBookingLinkDoc(args, ctx, unlink = false) {
@@ -530,6 +546,8 @@ Ohne --date nutzt die CLI das heutige Datum als Belegdatum (Pflichtfeld der API)
 Gegenpartei (Lieferant oder Kunde), Bruttobetrag als Dezimalzahl (1234.56 oder 1.234,56,
 Gutschrift negativ) und ISO-Währung (EUR, USD). Ein Betrag braucht eine Währung.
 Leerer Wert (--amount "") leert das Feld. Nichts aus --info ableiten, nur Angaben vom Beleg.
+Steht derselbe Beleg vermutlich schon da (gleiche Datei, gleiche Rechnungsnummer oder gleicher
+Betrag und Tag beim selben Lieferanten), nennt die Antwort die anderen in duplicates. Es bleibt gespeichert.
 ${WORKFLOW_REMOVAL_HELP}`;
 
 export async function cmdDocumentShow(args, ctx) {
@@ -549,6 +567,7 @@ export async function cmdDocumentShow(args, ctx) {
       `  Info:   ${d.info ?? "—"}`
     ].join("\n")
   );
+  printWarnings(d.duplicates);
 }
 
 export async function cmdDocumentAdd(args, ctx) {
@@ -572,6 +591,7 @@ export async function cmdDocumentAdd(args, ctx) {
     }
   });
   const d = data?.document ?? data;
+  printWarnings(d.duplicates);
   emit(ctx, `Beleg hochgeladen ${d.id ?? ""} (${d.number ?? ""}, Belegdatum ${date})`, data);
 }
 
@@ -1220,6 +1240,7 @@ export async function cmdInvoiceShow(args, ctx) {
     for (const p of inv.payments) lines.push(`    - ${p.paid_at ?? ""} ${eurCell(p)}`);
   }
   console.log(lines.join("\n"));
+  printWarnings(inv.warning_issues);
 }
 
 export async function cmdInvoiceAdd(args, ctx, docType = "invoice") {
@@ -1476,7 +1497,15 @@ Usage:
   openfibu asset add --name <v> --acquired-at <iso> --cost <eur>
                             --method linear|declining|gwg --movable-asset true|false
                             --fixed-asset-coa-id <id> --depreciation-coa-id <id>
+                            --booking-id <uuid> [--extra-booking-ids <uuid>,<uuid>]
                             [--category-id <id>] [--useful-life <years>] [--notes <v>]
+      Der Kauf steht festgeschrieben auf einem Anlagenkonto: 500 (Büro, Geräte),
+      470 (degressiv) oder 670 (gwg, bis 800 EUR netto). Auch ohne ausgewiesene
+      Umsatzsteuer, zum Beispiel bei Differenzbesteuerung. Nebenkosten wie
+      Versand (§ 255 Abs. 1 HGB) auf dasselbe Konto buchen und mit
+      --extra-booking-ids dazunehmen. --cost ist die Summe aller Buchungen, netto
+      plus nicht abziehbare Umsatzsteuer. asset_acquisition_mismatch nennt beide
+      Beträge und den Unterschied. Der letzte Monat des Geschäftsjahres muss offen sein.
   Kategorien: openfibu asset-categories
   openfibu asset depreciate --id <id> --year <yyyy>
   openfibu asset dispose <id> --disposed-at YYYY-MM-DD
@@ -1514,6 +1543,8 @@ export async function cmdAssetAdd(args, ctx) {
     method: need(args, "method", "openfibu asset add needs --method linear|declining|gwg")
   };
   copyOpts(args, body, [...ASSET_FIELDS, ["movable-asset", "movable_asset"], ["independently-usable", "independently_usable"], ["fixed-asset-coa-id", "fixed_asset_coa_id"], ["depreciation-coa-id", "depreciation_coa_id"]]);
+  const extras = flag(args, "extra-booking-ids");
+  if (extras !== undefined) body.extra_booking_ids = String(extras).split(",").map((id) => id.trim()).filter(Boolean);
   const data = await request(url, { method: "POST", path: "/v1/assets", body, token: key });
   const a = data?.asset ?? data;
   emit(ctx, `Anlage angelegt ${a.inventory_number ?? a.id ?? ""} („${a.name ?? body.name}")`, data);
@@ -1625,6 +1656,13 @@ export async function cmdEuer(args, ctx) {
         ),
       );
     }
+    if (e.form) {
+      out.push(`\n${e.form.source.title}:`);
+      out.push(table(e.form.lines.map((l) => ({ zeile: String(l.line), bezeichnung: l.title, betrag: eurCell(l, "amount_eur", "amount") })), ["zeile", "bezeichnung", "betrag"]));
+      for (const l of e.form.open) out.push(`Keine Zeile: ${l.account} ${l.name}, ${eurCell(l, "amount_eur", "amount")}`);
+      out.push(...e.form.notes);
+    }
+    for (const note of e.ten_day_rule ?? []) out.push(`${note.date}, ${eurCell(note, "amount_eur", "amount")}: ${note.message}`);
     console.log(out.join("\n"));
     return;
   }

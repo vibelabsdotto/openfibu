@@ -4,11 +4,17 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { getTableColumns, sql } from 'drizzle-orm';
+import { sql } from 'drizzle-orm';
 import { textArray } from '../common/sql-arrays';
 import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { readDocumentOriginal } from '../documents/document-storage';
+import {
+  documentReady,
+  openIssuedFile,
+  recordFiles,
+  storeFile,
+} from '../documents/stored-files';
+import { columnsExcept } from '../common/sql-columns';
 import { DocumentsService } from '../documents/documents.service';
 import { emailConfig } from '../common/ses';
 import {
@@ -33,9 +39,18 @@ import {
   issue,
   record,
   RequiredFieldsError,
+  type FieldIssue,
 } from './required-fields/errors';
 import { DatabaseService } from '../database/database.service';
+import { assertWholeCents } from '../common/cents';
 import { writeAudit, type DbExecutor } from '../common/audit';
+import {
+  bookingFacts,
+  type DuplicateIssue,
+  invoiceDraftFacts,
+  invoiceDuplicateIssue,
+  invoiceDuplicates,
+} from '../common/duplicates';
 import { assertPeriodOpen } from '../common/periods';
 import {
   EU_B2B_SERVICE_REVENUE,
@@ -66,7 +81,10 @@ import {
   EMAIL_RE,
 } from '../emails/email-policy';
 import type { bookings } from '../db/ledger';
-import { invoices as invoicesTable } from '../db/sales';
+import {
+  invoiceCorrections as correctionsTable,
+  invoices as invoicesTable,
+} from '../db/sales';
 import {
   formatPlain,
   rateToPct,
@@ -87,6 +105,7 @@ import {
   berlinDate,
   EU_REVERSE_CHARGE,
   isEuReverseCharge,
+  isSmallBusiness,
   sellerNumbers,
   SMALL_INVOICE_GROSS,
   allowsMissingBuyer,
@@ -95,6 +114,17 @@ import {
   assertEuReverseChargeScope,
   REVERSE_CHARGE_STATEMENT,
 } from './eu-reverse-charge';
+import {
+  assertSmallBusinessScope,
+  SMALL_BUSINESS_STATEMENT,
+  smallBusinessSettings,
+} from './small-business';
+import {
+  letterDetails,
+  LegalFormsService,
+  today,
+} from '../legal-forms/legal-forms.service';
+import { explainingProfile } from '../legal-forms/profile';
 import type {
   FinalizeInvoiceDto,
   SendCorrectionDto,
@@ -107,7 +137,8 @@ import { findPaymentMatches, type PaymentMatch } from './payment-matching';
 import {
   invoiceAttachmentFile,
   readInvoiceAttachmentsFor,
-  verifiedInvoiceAttachments,
+  checkedInvoiceAttachments,
+  invoiceAttachmentFiles,
   type InvoiceAttachment,
 } from './invoice-attachments';
 import {
@@ -122,7 +153,6 @@ import {
   hasAmounts,
   recheckInvoice,
 } from './required-fields/validation';
-import type { FieldIssue } from './required-fields/errors';
 import { effectivePeriod } from './service-period';
 import { buildZugferdHybrid, buildZugferdXml } from './zugferd-format';
 import {
@@ -286,6 +316,10 @@ export interface InvoiceShape extends Partial<
   seller_contact_id?: string | null;
   payment_terms?: unknown;
   draft_version?: number;
+  /** Drafts: details the legal form needs on letters and the profile lacks. */
+  letterhead_missing?: { field: string; message: string }[];
+  /** Drafts: revenue that may already be in the books. */
+  warning_issues?: DuplicateIssue[];
   required_field_issues?: FieldIssue[];
   /** Write-free: what a finalize with `monthly_services` would reject (discounts). */
   monthly_service_issues?: FieldIssue[];
@@ -315,8 +349,6 @@ export interface InvoiceShape extends Partial<
   tax_completion_status?: TaxCompletionStatus;
   delivery_status?: InvoiceDeliveryStatus;
   delivery_attempt?: InvoiceSendAttempt | null;
-  finalized_xml: string | null;
-  finalized_pdf_b64: string | null;
   xml_sha256: string | null;
   pdf_sha256: string | null;
   notes: string;
@@ -349,8 +381,6 @@ interface CorrectionRow {
   net_total: string;
   tax_total: string;
   gross_total: string;
-  finalized_xml: string | null;
-  finalized_pdf_b64: string;
   xml_sha256: string | null;
   pdf_sha256: string;
 }
@@ -368,6 +398,10 @@ interface InvoiceRow {
   seller_contact_id?: string | null;
   payment_terms?: unknown;
   draft_version?: number;
+  /** Drafts: details the legal form needs on letters and the profile lacks. */
+  letterhead_missing?: { field: string; message: string }[];
+  /** Drafts: revenue that may already be in the books. */
+  warning_issues?: DuplicateIssue[];
   required_field_issues?: FieldIssue[];
   /** Write-free: what a finalize with `monthly_services` would reject (discounts). */
   monthly_service_issues?: FieldIssue[];
@@ -397,8 +431,6 @@ interface InvoiceRow {
   tax_completion_status?: TaxCompletionStatus;
   delivery_status?: InvoiceDeliveryStatus;
   delivery_attempt?: InvoiceSendAttempt | null;
-  finalized_xml: string | null;
-  finalized_pdf_b64: string | null;
   xml_sha256: string | null;
   pdf_sha256: string | null;
   notes: string | null;
@@ -535,6 +567,7 @@ function composeEmailText(
   deadline: { label: string; date: string } | null,
   sellerName: string | undefined,
   incomplete = false,
+  details = '',
 ): string {
   const article = kind === 'Angebot' ? 'das' : 'die';
   const reference = `${kind} ${number}${
@@ -546,7 +579,7 @@ function composeEmailText(
   const notice = incomplete
     ? '\n\nDie Rechnung ist formal unvollständig. Die fehlende Steuernummer oder USt-IdNr. ist separat zu ergänzen. § 31 Absatz 5 UStDV ermöglicht die Berichtigung, befreit aber nicht von der Pflichtangabe. Keine Zusage zum Vorsteuerabzug.'
     : '';
-  return `Guten Tag,\n\n${sentence}${notice}\n\nMit freundlichen Grüßen\n${sellerName ?? ''}`.trimEnd();
+  return `Guten Tag,\n\n${sentence}${notice}\n\nMit freundlichen Grüßen\n${sellerName ?? ''}${details}`.trimEnd();
 }
 /** Mailtext des Stornobelegs mit Bezug auf die ursprüngliche Rechnung. */
 function composeCorrectionEmailText(
@@ -556,6 +589,7 @@ function composeCorrectionEmailText(
   originalIssueDate: string | null,
   cancelled: boolean,
   sellerName: string | undefined,
+  details = '',
 ): string {
   const original = `Rechnung ${originalNumber}${
     originalIssueDate ? ` vom ${emailDate(originalIssueDate)}` : ''
@@ -563,23 +597,28 @@ function composeCorrectionEmailText(
   const notice = cancelled
     ? ` Die Rechnung ${originalNumber} ist damit vollständig storniert.`
     : '';
-  return `Guten Tag,\n\nanbei die Stornorechnung ${number} vom ${emailDate(issueDate)} zur ${original}.${notice}\n\nMit freundlichen Grüßen\n${sellerName ?? ''}`.trimEnd();
+  return `Guten Tag,\n\nanbei die Stornorechnung ${number} vom ${emailDate(issueDate)} zur ${original}.${notice}\n\nMit freundlichen Grüßen\n${sellerName ?? ''}${details}`.trimEnd();
 }
 function deferredVat(rate: number): string {
   return rate === 7 ? '3811' : '3816';
 }
-function roundRatio(
-  value: number,
-  numerator: number,
-  denominator: number,
-): number {
+const CENT = 100;
+/** Tax in the part of a gross amount that is settled so far, in whole cents.
+ * The last part gets the exact total, so nothing remains open. */
+export function settledTax(tax: number, settled: number, gross: number) {
+  if (settled === gross) return tax;
+  const cent = BigInt(CENT);
+  const den = BigInt(gross) * cent;
   return Number(
-    (BigInt(value) * BigInt(numerator) * 2n + BigInt(denominator)) /
-      (2n * BigInt(denominator)),
+    ((BigInt(tax) * BigInt(settled) * 2n + den) / (2n * den)) * cent,
   );
 }
-/** Allocate only remaining consideration; residual units go to largest remainders. */
-function allocateProportionally(amount: number, weights: number[]): number[] {
+/** Allocate only remaining consideration, in whole cents; residual cents go to
+ * the largest remainders. Only a weight with a fraction gets a fraction. */
+export function allocateProportionally(
+  amount: number,
+  weights: number[],
+): number[] {
   const total = weights.reduce((a, b) => a + b, 0);
   if (amount === 0) return weights.map(() => 0);
   if (total < amount || weights.some((w) => w < 0))
@@ -589,19 +628,24 @@ function allocateProportionally(amount: number, weights: number[]): number[] {
   const den = BigInt(total);
   const shares = weights.map((w, i) => {
     const n = BigInt(w) * BigInt(amount);
-    return { i, amount: Number(n / den), remainder: n % den };
+    const cents = Number(n / den / BigInt(CENT)) * CENT;
+    return { i, amount: cents, remainder: n - BigInt(cents) * den };
   });
   let residual = amount - shares.reduce((s, v) => s + v.amount, 0);
-  for (const share of [...shares].sort((a, b) =>
+  const byRemainder = [...shares].sort((a, b) =>
     a.remainder === b.remainder
       ? a.i - b.i
       : a.remainder > b.remainder
         ? -1
         : 1,
-  )) {
-    if (residual-- <= 0) break;
-    share.amount++;
-  }
+  );
+  // The weights add up to at least the amount, so there is always room.
+  while (residual > 0)
+    for (const share of byRemainder) {
+      const step = Math.min(CENT, residual, weights[share.i] - share.amount);
+      share.amount += step;
+      residual -= step;
+    }
   return shares.map((s) => s.amount);
 }
 
@@ -751,7 +795,10 @@ function assertFinalizable(
   if (!allowsMissingBuyer(header)) assertParty(buyer, 'buyer');
   sellerNumbers(seller);
   if (isEuReverseCharge(header)) assertEuReverseChargeScope(header, items);
-  else if (pdf) {
+  else if (isSmallBusiness(header)) {
+    assertSmallBusinessScope(header, items);
+    if (pdf) assertCompletedPdfScope(header, items);
+  } else if (pdf) {
     assertCompletedPdfScope(header, items);
     if (items.some((item) => ![7, 19].includes(Number(item.tax_rate))))
       throw new BadRequestException({ error: 'unsupported_pdf_business_case' });
@@ -834,14 +881,31 @@ function escXml(s: string): string {
     .replace(/"/g, '&quot;');
 }
 
-/** Header columns except the archived PDF/XML originals (multi-MB base64). */
-const INVOICE_COLUMNS_WITHOUT_ORIGINALS = sql.join(
-  Object.values(getTableColumns(invoicesTable))
-    .map((column) => column.name)
-    .filter((name) => name !== 'finalized_xml' && name !== 'finalized_pdf_b64')
-    .map((name) => sql`i.${sql.identifier(name)}`),
-  sql`, `,
-);
+export type InvoiceResponse = InvoiceShape;
+
+/** Starts both uploads; `stored` is awaited before the commit. */
+function storeInvoiceFiles(pdf: Buffer, xml: string | null) {
+  const sha256 = (content: Buffer | string) =>
+    createHash('sha256').update(content).digest('hex');
+  const stored = Promise.all([
+    storeFile(pdf, 'application/pdf'),
+    ...(xml === null
+      ? []
+      : [storeFile(Buffer.from(xml, 'utf8'), 'application/xml')]),
+  ]);
+  // Awaited before the commit; until then a failure is not unhandled.
+  stored.catch(() => undefined);
+  return {
+    pdf_sha256: sha256(pdf),
+    xml_sha256: xml === null ? null : sha256(xml),
+    stored,
+  };
+}
+
+/** The rows without the file copies older versions put into them. */
+const FILE_COLUMNS = ['finalized_xml', 'finalized_pdf_b64'];
+const INVOICE_COLUMNS = columnsExcept(invoicesTable, FILE_COLUMNS, 'i');
+const CORRECTION_COLUMNS = columnsExcept(correctionsTable, FILE_COLUMNS);
 
 /**
  * Rechnungen + Angebote (document_type) über src/db/sales.ts.
@@ -868,7 +932,7 @@ export class InvoicesService {
     type?: string;
     overdue?: string | boolean;
     archived?: string | boolean;
-  }): Promise<InvoiceShape[]> {
+  }): Promise<InvoiceResponse[]> {
     const type = (query.type ?? 'invoice').trim() || 'invoice';
     if (!['invoice', 'quote'].includes(type)) {
       throw new BadRequestException({ error: 'bad_request' });
@@ -903,29 +967,36 @@ export class InvoicesService {
     const shapes = await this.readShapes(
       (result.rows as Array<{ id: string }>).map((r) => r.id),
       this.db,
-      false,
-      false,
     );
-    // List entries never carry archived PDF/XML originals; the detail and
-    // the dedicated download routes still serve them hash-checked.
-    return shapes.map((shape) => {
-      const entry: Partial<InvoiceShape> = { ...shape };
-      delete entry.finalized_xml;
-      delete entry.finalized_pdf_b64;
-      return entry as InvoiceShape;
-    });
+    return shapes;
   }
 
-  async get(
-    id: string,
-    exec: DbExecutor = this.db,
-    options: { originals?: boolean } = {},
-  ): Promise<InvoiceShape> {
-    const [shape] = await this.readShapes(
-      [id],
-      exec,
-      options.originals ?? true,
-    );
+  async get(id: string, exec: DbExecutor = this.db): Promise<InvoiceResponse> {
+    const [shape] = await this.readShapes([id], exec);
+    if (shape.status === 'draft')
+      shape.letterhead_missing =
+        (
+          await new LegalFormsService(this.databaseService).letterhead(
+            shape.seller_snapshot,
+            today(),
+            exec,
+          )
+        )?.missing ?? [];
+    if (shape.status === 'draft' && shape.document_type === 'invoice') {
+      const tenant = tenantId();
+      const [facts] = await invoiceDraftFacts(exec, tenant, id);
+      shape.warning_issues = facts
+        ? invoiceDuplicates(
+            { bookings: await bookingFacts(exec, tenant) },
+            facts,
+          ).map(invoiceDuplicateIssue)
+        : [];
+    }
+    return shape;
+  }
+
+  private async readShape(id: string, exec: DbExecutor): Promise<InvoiceShape> {
+    const [shape] = await this.readShapes([id], exec);
     return shape;
   }
 
@@ -937,9 +1008,6 @@ export class InvoicesService {
   private async readShapes(
     ids: string[],
     exec: DbExecutor,
-    originals: boolean,
-    // List: attachment verdicts from stored metadata, no storage reads.
-    verifyAttachments = true,
   ): Promise<InvoiceShape[]> {
     if (ids.length === 0) return [];
     const tenant = tenantId();
@@ -957,7 +1025,7 @@ export class InvoicesService {
       pendingTax,
       sendAttempts,
     ] = await Promise.all([
-      this.loadHeaders(ids, exec, originals),
+      this.loadHeaders(ids, exec),
       // Per-invoice subqueries keep each detail query's plan and tie order.
       exec.execute(
         sql`select r.* from unnest(${invoiceIds}) x(id) cross join lateral (select * from invoice_items where invoice_id = x.id and tenant_id = ${tenant} order by position asc) r`,
@@ -970,7 +1038,7 @@ export class InvoicesService {
       ),
       readInvoiceJournals(exec, tenant, ids),
       readWorkflowRemovals(exec, 'invoice', ids),
-      readInvoiceAttachmentsFor(exec, ids, verifyAttachments),
+      readInvoiceAttachmentsFor(exec, ids),
       this.requiredFields.draftRequestKeys(ids, exec),
       monthlyInvoiceIds(exec, ids),
       pendingTaxReads(exec, ids),
@@ -1073,7 +1141,7 @@ export class InvoicesService {
     dto: CreateInvoiceDto,
     actor: string,
     forcedType?: string,
-  ): Promise<InvoiceShape> {
+  ): Promise<InvoiceResponse> {
     const documentType = forcedType ?? dto.document_type ?? 'invoice';
     if (!['invoice', 'quote'].includes(documentType)) {
       throw new BadRequestException({ error: 'bad_request' });
@@ -1150,7 +1218,7 @@ export class InvoicesService {
     id: string,
     dto: UpdateInvoiceDto,
     actor: string,
-  ): Promise<InvoiceShape> {
+  ): Promise<InvoiceResponse> {
     const current = await this.loadHeader(id);
     // Reject unsupported quote fields before any lock or status branch.
     if (current.document_type === 'quote') this.quoteSettings(dto);
@@ -1279,7 +1347,7 @@ export class InvoicesService {
     actor: string,
     dto: FinalizeInvoiceDto = {},
     auth?: AuthContext,
-  ): Promise<InvoiceShape> {
+  ): Promise<InvoiceResponse> {
     if (dto.force !== undefined && typeof dto.force !== 'boolean')
       throw new BadRequestException({ error: 'invalid_force' });
     if (dto.force === true) {
@@ -1416,6 +1484,12 @@ export class InvoicesService {
         ? item
         : { ...item, ...effectivePeriod(header, item) },
     );
+    if (header.document_type !== 'quote' && isSmallBusiness(header))
+      header = await this.smallBusinessHeader(tx, header, items, dto);
+    else if (reverseCharge)
+      await this.assertNoSmallBusinessTx(tx, header, items);
+    else if (header.document_type !== 'quote')
+      await this.assertNotTaxedTx(tx, header, items);
     // With monthly_services the discount rule runs here, before pending-tax
     // acceptance, numbering and PDF; the contract registration repeats it.
     if (header.document_type !== 'quote')
@@ -1479,13 +1553,9 @@ export class InvoicesService {
       );
     }
     const completed = new Set<string>();
-    const attachmentOriginals = await verifiedInvoiceAttachments(tx, header.id);
-    for (const attachment of attachmentOriginals)
-      await assertWorkflowRecordActive(
-        tx,
-        'document',
-        attachment.metadata.document_id,
-      );
+    const attachmentLinks = await checkedInvoiceAttachments(tx, header.id);
+    for (const attachment of attachmentLinks)
+      await assertWorkflowRecordActive(tx, 'document', attachment.document_id);
     for (const attestation of dto.monthly_services?.completed_items ?? []) {
       if (
         completed.has(attestation.item_id) ||
@@ -1498,6 +1568,10 @@ export class InvoicesService {
       tx,
       header.document_type === 'quote' ? 'quote' : 'invoice',
     );
+    // The company data can be completed after the draft was made.
+    const letterhead = await new LegalFormsService(
+      this.databaseService,
+    ).letterhead(header.seller_snapshot, todayIso(), tx);
     const frozen = {
       ...header,
       number,
@@ -1505,6 +1579,9 @@ export class InvoicesService {
       seller_snapshot: {
         ...header.seller_snapshot,
         tax_method: taxMethod(header),
+        ...(letterhead?.lines.length
+          ? { letterhead: letterhead.lines.join('\n') }
+          : {}),
       },
     };
     const shape = this.mapHeader(frozen);
@@ -1523,20 +1600,20 @@ export class InvoicesService {
       header.document_type === 'quote' || format === 'pdf'
         ? null
         : (zugferdHybrid?.xml ?? buildXrechnungXml(shape));
-    const pdf = zugferdHybrid?.pdf ?? plainPdf;
-    const xmlHash =
-      xml === null ? null : createHash('sha256').update(xml).digest('hex');
-    const pdfHash = createHash('sha256').update(pdf).digest('hex');
+    const files = storeInvoiceFiles(zugferdHybrid?.pdf ?? plainPdf, xml);
     if (header.document_type !== 'quote' && !dto.monthly_services)
       await this.postReceivableTx(tx, frozen, items, actor);
-    if (reverseCharge)
+    if (
+      reverseCharge ||
+      (header.document_type !== 'quote' && isSmallBusiness(header))
+    )
       await tx.execute(
         sql`update invoices set document_settings = ${JSON.stringify(header.document_settings)} where id = ${header.id} and tenant_id = ${tenantId()}`,
       );
     await tx.execute(sql`update invoices set number = ${number}, status = ${status}, seller_snapshot = ${JSON.stringify(frozen.seller_snapshot)},
       invoice_format=${header.invoice_format}, pdf_business_case=${header.pdf_business_case ?? null}, pdf_recipient_consent=${header.pdf_recipient_consent ?? false},
       pending_tax = ${header.pending_tax ? JSON.stringify(header.pending_tax) : null}, pending_tax_fingerprint = ${header.pending_tax_fingerprint ?? null},
-      finalized_xml = ${xml}, finalized_pdf_b64 = ${pdf.toString('base64')}, xml_sha256 = ${xmlHash}, pdf_sha256 = ${pdfHash}, updated_at = now()
+      xml_sha256 = ${files.xml_sha256}, pdf_sha256 = ${files.pdf_sha256}, updated_at = now()
       where id = ${header.id} and tenant_id = ${tenantId()}`);
     if (dto.monthly_services) {
       const context = monthlyContext();
@@ -1565,6 +1642,7 @@ export class InvoicesService {
         });
       }
     }
+    await recordFiles(tx, await files.stored);
     await writeAudit(tx, {
       actor,
       action: 'invoice.finalize',
@@ -1574,8 +1652,8 @@ export class InvoicesService {
       after: {
         status,
         number,
-        xml_sha256: xmlHash,
-        pdf_sha256: pdfHash,
+        xml_sha256: files.xml_sha256,
+        pdf_sha256: files.pdf_sha256,
         tax_method: taxMethod(frozen),
         invoice_format: header.invoice_format,
         pdf_business_case: header.pdf_business_case,
@@ -1589,11 +1667,121 @@ export class InvoicesService {
         pending_tax: header.pending_tax ?? null,
         pending_tax_fingerprint: header.pending_tax_fingerprint ?? null,
         monthly_services_request: dto.monthly_services ? dto : null,
-        attachments: attachmentOriginals.map(
-          (attachment) => attachment.metadata,
-        ),
+        attachments: attachmentLinks,
       },
     });
+  }
+
+  /** The EU service posts into the recapitulative statement, which a small
+   * business does not file (§ 18a Abs. 4 UStG). */
+  private async assertNoSmallBusinessTx(
+    tx: DbExecutor,
+    header: InvoiceRow,
+    items: ItemRow[],
+  ): Promise<void> {
+    const profiles = await new LegalFormsService(this.databaseService).profiles(
+      tx,
+    );
+    if (
+      items.some(
+        (item) =>
+          explainingProfile(
+            profiles,
+            str(item.service_period_end) || str(header.delivery_date),
+          )?.vat_status === 'small_business',
+      )
+    )
+      throw new BadRequestException({
+        error: 'small_business_abroad_unsupported',
+        message:
+          'Als Kleinunternehmer lassen sich Dienstleistungen an Unternehmen im Ausland noch nicht abrechnen.',
+      });
+  }
+
+  /** VAT on an invoice of a small business is owed although it is not due,
+   * § 14c UStG. */
+  private async assertNotTaxedTx(
+    tx: DbExecutor,
+    header: InvoiceRow,
+    items: ItemRow[],
+  ): Promise<void> {
+    const taxed = items.filter((item) => Number(item.tax_rate) > 0);
+    if (!taxed.length) return;
+    const profiles = await new LegalFormsService(this.databaseService).profiles(
+      tx,
+    );
+    if (
+      taxed.some(
+        (item) =>
+          explainingProfile(
+            profiles,
+            str(item.service_period_end) || str(header.delivery_date),
+          )?.vat_status === 'small_business',
+      )
+    )
+      throw new BadRequestException({
+        error: 'small_business_taxed_line',
+        message:
+          'Laut Unternehmensprofil gilt am Leistungsdatum die Kleinunternehmerregelung. Setze die Umsatzsteuer der Positionen auf 0 %.',
+      });
+  }
+
+  /** § 19 UStG needs a profile that says so on every service date. Without any
+   * profile the tax regime stays closed as before. */
+  private async smallBusinessHeader(
+    tx: DbExecutor,
+    header: InvoiceRow,
+    items: ItemRow[],
+    dto: FinalizeInvoiceDto,
+  ): Promise<InvoiceRow> {
+    const profiles = await new LegalFormsService(this.databaseService).profiles(
+      tx,
+    );
+    if (!profiles.length)
+      throw new RequiredFieldsError('finalization', [
+        issue('document_settings.tax_regime', 'unsupported', 'format'),
+      ]);
+    if (dto.monthly_services)
+      throw new BadRequestException({
+        error: 'small_business_monthly_services_unsupported',
+        message:
+          'Monatsleistungen lassen sich nicht mit der Kleinunternehmerregelung verbinden.',
+      });
+    const states = items.map((item) =>
+      explainingProfile(
+        profiles,
+        str(item.service_period_end) || str(header.delivery_date),
+      ),
+    );
+    const state = states[0];
+    if (!state || states.some((p) => p?.vat_status !== 'small_business'))
+      throw new BadRequestException({
+        error: 'small_business_profile_required',
+        message:
+          'Laut Unternehmensprofil gilt die Kleinunternehmerregelung am Leistungsdatum nicht. Prüfe die Steuerregelung der Rechnung.',
+      });
+    const settings = header.document_settings ?? {};
+    return {
+      ...header,
+      document_settings: {
+        ...settings,
+        tax_exemption_reason: settings.tax_exemption_reason?.trim()
+          ? settings.tax_exemption_reason
+          : SMALL_BUSINESS_STATEMENT,
+      },
+      seller_snapshot: {
+        ...header.seller_snapshot,
+        tax_profile_id: state.id,
+        // The first state also covers the days before it.
+        tax_profile_valid_from: [
+          state.valid_from,
+          str(header.delivery_date),
+          ...items.map((item) => str(item.service_period_end)),
+        ]
+          .filter(Boolean)
+          .sort()[0],
+      },
+    };
   }
 
   private async assertNotMonthly(tx: DbExecutor, id: string) {
@@ -1808,7 +1996,7 @@ export class InvoicesService {
     auth?: AuthContext,
   ): Promise<{
     payment: Record<string, unknown>;
-    invoice: InvoiceShape;
+    invoice: InvoiceResponse;
     settlement: {
       bank_booked: boolean;
       groups: number;
@@ -1842,6 +2030,7 @@ export class InvoicesService {
           )
         )
           throw new BadRequestException({ error: 'invalid_amount' });
+        dto.allocations.forEach((a) => assertWholeCents(a.gross, 'amount'));
         const amount = Number(
           dto.allocations.reduce((n, a) => n + BigInt(a.gross), 0n),
         );
@@ -1897,6 +2086,7 @@ export class InvoicesService {
         : parseEuroInput(dto.amount_eur, 'amount');
     if (!Number.isSafeInteger(amount) || amount <= 0)
       throw new BadRequestException({ error: 'invalid_amount' });
+    assertWholeCents(amount, 'amount');
     const paidAt = dto.paid_at ?? todayIso();
     assertDate(paidAt, 'paid_at');
     if (paidAt > todayIso())
@@ -2009,7 +2199,7 @@ export class InvoicesService {
           group.service?.item_id ?? String(group.ratePct),
         ) ?? { gross: 0, tax: 0 };
         const tax =
-          roundRatio(group.tax, prev.gross + part, group.gross) - prev.tax;
+          settledTax(group.tax, prev.gross + part, group.gross) - prev.tax;
         const booking = await this.postPairTx(tx, header, actor, {
           date: paidAt,
           debit: bank,
@@ -2023,7 +2213,13 @@ export class InvoicesService {
           parent: dto.booking_id,
         });
         firstBooking ??= booking;
-        if (group.service && paidAt < group.service.service_date) {
+        // The advance accounts belong to 7 % and 19 %. An early receipt of a
+        // small business stays a credit balance of the customer until then.
+        if (
+          group.service &&
+          paidAt < group.service.service_date &&
+          !isSmallBusiness(header)
+        ) {
           const advances = await this.requireCoa(
             tx,
             group.ratePct === 7 ? '3260' : '3272',
@@ -2167,7 +2363,7 @@ export class InvoicesService {
     };
   }
 
-  async convertToInvoice(id: string, actor: string): Promise<InvoiceShape> {
+  async convertToInvoice(id: string, actor: string): Promise<InvoiceResponse> {
     const invoiceId = await this.databaseService.transaction(async (tx) => {
       const header = await this.lockHeader(tx, id);
       if (header.document_type !== 'quote')
@@ -2195,7 +2391,7 @@ export class InvoicesService {
         header.contact_id,
         header.seller_contact_id ?? undefined,
       );
-      const target = prepareDraft(
+      const prepared = prepareDraft(
         {
           contact_id: header.contact_id,
           seller_contact_id: header.seller_contact_id ?? undefined,
@@ -2216,6 +2412,7 @@ export class InvoicesService {
         },
         context,
       );
+      const target = await this.requiredFields.withProfile(tx, prepared);
       target.seller_snapshot.tax_method = invoiceTaxMethod(
         target.seller_snapshot,
       );
@@ -2301,7 +2498,7 @@ export class InvoicesService {
     header?: InvoiceRow,
   ) {
     const settingsInput = this.quoteSettings(dto);
-    const settings =
+    const chosen =
       settingsInput === undefined
         ? (header?.document_settings ?? null)
         : settingsInput;
@@ -2351,6 +2548,24 @@ export class InvoicesService {
             service_period_end: it.service_period_end ?? null,
             tax_exemption_reason: it.tax_exemption_reason ?? null,
           }));
+    // A new quote of a small business names the exemption like its invoice.
+    const smallBusiness = header
+      ? isSmallBusiness(header)
+      : explainingProfile(
+          await new LegalFormsService(this.databaseService).profiles(exec),
+          dto.issue_date ?? todayIso(),
+        )?.vat_status === 'small_business';
+    const settings = smallBusiness
+      ? smallBusinessSettings(
+          chosen && {
+            ...chosen,
+            tax_regime: undefined,
+            tax_exemption_reason:
+              header?.document_settings?.tax_exemption_reason,
+          },
+          items,
+        )
+      : chosen;
     const totals = computeTotals(items, settings?.discount);
     const keep = <T>(value: T | undefined, current: T): T =>
       value !== undefined ? value : current;
@@ -2409,8 +2624,6 @@ export class InvoicesService {
       net_total: quote.totals.net_total,
       tax_total: quote.totals.tax_total,
       gross_total: quote.totals.gross_total,
-      finalized_xml: null,
-      finalized_pdf_b64: null,
       xml_sha256: null,
       pdf_sha256: null,
       created_at: '',
@@ -2440,8 +2653,6 @@ export class InvoicesService {
       source_quote_id: null,
       valid_until: fields.valid_until,
       delivery_date: fields.delivery_date ?? null,
-      finalized_xml: null,
-      finalized_pdf_b64: null,
       xml_sha256: null,
       pdf_sha256: null,
       created_at: '',
@@ -2481,92 +2692,69 @@ export class InvoicesService {
     id: string,
     exec: DbExecutor = this.db,
   ): Promise<{ filename: string; buffer: Buffer }> {
-    const invoice = await this.get(id, exec);
+    const invoice = await this.loadHeader(id, exec);
     const filename = `${invoice.document_type === 'quote' ? 'Angebot' : 'Rechnung'}-${invoice.number}.pdf`;
     if (invoice.status === 'draft')
       return {
         filename,
-        buffer: await buildPdfBuffer(invoicePeriodView(invoice)),
+        buffer: await buildPdfBuffer(
+          invoicePeriodView(await this.readShape(id, exec)),
+        ),
       };
-    if (!invoice.finalized_pdf_b64 || !invoice.pdf_sha256)
-      throw new ConflictException({ error: 'invoice_original_missing' });
-    const buffer = Buffer.from(invoice.finalized_pdf_b64, 'base64');
-    if (
-      createHash('sha256').update(buffer).digest('hex') !== invoice.pdf_sha256
-    )
-      throw new ConflictException({ error: 'invoice_original_corrupt' });
-    return { filename, buffer };
+    return { filename, buffer: await openIssuedFile(exec, 'invoice_pdf', id) };
   }
 
   async getZugferd(
     id: string,
     exec: DbExecutor = this.db,
   ): Promise<{ filename: string; buffer: Buffer }> {
-    const invoice = await this.get(id, exec);
+    const invoice = await this.loadHeader(id, exec);
     if (invoice.document_type === 'quote')
       throw new BadRequestException({ error: 'zugferd_invoice_only' });
     const filename = `Rechnung-${invoice.number}.pdf`;
     if (invoice.status === 'draft') {
-      const plain = await buildPdfBuffer(invoicePeriodView(invoice));
+      const shape = await this.readShape(id, exec);
+      const plain = await buildPdfBuffer(invoicePeriodView(shape));
       return {
         filename,
-        buffer: (await buildZugferdHybrid(invoice, plain)).pdf,
+        buffer: (await buildZugferdHybrid(shape, plain)).pdf,
       };
     }
     if (invoice.invoice_format !== 'zugferd')
       throw new BadRequestException({ error: 'invoice_format_not_supported' });
-    if (!invoice.finalized_pdf_b64 || !invoice.pdf_sha256)
-      throw new ConflictException({ error: 'invoice_original_missing' });
-    const buffer = Buffer.from(invoice.finalized_pdf_b64, 'base64');
-    if (
-      createHash('sha256').update(buffer).digest('hex') !== invoice.pdf_sha256
-    )
-      throw new ConflictException({ error: 'invoice_original_corrupt' });
-    return { filename, buffer };
+    return { filename, buffer: await openIssuedFile(exec, 'invoice_pdf', id) };
   }
 
   async getZugferdXml(id: string, exec: DbExecutor = this.db): Promise<string> {
-    const invoice = await this.get(id, exec);
+    const invoice = await this.loadHeader(id, exec);
     if (invoice.document_type === 'quote')
       throw new BadRequestException({ error: 'zugferd_invoice_only' });
     if (invoice.status === 'draft') {
-      assertEditorFinalization(invoice, invoice.items, 'zugferd');
-      return buildZugferdXml(invoice);
+      const shape = await this.readShape(id, exec);
+      assertEditorFinalization(shape, shape.items, 'zugferd');
+      return buildZugferdXml(shape);
     }
     if (invoice.invoice_format !== 'zugferd')
       throw new BadRequestException({ error: 'invoice_format_not_supported' });
-    if (!invoice.finalized_xml || !invoice.xml_sha256)
-      throw new ConflictException({ error: 'invoice_original_missing' });
-    if (
-      createHash('sha256').update(invoice.finalized_xml).digest('hex') !==
-      invoice.xml_sha256
-    )
-      throw new ConflictException({ error: 'invoice_original_corrupt' });
-    return invoice.finalized_xml;
+    return (await openIssuedFile(exec, 'invoice_xml', id)).toString('utf8');
   }
 
   async getXrechnung(id: string, exec: DbExecutor = this.db): Promise<string> {
-    const invoice = await this.get(id, exec);
+    const invoice = await this.loadHeader(id, exec);
     if (invoice.document_type === 'quote')
       throw new BadRequestException({ error: 'xrechnung_invoice_only' });
     // A draft's stored format is only its default; both previews stay available.
     if (invoice.status === 'draft') {
-      assertEditorFinalization(invoice, invoice.items, 'xrechnung');
-      return buildXrechnungXml(invoice);
+      const shape = await this.readShape(id, exec);
+      assertEditorFinalization(shape, shape.items, 'xrechnung');
+      return buildXrechnungXml(shape);
     }
     if (
       invoice.invoice_format === 'pdf' ||
       invoice.invoice_format === 'zugferd'
     )
       throw new BadRequestException({ error: 'invoice_format_not_supported' });
-    if (!invoice.finalized_xml || !invoice.xml_sha256)
-      throw new ConflictException({ error: 'invoice_original_missing' });
-    if (
-      createHash('sha256').update(invoice.finalized_xml).digest('hex') !==
-      invoice.xml_sha256
-    )
-      throw new ConflictException({ error: 'invoice_original_corrupt' });
-    return invoice.finalized_xml;
+    return (await openIssuedFile(exec, 'invoice_xml', id)).toString('utf8');
   }
 
   private async recheckSendTx(tx: DbExecutor, id: string, dto: SendInvoiceDto) {
@@ -2633,7 +2821,7 @@ export class InvoicesService {
       invoice: { ...this.mapHeader(header), items: items.map(mapItem) },
       to,
       copies,
-      linkedAttachments: await verifiedInvoiceAttachments(tx, id),
+      linkedAttachments: await invoiceAttachmentFiles(tx, id),
     };
   }
 
@@ -2784,6 +2972,7 @@ export class InvoicesService {
               deadline,
               sellerName,
               !!invoice.pending_tax,
+              await letterDetails(tx, invoice.seller_snapshot),
             ),
             attachments: [...attachments, ...verifiedAttachments],
           },
@@ -2887,13 +3076,12 @@ export class InvoicesService {
   ): Promise<void> {
     const debtor = await this.requireCoa(exec, DEBTOR_ACCOUNT_NUMBER);
     const reverseCharge = isEuReverseCharge(header);
+    const taxFree = reverseCharge || isSmallBusiness(header);
     for (const group of serviceGroups(header, items)) {
       const day =
         header.pending_tax?.service_period_end ?? group.service!.service_date;
       await assertPeriodOpen(exec, day);
-      if (
-        reverseCharge ? group.ratePct !== 0 : ![7, 19].includes(group.ratePct)
-      )
+      if (taxFree ? group.ratePct !== 0 : ![7, 19].includes(group.ratePct))
         throw new BadRequestException({
           error: 'unsupported_invoice_tax_case',
         });
@@ -3142,16 +3330,7 @@ export class InvoicesService {
       throw new NotFoundException({ error: 'refund_evidence_not_found' });
     if (!doc.path || !doc.content_sha256 || num(doc.bytes) <= 0)
       throw new ConflictException({ error: 'refund_evidence_required' });
-    const bytes = await readDocumentOriginal(
-      doc.path,
-      tenantId(),
-      Number(doc.bytes),
-    ).catch(() => null);
-    if (
-      !bytes ||
-      bytes.length !== num(doc.bytes) ||
-      createHash('sha256').update(bytes).digest('hex') !== doc.content_sha256
-    )
+    if (!documentReady(doc))
       throw new ConflictException({
         error: 'refund_evidence_integrity_failed',
       });
@@ -3162,24 +3341,23 @@ export class InvoicesService {
     exec: DbExecutor,
     header: InvoiceRow,
   ): Promise<RateGroup[]> {
+    // Credits and refunds of paid invoices prove a tax rate; without one the
+    // step stays closed. Cancelling an unpaid invoice works.
+    if (isSmallBusiness(header))
+      throw new BadRequestException({
+        error: 'small_business_refund_unsupported',
+        message:
+          'Erstattungen zu bezahlten Kleinunternehmerrechnungen werden noch nicht unterstützt.',
+      });
     if (
       header.document_type !== 'invoice' ||
-      (header.invoice_format !== 'pdf' && !header.finalized_xml) ||
-      !header.finalized_pdf_b64 ||
+      (header.invoice_format !== 'pdf' && !header.xml_sha256) ||
+      !header.pdf_sha256 ||
       snapStr(header.seller_snapshot, 'country') !== 'DE' ||
       snapStr(header.buyer_snapshot, 'country') !== 'DE'
     )
       throw new ConflictException({ error: 'unsupported_refund_tax_scope' });
     taxMethod(header);
-    if (
-      (header.invoice_format !== 'pdf' &&
-        createHash('sha256').update(header.finalized_xml!).digest('hex') !==
-          header.xml_sha256) ||
-      createHash('sha256')
-        .update(Buffer.from(header.finalized_pdf_b64, 'base64'))
-        .digest('hex') !== header.pdf_sha256
-    )
-      throw new ConflictException({ error: 'invoice_original_corrupt' });
     const items = await this.loadItems(header.id, exec);
     const marked = await exec.execute(
       sql`select 1 from bookings where tenant_id=${tenantId()} and invoice_id=${header.id} and posting_kind='invoice-revenue' and tax_context->'invoice_service'->>'version'='ordinary-service-v1' limit 1`,
@@ -3540,7 +3718,10 @@ export class InvoicesService {
   }
 
   async addRefund(id: string, dto: RefundDto, actor: string) {
-    const amount = parseEuroInput(dto.amount_eur, 'amount');
+    const amount = assertWholeCents(
+      parseEuroInput(dto.amount_eur, 'amount'),
+      'amount',
+    );
     assertDate(dto.refunded_at, 'refunded_at');
     if (
       amount <= 0 ||
@@ -3585,7 +3766,7 @@ export class InvoicesService {
       let pending: string | undefined;
       if (dto.kind === 'consideration') {
         const c = await tx.execute(
-          sql`select * from invoice_corrections where tenant_id=${tenantId()} and original_invoice_id=${id} and id=${dto.correction_id}`,
+          sql`select ${CORRECTION_COLUMNS} from invoice_corrections where tenant_id=${tenantId()} and original_invoice_id=${id} and id=${dto.correction_id}`,
         );
         const correction = c.rows[0] as
           | {
@@ -3667,7 +3848,7 @@ export class InvoicesService {
         const gross = shares[i];
         if (!gross) return [];
         const tax =
-          roundRatio(num(l.tax_amount), prev[i].gross + gross, num(l.amount)) -
+          settledTax(num(l.tax_amount), prev[i].gross + gross, num(l.amount)) -
           prev[i].tax;
         return [
           {
@@ -3812,8 +3993,8 @@ export class InvoicesService {
         error: 'eu_reverse_charge_correction_unsupported',
       });
     if (
-      (header.invoice_format !== 'pdf' && !header.finalized_xml) ||
-      !header.finalized_pdf_b64
+      (header.invoice_format !== 'pdf' && !header.xml_sha256) ||
+      !header.pdf_sha256
     )
       throw new ConflictException({ error: 'invoice_original_missing' });
     const id = randomUUID();
@@ -3877,12 +4058,13 @@ export class InvoicesService {
       header.invoice_format === 'pdf'
         ? null
         : (correctionHybrid?.xml ?? buildXrechnungXml(shape));
-    const pdf = correctionHybrid?.pdf ?? correctionPlainPdf;
-    const xmlHash =
-      xml === null ? null : createHash('sha256').update(xml).digest('hex');
-    const pdfHash = createHash('sha256').update(pdf).digest('hex');
-    await exec.execute(sql`insert into invoice_corrections (id,tenant_id,original_invoice_id,number,issue_date,reason,net_total,tax_total,gross_total,finalized_xml,finalized_pdf_b64,xml_sha256,pdf_sha256,legal_ground,document_id,document_sha256,vat_pending_account_id)
-      values (${id},${tenantId()},${header.id},${number},${date},${reason},${shape.net_total},${shape.tax_total},${shape.gross_total},${xml},${pdf.toString('base64')},${xmlHash},${pdfHash},${evidence?.legal_ground ?? null},${evidence?.document_id ?? null},${evidence?.document_sha256 ?? null},${evidence?.vat_pending_account_id ?? null})`);
+    const files = storeInvoiceFiles(
+      correctionHybrid?.pdf ?? correctionPlainPdf,
+      xml,
+    );
+    await exec.execute(sql`insert into invoice_corrections (id,tenant_id,original_invoice_id,number,issue_date,reason,net_total,tax_total,gross_total,xml_sha256,pdf_sha256,legal_ground,document_id,document_sha256,vat_pending_account_id)
+      values (${id},${tenantId()},${header.id},${number},${date},${reason},${shape.net_total},${shape.tax_total},${shape.gross_total},${files.xml_sha256},${files.pdf_sha256},${evidence?.legal_ground ?? null},${evidence?.document_id ?? null},${evidence?.document_sha256 ?? null},${evidence?.vat_pending_account_id ?? null})`);
+    await recordFiles(exec, await files.stored);
     await writeAudit(exec, {
       actor,
       action: 'invoice.correction',
@@ -3892,31 +4074,33 @@ export class InvoicesService {
         correction_id: id,
         number,
         reason,
-        xml_sha256: xmlHash,
-        pdf_sha256: pdfHash,
+        xml_sha256: files.xml_sha256,
+        pdf_sha256: files.pdf_sha256,
       },
     });
     return id;
   }
 
-  /** Archived correction of an invoice with verified original bytes. */
+  /** Archived correction of an invoice. */
   private async readCorrection(exec: DbExecutor, id: string) {
     const result = await exec.execute(
-      sql`select * from invoice_corrections where original_invoice_id=${id} and tenant_id=${tenantId()}`,
+      sql`select ${CORRECTION_COLUMNS} from invoice_corrections where original_invoice_id=${id} and tenant_id=${tenantId()}`,
     );
     const row = result.rows[0] as CorrectionRow | undefined;
     if (!row) throw new NotFoundException({ error: 'correction_not_found' });
-    if (
-      (row.finalized_xml === null
-        ? row.xml_sha256 !== null
-        : createHash('sha256').update(row.finalized_xml).digest('hex') !==
-          row.xml_sha256) ||
-      createHash('sha256')
-        .update(Buffer.from(row.finalized_pdf_b64, 'base64'))
-        .digest('hex') !== row.pdf_sha256
-    )
-      throw new ConflictException({ error: 'invoice_original_corrupt' });
     return row;
+  }
+
+  async getCorrectionFile(id: string, kind: 'pdf' | 'xml') {
+    const { id: correctionId, number } = await this.readCorrection(this.db, id);
+    return {
+      number,
+      content: await openIssuedFile(
+        this.db,
+        `correction_${kind}`,
+        correctionId,
+      ),
+    };
   }
 
   async getCorrection(id: string) {
@@ -3975,15 +4159,15 @@ export class InvoicesService {
     }> = [
       {
         filename: `Stornorechnung-${correction.number}.pdf`,
-        content: Buffer.from(correction.finalized_pdf_b64, 'base64'),
+        content: await openIssuedFile(tx, 'correction_pdf', correction.id),
         contentType: 'application/pdf',
       },
     ];
     // ZUGFeRD embeds the CII in the hybrid PDF; XRechnung sends it beside.
-    if (header.invoice_format === 'xrechnung' && correction.finalized_xml)
+    if (header.invoice_format === 'xrechnung' && correction.xml_sha256)
       attachments.push({
         filename: `Stornorechnung-${correction.number}.xml`,
-        content: correction.finalized_xml,
+        content: await openIssuedFile(tx, 'correction_xml', correction.id),
         contentType: 'application/xml',
       });
     const sellerName = snapStr(header.seller_snapshot, 'name');
@@ -4012,6 +4196,7 @@ export class InvoicesService {
           header.issue_date,
           header.status === 'cancelled',
           sellerName,
+          await letterDetails(tx, header.seller_snapshot),
         ),
         attachments,
       },
@@ -4130,7 +4315,7 @@ export class InvoicesService {
   private async lockHeader(exec: DbExecutor, id: string): Promise<InvoiceRow> {
     await assertWorkflowRecordActive(exec, 'invoice', id);
     const result = await exec.execute(
-      sql`select * from invoices where id = ${id} and tenant_id = ${tenantId()} for update`,
+      sql`select ${INVOICE_COLUMNS} from invoices i where id = ${id} and tenant_id = ${tenantId()} for update`,
     );
     const header = result.rows[0] as InvoiceRow | undefined;
     if (!header) throw new NotFoundException({ error: 'not_found' });
@@ -4188,21 +4373,20 @@ export class InvoicesService {
   // -- Loader / Mapper -----------------------------------------------------------
 
   private async loadHeader(id: string, exec?: DbExecutor): Promise<InvoiceRow> {
-    const row = (await this.loadHeaders([id], exec ?? this.db, true)).get(
+    const row = (await this.loadHeaders([id], exec ?? this.db)).get(
       id.toLowerCase(),
     );
     if (!row) throw new NotFoundException({ error: 'not_found' });
     return row;
   }
 
-  /** Header rows keyed by lowercase id; originals only when requested. */
+  /** Header rows keyed by lowercase id. */
   private async loadHeaders(
     ids: readonly string[],
     exec: DbExecutor,
-    originals: boolean,
   ): Promise<Map<string, InvoiceRow>> {
     const result = await exec.execute(
-      sql`select ${originals ? sql`i.*` : INVOICE_COLUMNS_WITHOUT_ORIGINALS}, c.display_name as buyer_name,
+      sql`select ${INVOICE_COLUMNS}, c.display_name as buyer_name,
         coalesce((select sum(p.amount) from invoice_payments p where p.invoice_id = i.id and p.tenant_id = ${tenantId()}), 0) as paid_sum
         from invoices i left join contacts c on c.id = i.contact_id and c.tenant_id = ${tenantId()}
         where i.id = any(${textArray(ids)}::uuid[]) and i.tenant_id = ${tenantId()}`,
@@ -4249,8 +4433,6 @@ export class InvoicesService {
       delivery_date: r.delivery_date,
       service_period_start: r.service_period_start ?? null,
       service_period_end: r.service_period_end ?? null,
-      finalized_xml: r.finalized_xml,
-      finalized_pdf_b64: r.finalized_pdf_b64,
       xml_sha256: r.xml_sha256,
       pdf_sha256: r.pdf_sha256,
       notes: str(r.notes),
@@ -4695,7 +4877,12 @@ export function buildXrechnungXml(invoice: InvoiceShape): string {
   }
   const sellerCountry = countryCodeOf(seller, 'seller');
   const buyerCountry = countryCodeOf(buyer, 'buyer');
-  if (sellerCountry !== 'DE' || buyerCountry !== 'DE')
+  // § 34a UStDV: tax-free, category E with the reason in words (BR-E-10).
+  const smallBusiness = isSmallBusiness(invoice);
+  if (smallBusiness) assertSmallBusinessScope(invoice, invoice.items);
+  const categoryOf = (rate: number) =>
+    smallBusiness ? 'E' : vatCategoryOf(rate);
+  if (sellerCountry !== 'DE' || (buyerCountry !== 'DE' && !smallBusiness))
     throw new BadRequestException({
       error: 'unsupported_cross_border_tax_case',
     });
@@ -4820,8 +5007,10 @@ export function buildXrechnungXml(invoice: InvoiceShape): string {
   const taxBlocks = [...content.groups]
     .sort((a, b) => a.rate - b.rate)
     .map(({ rate, ...v }) => {
-      const cat = vatCategoryOf(rate);
-      const reason = '';
+      const cat = categoryOf(rate);
+      const reason = smallBusiness
+        ? `\n      <ram:ExemptionReason>${escXml(invoice.document_settings?.tax_exemption_reason?.trim() || SMALL_BUSINESS_STATEMENT)}</ram:ExemptionReason>`
+        : '';
       return `    <ram:ApplicableTradeTax>
       <ram:CalculatedAmount>${formatPlain(v.tax)}</ram:CalculatedAmount>
       <ram:TypeCode>VAT</ram:TypeCode>${reason}
@@ -4835,7 +5024,7 @@ export function buildXrechnungXml(invoice: InvoiceShape): string {
     .map((it, index) => {
       const line = content.lines[index];
       const rate = Number(it.tax_rate);
-      const cat = vatCategoryOf(rate);
+      const cat = categoryOf(rate);
       const qty = String(it.quantity).trim();
       if (!qty || !Number.isFinite(Number(qty))) {
         throw new BadRequestException({ error: 'bad_quantity' });
@@ -4872,7 +5061,7 @@ export function buildXrechnungXml(invoice: InvoiceShape): string {
   const documentAllowances = content.documentAllowances
     .map(
       (allowance) =>
-        `\n      <ram:SpecifiedTradeAllowanceCharge><ram:ChargeIndicator><udt:Indicator>false</udt:Indicator></ram:ChargeIndicator><ram:ActualAmount>${formatPlain(allowance.amount)}</ram:ActualAmount><ram:ReasonCode>95</ram:ReasonCode><ram:Reason>${escXml(allowance.reason)}</ram:Reason><ram:CategoryTradeTax><ram:TypeCode>VAT</ram:TypeCode><ram:CategoryCode>${vatCategoryOf(allowance.rate)}</ram:CategoryCode><ram:RateApplicablePercent>${String(allowance.rate)}</ram:RateApplicablePercent></ram:CategoryTradeTax></ram:SpecifiedTradeAllowanceCharge>`,
+        `\n      <ram:SpecifiedTradeAllowanceCharge><ram:ChargeIndicator><udt:Indicator>false</udt:Indicator></ram:ChargeIndicator><ram:ActualAmount>${formatPlain(allowance.amount)}</ram:ActualAmount><ram:ReasonCode>95</ram:ReasonCode><ram:Reason>${escXml(allowance.reason)}</ram:Reason><ram:CategoryTradeTax><ram:TypeCode>VAT</ram:TypeCode><ram:CategoryCode>${categoryOf(allowance.rate)}</ram:CategoryCode><ram:RateApplicablePercent>${String(allowance.rate)}</ram:RateApplicablePercent></ram:CategoryTradeTax></ram:SpecifiedTradeAllowanceCharge>`,
     )
     .join('');
   const notes = [...content.notes, ...(timingNote ? [timingNote] : [])]

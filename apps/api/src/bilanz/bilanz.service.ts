@@ -1,26 +1,39 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { resolveNoVatComponentValidity } from '../bookings/no-vat-purchase';
-import { inspectTaxComponents } from '../bookings/tax-components';
+import { inspectActiveTaxComponents } from '../bookings/tax-components';
 import { DatabaseService } from '../database/database.service';
+import { NEUTRAL_ACCOUNT_NUMBERS } from '../common/neutral-accounts';
 import { tenantId } from '../common/tenant';
 import { workflowRecordFilter } from '../common/workflow-removal';
 import { classifyAccount, type AccountKind } from '../common/account-class';
 import { toEur } from '../money';
 import type { DbExecutor } from '../common/audit';
+import {
+  isPartnerAccount,
+  partnerShares,
+  type PartnerEntry,
+} from '../annual-accounts/partner-balances';
+import {
+  acquisitionCost,
+  acquisitionEntries,
+  extraAcquisitions,
+} from '../assets/asset-relations';
+import { currentPlan, rowEnd, yearKey } from '../assets/depreciation';
 import { validatedFrozenPlan } from '../assets/frozen-plan';
+import {
+  type FiscalYear,
+  fiscalYearAt,
+  fiscalYears,
+} from '../legal-forms/profile';
+import { readYearFacts } from '../legal-forms/year-facts';
 import {
   assetSourceColumns,
   readTaxFields,
   readTaxSource,
   taxSourceColumns,
 } from '../ustva/tax-source';
-import {
-  deductibleTaxAmount,
-  isPairedReverseCharge,
-  taxCaseIssues,
-  type TaxFields,
-} from '../common/tax-cases';
+import { taxCaseIssues, type TaxFields } from '../common/tax-cases';
 
 /** Journal-based accounting preparation, not an approved HGB or tax filing.
  * Official reports use only persisted debit/credit pairs. The opt-in dashboard
@@ -53,10 +66,96 @@ type CoaRow = {
 interface DraftIssue {
   booking_id: string;
   reason: string;
+  message: string;
+  booking_date: string;
+  amount: number;
+  currency: string;
+  notes: string;
 }
 
-/** Transitkonten: GuV-neutral, Bilanz nach Vorzeichen (vgl. EÜR). */
-const TRANSIT_NUMBERS = new Set(['10000', '4340', '4345', '4405']);
+const uuidList = (ids: readonly string[]) =>
+  sql`${`{${ids.join(',')}}`}::uuid[]`;
+
+/** Drafts a balance leaves out, so that nothing is missing silently. */
+export interface ExcludedDrafts {
+  count: number;
+  /** Sum of the EUR drafts; other currencies only count. */
+  amount: number;
+  amount_eur: string;
+  reasons: Array<{
+    code: string;
+    message: string;
+    count: number;
+    amount: number;
+    amount_eur: string;
+  }>;
+  items: Array<{
+    booking_id: string;
+    booking_date: string;
+    amount: number;
+    currency: string;
+    notes: string;
+    reasons: string[];
+  }>;
+}
+
+const DRAFT_REASONS: Record<string, string> = {
+  foreign_currency_without_eur_basis:
+    'Fremdwährung ohne Betrag in Euro. Buche den Betrag in Euro.',
+  unsafe_money_amount: 'Der Betrag ist zu groß.',
+  draft_accounts_required: 'Soll- oder Habenkonto fehlt.',
+  draft_amount_required: 'Der Betrag ist null.',
+  draft_tax_components_mismatch:
+    'Die Steuerzeilen passen nicht zur Buchung. Lege den Entwurf neu an.',
+  draft_tax_source_unavailable: 'Die Buchung zu dieser Steuerzeile fehlt.',
+  not_posted:
+    'Entwurf, noch nicht festgeschrieben. Zählt erst nach dem Sperren des Monats.',
+};
+
+const excludedDrafts = (issues: DraftIssue[]): ExcludedDrafts => {
+  const items = new Map<string, ExcludedDrafts['items'][number]>();
+  const reasons = new Map<string, ExcludedDrafts['reasons'][number]>();
+  const eur = (issue: DraftIssue) =>
+    issue.currency === 'EUR' && Number.isSafeInteger(issue.amount)
+      ? Math.abs(issue.amount)
+      : 0;
+  let amount = 0;
+  for (const issue of issues) {
+    const item = items.get(issue.booking_id);
+    if (item) item.reasons.push(issue.reason);
+    else {
+      items.set(issue.booking_id, {
+        booking_id: issue.booking_id,
+        booking_date: issue.booking_date,
+        amount: issue.amount,
+        currency: issue.currency,
+        notes: issue.notes,
+        reasons: [issue.reason],
+      });
+      amount += eur(issue);
+    }
+    const reason = reasons.get(issue.reason) ?? {
+      code: issue.reason,
+      message: issue.message,
+      count: 0,
+      amount: 0,
+      amount_eur: '',
+    };
+    reason.count += 1;
+    reason.amount += eur(issue);
+    reasons.set(issue.reason, reason);
+  }
+  return {
+    count: items.size,
+    amount,
+    amount_eur: toEur(amount),
+    reasons: [...reasons.values()].map((reason) => ({
+      ...reason,
+      amount_eur: toEur(reason.amount),
+    })),
+    items: [...items.values()],
+  };
+};
 
 const POSTED = new Set(['posted', 'reversed']);
 
@@ -97,12 +196,48 @@ interface SideSums {
   haben: number;
 }
 
+/** Import polarity is resolved outside the report period, including reversal
+ * chains. Every generation inherits the root's direction. Tenant scope on both
+ * branches prevents a foreign legacy reference affecting signs. */
+const importDirectionsSql = (tenant: string) =>
+  sql`recursive import_directions as (
+      select id, case when amount < 0 then -1 else 1 end as direction
+      from bookings
+      where tenant_id = ${tenant} and posting_kind = 'import' and reversal_of is null
+      union all
+      select b.id, d.direction
+      from bookings b join import_directions d on b.reversal_of = d.id
+      where b.tenant_id = ${tenant} and b.posting_kind = 'import'
+    )`;
+
 @Injectable()
 export class BilanzService {
+  /** Answers that stay the same, kept only inside one transaction. */
+  private kept?: { coa?: CoaRow[]; profile?: boolean };
+
   constructor(private readonly databaseService: DatabaseService) {}
+
+  /** For several balances of one transaction that does not change accounts. */
+  static onSnapshot(database: DatabaseService): BilanzService {
+    const service = new BilanzService(database);
+    service.kept = {};
+    return service;
+  }
 
   private get db() {
     return this.databaseService.db;
+  }
+
+  /** The same reports inside a transaction that is already open. */
+  within(exec: DbExecutor): BilanzService {
+    return new BilanzService(
+      new Proxy(this.databaseService, {
+        get(_target, key) {
+          if (key === 'db') return exec;
+          throw new Error('report_requires_transaction_adapter');
+        },
+      }),
+    );
   }
 
   // -- Ladestrategie -------------------------------------------------------
@@ -111,9 +246,15 @@ export class BilanzService {
     from?: string,
     to?: string,
     includeDrafts = false,
+    coaIds?: string[],
   ): Promise<LegRow[]> {
     const tid = tenantId();
     const conds = [
+      ...(coaIds
+        ? [
+            sql`(b.coa_id = any(${uuidList(coaIds)}) or b.counter_coa_id = any(${uuidList(coaIds)}))`,
+          ]
+        : []),
       sql`b.tenant_id = ${tid}`,
       sql`b.type = 'entry'`,
       includeDrafts
@@ -124,18 +265,7 @@ export class BilanzService {
     if (from) conds.push(sql`b.booking_date >= ${from}`);
     if (to) conds.push(sql`b.booking_date <= ${to}`);
     const res = await this.db.execute(
-      // Resolve import polarity outside the report period, including reversal
-      // chains. Every generation inherits the root's direction. Tenant scope
-      // on both branches prevents a foreign legacy reference affecting signs.
-      sql`with recursive import_directions as (
-          select id, case when amount < 0 then -1 else 1 end as direction
-          from bookings
-          where tenant_id = ${tid} and posting_kind = 'import' and reversal_of is null
-          union all
-          select b.id, d.direction
-          from bookings b join import_directions d on b.reversal_of = d.id
-          where b.tenant_id = ${tid} and b.posting_kind = 'import'
-        )
+      sql`with ${importDirectionsSql(tid)}
         select b.id, b.booking_date, b.coa_id, b.counter_coa_id, b.amount, b.tax_amount,
           ${taxSourceColumns}, b.posting_kind, b.status, b.currency, b.document_number,
           b.notes, b.reversal_of, coalesce(d.direction, 1) as import_direction
@@ -196,8 +326,32 @@ export class BilanzService {
       : [];
     const addIssues = (row: LegRow, reasons: string[]) => {
       for (const reason of new Set(reasons))
-        issues.push({ booking_id: str(row.id), reason });
+        issues.push({
+          booking_id: str(row.id),
+          reason,
+          message: DRAFT_REASONS[reason] ?? messages.get(reason) ?? reason,
+          booking_date: isoDay(row.booking_date),
+          amount: Number(row.amount),
+          currency: str(row.currency),
+          notes: str(row.notes),
+        });
     };
+    const messages = new Map<string, string>();
+    const code = (issue: { code: string; message: string }) => {
+      messages.set(issue.code, issue.message);
+      return issue.code;
+    };
+    const plans = await inspectActiveTaxComponents(
+      this.db,
+      tenantId(),
+      draftSources
+        .filter(
+          (row) =>
+            row.currency === 'EUR' &&
+            ['manual', 'import'].includes(str(row.posting_kind)),
+        )
+        .map((row) => str(row.id)),
+    );
     for (const row of rows) {
       if (row.status !== 'draft') continue;
       if (
@@ -218,9 +372,7 @@ export class BilanzService {
         addIssues(row, ['unsafe_money_amount']);
         continue;
       }
-      const reasons = taxCaseIssues(readTaxSource(row), 'posting').map(
-        (issue) => issue.code,
-      );
+      const reasons = taxCaseIssues(readTaxSource(row), 'posting').map(code);
       if (
         !row.coa_number ||
         !row.counter_coa_number ||
@@ -228,10 +380,11 @@ export class BilanzService {
       )
         reasons.push('draft_accounts_required');
       if (num(row.amount) === 0) reasons.push('draft_amount_required');
-      const plan = ['manual', 'import'].includes(str(row.posting_kind))
-        ? await inspectTaxComponents(this.db, tenantId(), { id: str(row.id) })
-        : { components: [], blocking_issues: [] };
-      reasons.push(...plan.blocking_issues.map((issue) => issue.code));
+      const plan = plans.get(str(row.id)) ?? {
+        components: [],
+        blocking_issues: [],
+      };
+      reasons.push(...plan.blocking_issues.map(code));
       const components = storedComponents.filter(
         (component) => component.tax_source_booking_id === row.id,
       );
@@ -305,10 +458,32 @@ export class BilanzService {
     return { rows: projected, issues };
   }
 
+  /** Accounts and signed amounts only, all a trial balance needs. */
+  private async movements(from?: string, to?: string) {
+    const tid = tenantId();
+    const res = await this.db.execute<{
+      coa_id: string | null;
+      counter_coa_id: string | null;
+      amount: string;
+      currency: string | null;
+      posting_kind: string;
+      import_direction: number;
+    }>(sql`with ${importDirectionsSql(tid)}
+      select b.coa_id, b.counter_coa_id, b.amount, b.currency, b.posting_kind,
+        coalesce(d.direction, 1) as import_direction
+      from bookings b left join import_directions d on d.id = b.id
+      where b.tenant_id = ${tid} and b.type = 'entry' and b.status in ('posted', 'reversed')
+        ${from ? sql`and b.booking_date >= ${from}` : sql``}
+        ${to ? sql`and b.booking_date <= ${to}` : sql``}`);
+    return res.rows;
+  }
+
   private async coa(): Promise<CoaRow[]> {
+    if (this.kept?.coa) return this.kept.coa;
     const res = await this.db.execute<CoaRow>(
       sql`select id, number, name from chart_of_accounts where tenant_id = ${tenantId()} order by number asc`,
     );
+    if (this.kept) this.kept.coa = res.rows;
     return res.rows;
   }
 
@@ -324,7 +499,7 @@ export class BilanzService {
     skippedForeign: number;
   }> {
     const [rows, coaRows] = await Promise.all([
-      this.legs(from, to),
+      this.movements(from, to),
       this.coa(),
     ]);
     const idToNumber = new Map<string, string>();
@@ -365,6 +540,15 @@ export class BilanzService {
     return { sums, names, coaRows, skippedForeign };
   }
 
+  private async hasProfile(): Promise<boolean> {
+    if (this.kept?.profile !== undefined) return this.kept.profile;
+    const res = await this.db.execute(
+      sql`select 1 from company_profiles where tenant_id = ${tenantId()} limit 1`,
+    );
+    if (this.kept) this.kept.profile = res.rows.length > 0;
+    return res.rows.length > 0;
+  }
+
   private async susaWithMeta(
     from?: string,
     to?: string,
@@ -381,10 +565,11 @@ export class BilanzService {
         if (!names.has(n)) names.set(n, str(c.name, `Konto ${n}`));
       }
     }
+    const withPartners = await this.hasProfile();
     const accounts = [...numbers]
       .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
       .map((number) => {
-        const cls = classifyAccount(number);
+        const cls = classifyAccount(number, withPartners);
         const s = sums.get(number) ?? { soll: 0, haben: 0 };
         return {
           number,
@@ -443,15 +628,54 @@ export class BilanzService {
     return { as_of: asOf, accounts, totals, skipped_foreign: skippedForeign };
   }
 
+  /** The balance somebody reads, with every draft it leaves out. */
+  async trialBalanceReport(asOf: string, includeDrafts: boolean) {
+    const preview = await this.trialBalance(asOf, true);
+    const issues = preview.draft_issues ?? [];
+    if (includeDrafts)
+      return { ...preview, excluded_drafts: excludedDrafts(issues) };
+    const known = new Set(issues.map((issue) => issue.booking_id));
+    const drafts = await this.db.execute<{
+      id: string;
+      booking_date: unknown;
+      amount: string;
+      currency: string;
+      notes: string;
+    }>(sql`select b.id, b.booking_date, b.amount, b.currency, b.notes
+      from bookings b where b.tenant_id=${tenantId()} and b.type='entry'
+        and b.status='draft' and b.tax_source_booking_id is null
+        and b.posting_kind <> 'manual-tax' and b.booking_date <= ${asOf}
+        and ${workflowRecordFilter('booking', sql`b.id`)}
+      order by b.booking_date, b.created_at, b.id`);
+    return {
+      ...(await this.trialBalance(asOf)),
+      excluded_drafts: excludedDrafts([
+        ...issues,
+        ...drafts.rows
+          .filter((row) => !known.has(row.id))
+          .map((row) => ({
+            booking_id: row.id,
+            reason: 'not_posted',
+            message: DRAFT_REASONS.not_posted,
+            booking_date: isoDay(row.booking_date),
+            amount: Number(row.amount),
+            currency: row.currency,
+            notes: row.notes,
+          })),
+      ]),
+    };
+  }
+
   /** SuSa including active drafts (preview, not an official report). */
   private async trialBalancePreview(asOf: string) {
     const { sums, names, skippedForeign, draftIds, draftIssues } =
       await this.sideSumsWithPostings(undefined, asOf, true);
+    const withPartners = await this.hasProfile();
     const draftSources = new Set<string>();
     const accounts: SusaAccount[] = [...names.keys()]
       .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
       .map((number) => {
-        const cls = classifyAccount(number);
+        const cls = classifyAccount(number, withPartners);
         let soll = 0;
         let haben = 0;
         for (const p of sums.get(number) ?? []) {
@@ -503,7 +727,30 @@ export class BilanzService {
     const aktiva = new Map<string, GroupTotal>();
     const passiva = new Map<string, GroupTotal>();
     let ergebnis = 0;
-    for (const a of accounts) {
+    // § 246 Abs. 2 HGB: customers who paid too much are a debt of their own.
+    const { opposite } = partnerShares(await this.partnerEntries(asOf), asOf);
+    for (const account of accounts) {
+      const share = opposite.get(account.number) ?? 0;
+      const split = share !== 0 && share !== account.balance;
+      const a = split
+        ? { ...account, balance: num(account.balance - share) }
+        : account;
+      if (split && a.kind === 'aktiva')
+        pushGroup(
+          passiva,
+          'fremdkapital',
+          labelGruppe('fremdkapital'),
+          a.number,
+          -share,
+        );
+      if (split && a.kind === 'passiva')
+        pushGroup(
+          aktiva,
+          'forderungen-steuern',
+          labelGruppe('forderungen-steuern'),
+          a.number,
+          share,
+        );
       if (a.kind === 'aktiva') {
         pushGroup(aktiva, a.gruppe, labelGruppe(a.gruppe), a.number, a.balance);
       } else if (a.kind === 'passiva') {
@@ -515,7 +762,7 @@ export class BilanzService {
           -a.balance,
         );
       } else if (a.kind === 'ertrag' || a.kind === 'aufwand') {
-        if (TRANSIT_NUMBERS.has(a.number)) {
+        if (NEUTRAL_ACCOUNT_NUMBERS.has(a.number)) {
           // Transit nach Vorzeichen (USt-Wartekonten u. Ä.).
           if (a.balance >= 0)
             pushGroup(aktiva, 'transit', 'Transitkonten', a.number, a.balance);
@@ -574,7 +821,7 @@ export class BilanzService {
     const erloese: GuvLine[] = [];
     const aufwendungen: GuvLine[] = [];
     for (const a of accounts) {
-      if (TRANSIT_NUMBERS.has(a.number)) continue;
+      if (NEUTRAL_ACCOUNT_NUMBERS.has(a.number)) continue;
       if (a.kind === 'ertrag') {
         const amount = -a.balance;
         if (amount !== 0)
@@ -646,6 +893,7 @@ export class BilanzService {
     from?: string,
     to?: string,
     includeDrafts = false,
+    only?: (number: string) => boolean,
   ): Promise<{
     sums: Map<string, Posting[]>;
     names: Map<string, string>;
@@ -653,10 +901,11 @@ export class BilanzService {
     draftIds: Set<string>;
     draftIssues: DraftIssue[];
   }> {
-    const [loadedRows, coaRows] = await Promise.all([
-      this.legs(from, to, includeDrafts),
-      this.coa(),
-    ]);
+    const coaRows = await this.coa();
+    const coaIds =
+      only &&
+      coaRows.filter((c) => only(str(c.number))).map((c) => String(c.id));
+    const loadedRows = await this.legs(from, to, includeDrafts, coaIds);
     const { rows, issues: draftIssues } = includeDrafts
       ? await this.withDraftTaxLegs(loadedRows)
       : { rows: loadedRows, issues: [] };
@@ -728,6 +977,80 @@ export class BilanzService {
     return { sums, names, skippedForeign, draftIds, draftIssues };
   }
 
+  /** Every posting per account from the beginning until `to`. One read for
+   * opening and closing balances, results and partner accounts. */
+  async accountPostings(
+    to: string,
+    options: { includeDrafts?: boolean; exec?: DbExecutor } = {},
+  ): Promise<{
+    postings: Map<string, Posting[]>;
+    names: Map<string, string>;
+    skipped_foreign: number;
+    draft_issues: DraftIssue[];
+  }> {
+    const { exec, includeDrafts = false } = options;
+    // Same snapshot as the caller, e.g. before writing its bookings.
+    if (exec) return this.within(exec).accountPostings(to, { includeDrafts });
+    const { sums, names, skippedForeign, draftIssues } =
+      await this.sideSumsWithPostings(undefined, to, includeDrafts);
+    return {
+      postings: sums,
+      names,
+      skipped_foreign: skippedForeign,
+      draft_issues: draftIssues,
+    };
+  }
+
+  /** Every entry on trade receivables and payables with the partner it belongs
+   * to: its own contact, the one of its bank line or the one of its invoice. */
+  async partnerEntries(
+    to: string,
+    read?: ReadonlyMap<string, Posting[]>,
+  ): Promise<PartnerEntry[]> {
+    const { sums } = read
+      ? { sums: read }
+      : await this.sideSumsWithPostings(undefined, to, false, isPartnerAccount);
+    const postings = [...sums].flatMap(([account, list]) =>
+      isPartnerAccount(account) ? list : [],
+    );
+    const ids = [...new Set(postings.map((p) => p.booking_id))];
+    if (!ids.length) return [];
+    const tid = tenantId();
+    const { rows } = await this.db.execute<{
+      id: string;
+      source: string;
+      contact: string | null;
+      documents: string[] | null;
+    }>(sql`select b.id, s.id as source,
+        coalesce(b.contact_id, s.contact_id, parent.contact_id, i.contact_id) as contact,
+        (select array_agg(distinct bd.document_id::text) from booking_documents bd
+          join documents d on d.tenant_id=bd.tenant_id and d.id=bd.document_id and d.kind='document'
+          where bd.tenant_id=${tid} and bd.booking_id in (b.id, s.id)) as documents
+      from bookings b
+      left join bookings o on o.tenant_id=b.tenant_id and o.id=b.reversal_of
+      join bookings s on s.tenant_id=b.tenant_id
+        and s.id=coalesce(o.tax_source_booking_id, o.id, b.tax_source_booking_id, b.id)
+      left join bookings parent on parent.tenant_id=s.tenant_id and parent.id=s.parent_booking_id
+      left join invoice_payments p on p.tenant_id=s.tenant_id and p.id=s.invoice_payment_id
+      left join invoice_corrections c on c.tenant_id=s.tenant_id and c.id=s.invoice_correction_id
+      left join invoice_refunds r on r.tenant_id=s.tenant_id and r.id=s.invoice_refund_id
+      left join invoices i on i.tenant_id=s.tenant_id
+        and i.id=coalesce(s.invoice_id, p.invoice_id, c.original_invoice_id, r.invoice_id)
+      where b.tenant_id=${tid} and b.id = any(${uuidList(ids)})`);
+    const owners = new Map(rows.map((r) => [String(r.id), r]));
+    return postings.map((p) => {
+      const owner = owners.get(p.booking_id);
+      return {
+        account: p.account,
+        date: p.date,
+        amount: p.soll - p.haben,
+        contact: owner?.contact ?? null,
+        documents: owner?.documents ?? [],
+        source: owner?.source ?? p.booking_id,
+      };
+    });
+  }
+
   async pnlMovements(
     from: string,
     to: string,
@@ -791,7 +1114,7 @@ export class BilanzService {
         if (selectedNumber && p.counterparty !== selectedNumber) continue;
         includedIds.add(p.booking_id);
         if (
-          TRANSIT_NUMBERS.has(number) ||
+          NEUTRAL_ACCOUNT_NUMBERS.has(number) ||
           (kind !== 'ertrag' && kind !== 'aufwand')
         )
           continue;
@@ -829,7 +1152,9 @@ export class BilanzService {
     return Math.floor((jahresueberschuss - verlustvortrag) / 4);
   }
 
-  async statutoryReserve(year: number): Promise<{
+  async statutoryReserve(
+    wanted: number | Pick<FiscalYear, 'year' | 'from' | 'to'>,
+  ): Promise<{
     year: number;
     jahresueberschuss: number;
     verlustvortrag: number;
@@ -841,8 +1166,10 @@ export class BilanzService {
     skipped_foreign: number;
     warn: string[];
   }> {
-    const from = `${year}-01-01`;
-    const to = `${year}-12-31`;
+    const { year, from, to } =
+      typeof wanted === 'number'
+        ? { year: wanted, from: `${wanted}-01-01`, to: `${wanted}-12-31` }
+        : wanted;
     const guv = await this.incomeStatement(from, to);
     const jahresueberschuss = guv.ergebnis;
     // Use the same as-of balances as SuSa: carryforward and reserve stock
@@ -939,7 +1266,7 @@ export class BilanzService {
 
   // -- Anlagenverzeichnis (read-only) --------------------------------------------
 
-  async assetRegister(year: number, exec?: DbExecutor) {
+  async assetRegister(year: number | FiscalYear, exec?: DbExecutor) {
     if (exec) {
       // Include the GL reconciliation in the caller's snapshot.
       const adapter = new Proxy(this.databaseService, {
@@ -953,19 +1280,24 @@ export class BilanzService {
     return this.calculateAssetRegister(year);
   }
 
-  private async calculateAssetRegister(year: number) {
+  /** A number means the last fiscal year ending in it. */
+  private async calculateAssetRegister(wanted: number | FiscalYear) {
     const tid = tenantId();
-    const asOf = `${year}-12-31`;
+    const facts = await readYearFacts(this.db);
+    const yearsOf = (y: number) => fiscalYears(facts, y);
+    const range = typeof wanted === 'number' ? yearsOf(wanted).at(-1) : wanted;
+    const year = range?.year ?? (wanted as number);
+    const asOf = range?.to ?? `${year}-12-31`;
+    // The first year of a company counts from January, as before.
+    const firstDay =
+      range && (range.part || !asOf.endsWith('-12-31'))
+        ? range.from
+        : `${year}-01-01`;
+    const key = yearKey({ year, part: range?.part });
     const assetsRes = await this.db.execute(
       sql`select a.*, c.name as category_name, f.number as fixed_account,
         to_jsonb(b) as acquisition_tax_source,
-        booking_tax_components_valid(b) as acquisition_tax_components_valid,
-        (b.id is not null and b.type='entry' and (b.status='posted' or
-          (b.status='reversed' and exists(select 1 from bookings r where r.tenant_id=b.tenant_id
-            and r.id=b.reversed_by and r.reversal_of=b.id and r.status in ('posted','reversed') and r.booking_date>${asOf}))) and b.currency='EUR'
-          and b.coa_id=a.fixed_asset_coa_id and b.booking_date=a.acquired_at
-          and b.counter_coa_id is not null and b.counter_coa_id<>b.coa_id
-          and b.reversal_of is null and b.posting_kind='manual') as acquisition_verified
+        booking_tax_components_valid(b) as acquisition_tax_components_valid
         from assets a
         left join asset_categories c on c.id=a.category_id
         left join chart_of_accounts f on f.tenant_id=a.tenant_id and f.id=a.fixed_asset_coa_id
@@ -974,21 +1306,21 @@ export class BilanzService {
         order by a.inventory_number, a.id`,
     );
     const depsRes = await this.db
-      .execute(sql`select d.asset_id,d.year,d.amount,d.booking_id,d.book_value_start,d.book_value_end,
+      .execute(sql`select d.asset_id,d.year,d.part,b.booking_date::text as booked_on,d.amount,d.booking_id,d.book_value_start,d.book_value_end,
         b.status as journal_status,
         (b.id is not null and (b.status='posted' or
           (b.status='reversed' and exists(select 1 from bookings r where r.tenant_id=b.tenant_id
             and r.id=b.reversed_by and r.reversal_of=b.id and r.status in ('posted','reversed') and r.booking_date>${asOf}))) and b.type='entry' and b.currency='EUR'
           and b.posting_kind='asset-depreciation' and b.amount=d.amount
           and b.coa_id=a.depreciation_coa_id and b.counter_coa_id=a.fixed_asset_coa_id
-          and b.booking_date=make_date(d.year,12,31) and b.booking_date<=${asOf}
+          and b.booking_date<=${asOf}
           and b.tax_amount=0 and b.tax_rate is null and b.tax_rate_status='not-applicable'
           and b.tax_category is null and b.input_tax_deduction='not-applicable' and b.reversal_of is null) as verified
       from asset_depreciations d
       join assets a on a.tenant_id=d.tenant_id and a.id=d.asset_id
       left join bookings b on b.tenant_id=d.tenant_id and b.id=d.booking_id
       where d.tenant_id=${tid} and d.year<=${year} and a.acquired_at<=${asOf}
-      order by d.asset_id,d.year`);
+      order by d.asset_id,d.year,d.part`);
     const disposalResult = await this.db.execute(sql`select d.*,
       ((d.depreciation_booking_id is null or p.status in ('posted','reversed'))
         and (d.residual_booking_id is null or r.status in ('posted','reversed'))) as journal_posted,
@@ -1013,56 +1345,76 @@ export class BilanzService {
     >;
     const blocking: Array<{ code: string; action: string; ids?: string[] }> =
       [];
+    const sources = new Map(
+      (
+        await acquisitionEntries(
+          this.db,
+          raw.flatMap((a) =>
+            typeof a.booking_id === 'string'
+              ? [a.booking_id, ...extraAcquisitions(a.plan_snapshot)]
+              : [],
+          ),
+        )
+      ).map((entry) => [entry.id, entry]),
+    );
+    const later = new Set(
+      (
+        await this.db.execute<{ id: string }>(sql`select r.reversal_of as id
+          from bookings r where r.tenant_id=${tid} and r.status in ('posted','reversed')
+            and r.booking_date>${asOf} and r.reversal_of=any(${uuidList([...sources.keys()])})`)
+      ).rows.map((r) => r.id),
+    );
     for (const asset of raw) {
-      const source = asset.acquisition_tax_source as Record<
-        string,
-        unknown
-      > | null;
-      if (!source) {
-        asset.acquisition_verified = false;
-        continue;
-      }
-      const row = readTaxSource(source);
-      const issues = taxCaseIssues(row, 'posting');
-      const purchase =
-        row.tax_category === 'domestic-purchase' ||
-        isPairedReverseCharge(row.tax_category);
-      if (
-        issues.length ||
-        !purchase ||
-        row.posting_kind !== 'manual' ||
-        asset.acquisition_tax_components_valid !== true
-      ) {
-        asset.acquisition_verified = false;
+      asset.acquisition_verified = false;
+      if (!asset.acquisition_tax_source) continue;
+      const ids = [
+        String(asset.booking_id),
+        ...extraAcquisitions(asset.plan_snapshot),
+      ];
+      const entries = ids.map((id) => sources.get(id));
+      const costs = entries.map(acquisitionCost);
+      if (costs.some((c) => c === null)) {
         blocking.push({
           code: 'asset_tax_cost_allocation_unsupported',
           action:
             'Anlagenkosten benötigen einen geprüften Eingangsfall mit bestätigtem Vorsteueranteil und vollständigen Steuerkomponenten.',
-          ids: [String(asset.id), row.id],
+          ids: [String(asset.id), ...ids],
         });
         continue;
       }
-      // Source amount is net. Only non-deductible VAT increases acquisition
+      // Source amounts are net. Only non-deductible VAT increases acquisition
       // cost; the corresponding fixed-asset component must actually be posted.
-      const cost = num(
-        row.amount + row.tax_amount - deductibleTaxAmount(row.tax_amount, row),
-      );
+      const cost = costs.reduce<number>((sum, c) => num(sum + c!), 0);
       asset.acquisition_verified =
-        asset.acquisition_verified === true && cost === num(asset.cost);
+        cost === num(asset.cost) &&
+        entries.every(
+          (e, i) =>
+            !!e &&
+            e.type === 'entry' &&
+            // Reversed only after the balance sheet date still counts here.
+            (e.status === 'posted' ||
+              (e.status === 'reversed' && later.has(e.id))) &&
+            e.currency === 'EUR' &&
+            e.coa_id === asset.fixed_asset_coa_id &&
+            !!e.counter_coa_id &&
+            e.counter_coa_id !== e.coa_id &&
+            !e.reversal_of &&
+            (i > 0 || e.booking_date === isoDay(asset.acquired_at)),
+        );
       asset.verified_tax_cost = cost;
       if (cost !== num(asset.cost))
         blocking.push({
           code: 'asset_tax_cost_mismatch',
           action:
             'Anschaffungskosten anhand Netto zuzüglich nicht abziehbarer Vorsteuer berichtigen.',
-          ids: [String(asset.id), row.id],
+          ids: [String(asset.id), ...ids],
         });
     }
     const assets = raw
       .filter((a) => isoDay(a.acquired_at) <= asOf)
       .map((a) => {
         const rows = deps.filter(
-          (d) => String(d.asset_id) === String(a.id) && num(d.year) <= year,
+          (d) => String(d.asset_id) === String(a.id) && keyOf(d) <= key,
         );
         const sum = (values: typeof rows) =>
           values.reduce((s, d) => num(s + num(d.amount)), 0);
@@ -1078,8 +1430,13 @@ export class BilanzService {
         const disposal = disposals.find(
           (d) => String(d.asset_id) === String(a.id),
         );
-        const disposalYear = disposal
-          ? Number(isoDay(disposal.disposed_at).slice(0, 4))
+        const disposedOn = disposal ? isoDay(disposal.disposed_at) : null;
+        const disposalKey = disposedOn
+          ? yearKey(
+              fiscalYearAt(facts, disposedOn) ?? {
+                year: Number(disposedOn.slice(0, 4)),
+              },
+            )
           : null;
         const disposalAfa =
           disposal?.journal_posted === true
@@ -1091,21 +1448,40 @@ export class BilanzService {
             : 0;
         const cumulative = num(sum(actualRows) + disposalAfa),
           annual = num(
-            sum(actualRows.filter((d) => num(d.year) === year)) +
-              (disposalYear === year ? disposalAfa : 0),
+            sum(actualRows.filter((d) => keyOf(d) === key)) +
+              (disposalKey === key ? disposalAfa : 0),
           );
-        const verified = rows.filter((d) => d.verified === true);
-        const plan = validatedFrozenPlan({
+        const stored = validatedFrozenPlan({
           cost: a.cost,
           basisAmount: a.basis_amount,
           basisYear: a.basis_year,
           planSnapshot: a.plan_snapshot,
           disposalYear: a.disposal_year,
         });
+        const plan =
+          stored &&
+          currentPlan(
+            stored,
+            {
+              costMinor: num(a.cost),
+              acquiredAt: isoDay(a.acquired_at),
+              usefulLifeYears: a.useful_life_years as number | null,
+              method: String(a.method),
+              decliningRatePct: a.declining_rate_pct as number | null,
+            },
+            yearsOf,
+          );
+        const planned = (d: Record<string, unknown>) =>
+          plan?.find((p) => yearKey(p) === keyOf(d));
+        const verified = rows.filter(
+          (d) =>
+            d.verified === true &&
+            d.booked_on === rowEnd(planned(d) ?? { year: num(d.year) }),
+        );
         const matchesPlan =
           !!plan &&
           rows.every((d) => {
-            const p = plan.find((item) => item.year === num(d.year));
+            const p = planned(d);
             return (
               !!p &&
               p.amount === num(d.amount) &&
@@ -1116,10 +1492,10 @@ export class BilanzService {
         const pending =
           plan?.filter(
             (p) =>
-              p.year <= year &&
-              (disposalYear === null || p.year < disposalYear) &&
+              yearKey(p) <= key &&
+              (disposalKey === null || yearKey(p) < disposalKey) &&
               p.amount > 0 &&
-              !verified.some((d) => num(d.year) === p.year),
+              !verified.some((d) => keyOf(d) === yearKey(p)),
           ) ?? [];
         const reconciled =
           matchesPlan &&
@@ -1131,7 +1507,7 @@ export class BilanzService {
           blocking.push({
             code: 'asset_review_required',
             action:
-              'Anschaffung, historischen Plan und tatsächlich gebuchte AfA prüfen; fehlende AfA über den Anlagenablauf buchen.',
+              'Kauf oder Abschreibungen einer Anlage passen noch nicht zu ihrem Plan. Buche fehlende Abschreibungen und sperre den Monat.',
             ids: [String(a.id)],
           });
         const bookValue = num(num(actualCost - cumulative) - disposalResidual);
@@ -1149,12 +1525,12 @@ export class BilanzService {
             ids: [String(a.id)],
           });
         const bookValueStart =
-          isoDay(a.acquired_at) >= `${year}-01-01`
+          isoDay(a.acquired_at) >= firstDay
             ? 0
             : num(
                 actualCost -
                   num(cumulative - annual) -
-                  (disposalYear !== null && disposalYear < year
+                  (disposalKey !== null && disposalKey < key
                     ? disposalResidual
                     : 0),
               );
@@ -1167,11 +1543,11 @@ export class BilanzService {
           (!disposal || disposal.verified === true) &&
           bookValue >= 0;
         const plannedAnnual = plan
-          ? disposalYear !== null && disposalYear <= year
-            ? disposalYear === year
+          ? disposalKey !== null && disposalKey <= key
+            ? disposalKey === key
               ? num(disposal?.depreciation_amount)
               : 0
-            : (plan.find((p) => p.year === year)?.amount ?? 0)
+            : (plan.find((p) => yearKey(p) === key)?.amount ?? 0)
           : null;
         return {
           ...a,
@@ -1187,8 +1563,8 @@ export class BilanzService {
           verified_book_value: valuesVerified ? bookValue : null,
           planned_depreciation: plannedAnnual,
           posted_depreciation: num(
-            sum(verified.filter((d) => num(d.year) === year)) +
-              (disposalYear === year && disposal?.verified === true
+            sum(verified.filter((d) => keyOf(d) === key)) +
+              (disposalKey === key && disposal?.verified === true
                 ? disposalAfa
                 : 0),
           ),
@@ -1207,8 +1583,7 @@ export class BilanzService {
           disposed_at: disposal ? isoDay(disposal.disposed_at) : null,
           disposal_residual: disposalResidual,
           book_value: bookValue,
-          acquisitions:
-            isoDay(a.acquired_at) >= `${year}-01-01` ? actualCost : 0,
+          acquisitions: isoDay(a.acquired_at) >= firstDay ? actualCost : 0,
           reconciliation_status:
             reconciled && bookValue >= 0
               ? ('reconciled' as const)
@@ -1237,8 +1612,7 @@ export class BilanzService {
     if (accounts.some((a) => a.difference !== 0) || glTotal !== registerTotal)
       blocking.push({
         code: 'asset_gl_difference',
-        action:
-          'Anlagenverzeichnis und Sachkonten anhand der Originale abstimmen; keine künstliche Ausgleichsbuchung.',
+        action: accountGaps(accounts),
       });
     return {
       year,
@@ -1253,6 +1627,32 @@ export class BilanzService {
     };
   }
 }
+
+/** § 247 Abs. 2 HGB: what stands on a fixed-asset account needs an asset. */
+function accountGaps(
+  accounts: Array<{
+    number: string;
+    gl_book_value: number;
+    register_book_value: number;
+    difference: number;
+  }>,
+): string {
+  const euro = (minor: number) =>
+    `${Number(toEur(minor)).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
+  const lines = accounts
+    .filter((a) => a.difference !== 0)
+    .map(
+      (a) =>
+        `Auf ${a.number} stehen ${euro(a.gl_book_value)}, im Anlagenverzeichnis ${euro(a.register_book_value)}.`,
+    );
+  return [
+    ...lines,
+    'Lege fehlende Anlagen an. Ist etwas falsch gebucht, storniere die Buchung und buche sie richtig.',
+  ].join(' ');
+}
+
+const keyOf = (d: Record<string, unknown>) =>
+  yearKey({ year: num(d.year), part: num(d.part) });
 
 // -- Helfer ---------------------------------------------------------------------
 

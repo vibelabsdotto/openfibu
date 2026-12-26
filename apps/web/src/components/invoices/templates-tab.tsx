@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import {
   FilePlusIcon,
@@ -48,15 +48,13 @@ import {
 } from "@/components/ui/table"
 import { toast } from "@/components/ui/toast"
 import { EMPTY, formatDate } from "@/lib/format"
-import {
-  currentInvoiceOwner,
-  loadContacts,
-  type InvoiceOwner,
-} from "@/lib/invoice-api"
+import type { InvoiceOwner } from "@/lib/invoice-api"
+import { templatesQuery } from "@/lib/invoice-queries"
+import { contactsQuery } from "@/lib/queries"
+import { useResourceQuery } from "@/lib/resources"
 import type { InvoiceContact } from "@/lib/invoices"
 import {
   deleteTemplate,
-  fetchTemplates,
   templateError,
   TemplateApiError,
   type InvoiceTemplate,
@@ -86,11 +84,11 @@ export function TemplatesTab({
   headerActions: HTMLDivElement | null
 }) {
   const [revision, setRevision] = useState(0)
-  const [templates, setTemplates] = useState<InvoiceTemplate[] | null>(null)
-  const [contacts, setContacts] = useState<Map<string, InvoiceContact>>(
-    () => new Map(),
-  )
-  const [error, setError] = useState<string | null>(null)
+  const templateList = useResourceQuery(templatesQuery(owner), templateError, { revision })
+  const contactList = useResourceQuery(contactsQuery(owner), templateError, { revision })
+  const error = templateList.error ?? contactList.error
+  const templates = contactList.data && !error ? templateList.data : null
+  const contacts = useMemo(() => new Map((contactList.data ?? []).map((contact) => [contact.id, contact])), [contactList.data])
   const [search, setSearch] = useState("")
   const [formState, setFormState] = useState<
     | { mode: "create" }
@@ -119,31 +117,6 @@ export function TemplatesTab({
     opener.current = target
     setDraftTemplate(template)
   }
-
-  useEffect(() => {
-    const controller = new AbortController()
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)])
-    void (async () => {
-      await currentInvoiceOwner(owner.userId, owner)
-      signal.throwIfAborted()
-      const [rows, contactRows] = await Promise.all([
-        fetchTemplates(signal),
-        loadContacts(signal),
-      ])
-      await currentInvoiceOwner(owner.userId, owner)
-      signal.throwIfAborted()
-      setContacts(new Map(contactRows.map((contact) => [contact.id, contact])))
-      setTemplates(rows)
-      setError(null)
-    })().catch((cause) => {
-      if (!controller.signal.aborted) {
-        setError(templateError(cause))
-        setTemplates(null)
-      }
-    })
-    return () => controller.abort()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [revision])
 
   const customers = useMemo(
     () =>

@@ -229,7 +229,7 @@ export async function addClosingEvent(
 
 export async function downloadClosingDocument(closingId: string, documentId: string, signal: AbortSignal): Promise<{ blob: Blob; filename: string }> {
   if (!isClosingId(closingId) || !isClosingId(documentId)) throw new ClosingApiError(400, "not_found")
-  const response = await fetch(`/v1/closings/${encodeURIComponent(closingId.trim())}/documents/${encodeURIComponent(documentId.trim())}`, {
+  const response = await apiFetch(`/v1/closings/${encodeURIComponent(closingId.trim())}/documents/${encodeURIComponent(documentId.trim())}`, {
     method: "GET",
     credentials: "same-origin",
     mode: "same-origin",

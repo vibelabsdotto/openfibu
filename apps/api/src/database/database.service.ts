@@ -8,9 +8,11 @@ import {
 } from './migration-lineage';
 import { sql } from 'drizzle-orm';
 import { existsSync, readFileSync } from 'node:fs';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { Pool, PoolClient } from 'pg';
+import type { DbExecutor } from '../common/audit';
 import { currentTenant } from '../common/tenant';
 import {
   assertOperatorRole,
@@ -44,6 +46,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
   readonly pool: Pool;
   readonly db: NodePgDatabase<typeof databaseSchema>;
   isReady = false;
+  private readonly outer = new AsyncLocalStorage<DbExecutor>();
 
   constructor(readonly databaseUrl = process.env.DATABASE_URL ?? '') {
     if (!databaseUrl) {
@@ -51,7 +54,22 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
         'DATABASE_URL must be set (e.g. postgres://postgres@localhost:55436/vibeaccounting_dev) — see apps/api/.env.example',
       );
     }
-    this.pool = new Pool({ connectionString: databaseUrl });
+    this.pool = new Pool({
+      // `options` in the URL replaces the one below: join them there. The
+      // operator's own setting comes last and wins.
+      connectionString: databaseUrl.replace(
+        /([?&]options=)/,
+        '$1-c%20jit%3Doff%20',
+      ),
+      // A page loads about ten views at once and each asks several questions.
+      max: 20,
+      // Opening a connection costs more than most queries.
+      idleTimeoutMillis: 300_000,
+      keepAlive: true,
+      // Compiling a long query takes 500 ms, running it 50 ms. The server
+      // decides by a cost estimate that shifts with the table statistics.
+      options: '-c jit=off',
+    });
     this.pool.on('error', () => {
       // Driver errors may contain credentials or application rows.
       this.logger.error('database_pool_error');
@@ -240,8 +258,52 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       .limit(1);
     if (rows[0]) return rows[0].id;
     const id = randomUUID();
-    await db.insert(tenants).values({ id, name: 'VibeLabs' });
+    await db.insert(tenants).values({ id, name: 'OpenFibu' });
     return id;
+  }
+
+  /** Runs two reads of one read-only repeatable-read transaction at the same
+   * time: the second gets its own connection on the same snapshot. If none is
+   * free they run one after the other, because a request that holds one
+   * connection must not wait for another. */
+  async readTogether<A, B>(
+    tx: DbExecutor,
+    first: (db: DbExecutor) => Promise<A>,
+    second: (db: DbExecutor) => Promise<B>,
+  ): Promise<[A, B]> {
+    const { pool } = this;
+    const free =
+      !pool.waitingCount &&
+      (pool.idleCount > 0 || pool.totalCount < pool.options.max);
+    const client = free ? await pool.connect().catch(() => null) : null;
+    if (!client) return [await first(tx), await second(tx)];
+    let clean = false;
+    try {
+      const { rows } = await tx.execute(
+        sql`select pg_export_snapshot() as snapshot`,
+      );
+      const { snapshot } = rows[0] as { snapshot: string };
+      await client.query(
+        `begin isolation level repeatable read read only; set transaction snapshot ${client.escapeLiteral(snapshot)}`,
+      );
+      const [a, b] = await Promise.allSettled([
+        first(tx),
+        second(drizzle(client, { schema: databaseSchema })),
+      ]);
+      await client.query('commit');
+      clean = true;
+      if (a.status === 'rejected') throw a.reason;
+      if (b.status === 'rejected') throw b.reason;
+      return [a.value, b.value];
+    } finally {
+      client.release(!clean);
+    }
+  }
+
+  /** Every `transaction` opened inside `fn` joins `tx`: several services, one
+   * commit. An error must leave `fn`, or half of the work would stay. */
+  joining<T>(tx: DbExecutor, fn: () => Promise<T>): Promise<T> {
+    return this.outer.run(tx, fn);
   }
 
   /**
@@ -256,6 +318,8 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     }) => Promise<T>,
     audit?: { actor?: string; reason?: string },
   ): Promise<T> {
+    const outer = this.outer.getStore();
+    if (outer) return fn(outer);
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
@@ -367,41 +431,78 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     return Number(rows[0]?.n ?? 0) === 0;
   }
 
+  private readSeed<T>(file: string): T {
+    return JSON.parse(
+      readFileSync(join(this.resolveSeedDirectory(), file), 'utf8'),
+    ) as T;
+  }
+
+  /** What every new company starts with: standard accounts and the cash
+   * account. Asset categories and tax keys are shared catalogues. The caller
+   * passes its transaction (DatabaseService.transaction). */
+  async seedTenant(tx: DbExecutor, tenantId: string): Promise<void> {
+    const db = tx as NodePgDatabase<typeof databaseSchema>;
+    await this.seedAccounts(db, tenantId);
+    await this.seedCashAccount(db, tenantId);
+  }
+
+  private async seedAccounts(
+    db: NodePgDatabase<typeof databaseSchema>,
+    tenantId: string,
+  ): Promise<void> {
+    const seed = this.readSeed<{
+      framework: number | string;
+      accounts: Array<{
+        account_number: number | string;
+        name: string;
+        is_standard?: boolean;
+      }>;
+    }>('chart_of_accounts_skr04.json');
+    const framework = String(seed.framework).padStart(2, '0');
+    const now = new Date();
+    await db.insert(chartOfAccounts).values(
+      seed.accounts.map((a) => ({
+        id: randomUUID(),
+        tenantId,
+        framework,
+        number: String(a.account_number),
+        name: a.name,
+        isDefault: a.is_standard ?? false,
+        showInMenu: true,
+        createdAt: now,
+        updatedAt: now,
+      })),
+    );
+    this.logger.log(`seeded chart_of_accounts (${seed.accounts.length})`);
+  }
+
+  private async seedCashAccount(
+    db: NodePgDatabase<typeof databaseSchema>,
+    tenantId: string,
+  ): Promise<void> {
+    await db.insert(bankAccounts).values({
+      id: randomUUID(),
+      tenantId,
+      name: 'Kasse',
+      holder: '',
+      iban: '',
+      bic: '',
+      bankName: '',
+      skrAccount: '',
+      isCash: true,
+    });
+    this.logger.log('seeded bank_accounts (Kasse)');
+  }
+
   private async seedIfEmpty(
     db: NodePgDatabase<typeof databaseSchema>,
   ): Promise<void> {
-    const seedDir = this.resolveSeedDirectory();
-    const readSeed = <T>(file: string): T =>
-      JSON.parse(readFileSync(join(seedDir, file), 'utf8')) as T;
+    const readSeed = <T>(file: string): T => this.readSeed<T>(file);
     const tenantId = await this.resolveDefaultTenantId(db);
 
     // Standard-SKR04 (CONTRACT §2 chart_of_accounts).
-    if (await this.tableIsEmpty(db, chartOfAccounts)) {
-      const seed = readSeed<{
-        framework: number | string;
-        accounts: Array<{
-          account_number: number | string;
-          name: string;
-          is_standard?: boolean;
-        }>;
-      }>('chart_of_accounts_skr04.json');
-      const framework = String(seed.framework).padStart(2, '0');
-      const now = new Date();
-      await db.insert(chartOfAccounts).values(
-        seed.accounts.map((a) => ({
-          id: randomUUID(),
-          tenantId,
-          framework,
-          number: String(a.account_number),
-          name: a.name,
-          isDefault: a.is_standard ?? false,
-          showInMenu: true,
-          createdAt: now,
-          updatedAt: now,
-        })),
-      );
-      this.logger.log(`seeded chart_of_accounts (${seed.accounts.length})`);
-    }
+    if (await this.tableIsEmpty(db, chartOfAccounts))
+      await this.seedAccounts(db, tenantId);
 
     // Kasse cash account (CONTRACT §2 bank_accounts; not deletable → 409 is
     // enforced by the bank-accounts slice, here we only ensure existence).
@@ -410,20 +511,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       .from(bankAccounts)
       .where(eq(bankAccounts.isCash, true))
       .limit(1);
-    if (cashAccounts.length === 0) {
-      await db.insert(bankAccounts).values({
-        id: randomUUID(),
-        tenantId,
-        name: 'Kasse',
-        holder: '',
-        iban: '',
-        bic: '',
-        bankName: '',
-        skrAccount: '',
-        isCash: true,
-      });
-      this.logger.log('seeded bank_accounts (Kasse)');
-    }
+    if (cashAccounts.length === 0) await this.seedCashAccount(db, tenantId);
 
     // BMF asset categories (CONTRACT §2 asset_categories; shape follows
     // src/db/assets_time.ts — `coa_id` from the seed JSON has no column

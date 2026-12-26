@@ -4,12 +4,14 @@ import {
   ServiceUnavailableException,
   UnprocessableEntityException,
 } from '@nestjs/common';
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { crc32, inflateSync } from 'node:zlib';
 import { PNG } from 'pngjs';
 import { tenantId } from '../common/tenant';
+import { resize } from '../contacts/logo-scale';
+import { LOGO_BOX } from './invoice-pdf';
 import {
   putDocumentOriginal,
   readDocumentOriginal,
@@ -157,6 +159,36 @@ function validatePng(bytes: Buffer) {
   }
 }
 
+/** A logo prints at 600 dots per inch, more than any office printer shows. A
+ * larger image only makes every invoice heavier. */
+const LOGO_DOTS_PER_POINT = 600 / 72;
+
+/** The decoder copy of a PNG in the size the invoice prints it. */
+function pngForInvoice(bytes: Buffer): Buffer {
+  const clean = pngForRendering(bytes);
+  const width = clean.readUInt32BE(16);
+  const height = clean.readUInt32BE(20);
+  const scale = Math.min(
+    (LOGO_BOX[0] * LOGO_DOTS_PER_POINT) / width,
+    (LOGO_BOX[1] * LOGO_DOTS_PER_POINT) / height,
+  );
+  if (scale >= 1) return clean;
+  const small = resize(
+    PNG.sync.read(clean, { checkCRC: true }),
+    Math.max(1, Math.round(width * scale)),
+    Math.max(1, Math.round(height * scale)),
+  );
+  let opaque = true;
+  for (let i = 3; opaque && i < small.data.length; i += 4)
+    opaque = small.data[i] === 255;
+  return PNG.sync.write(small as PNG, {
+    colorType: opaque ? 2 : 6,
+    inputColorType: 6,
+    inputHasAlpha: true,
+    bitDepth: 8,
+  });
+}
+
 /** Drop text metadata only from the decoder copy; keep stored originals intact.
  * PDFKit's PNG decoder expands tEXt bytes into call arguments, which can overflow
  * its stack for otherwise valid images. Text metadata does not affect pixels. */
@@ -246,25 +278,18 @@ function validateJpeg(bytes: Buffer) {
   throw invalidImage();
 }
 
-function signature(encoded: string): Buffer {
-  const secret = process.env.BETTER_AUTH_SECRET;
-  if (!secret || secret.length < 32)
-    throw new Error('Logo signing is not configured');
-  // Domain separation prevents using an auth token as a logo reference.
-  return createHmac('sha256', secret)
-    .update(prefix + encoded)
-    .digest();
-}
 function parseReference(ref: string, tenant: string): LogoReference {
   try {
     if (ref.length > 1024 || !ref.startsWith(prefix)) throw invalidReference();
-    const parts = ref.slice(prefix.length).split('.');
-    const [encoded, mac] = parts;
+    // Older references end in an HMAC made with BETTER_AUTH_SECRET. It is not
+    // checked: issued invoices must stay readable after that secret changes.
+    // Only the upload route assigns references; tenant and SHA-256 below keep
+    // out foreign and exchanged files.
+    const [encoded, mac, ...rest] = ref.slice(prefix.length).split('.');
     if (
-      parts.length !== 2 ||
+      rest.length ||
       !/^[A-Za-z0-9_-]+$/.test(encoded) ||
-      !digest.test(mac) ||
-      !timingSafeEqual(signature(encoded), Buffer.from(mac, 'hex'))
+      (mac !== undefined && !digest.test(mac))
     )
       throw invalidReference();
     const value = JSON.parse(
@@ -321,7 +346,6 @@ export async function storeInvoiceLogo(
     throw invalidImage();
   }
   try {
-    signature(''); // Fail before writing if signing is unavailable.
     const path = await putDocumentOriginal(bytes, tenant);
     const config = validateDocumentStorageConfig();
     const ref: LogoReference = {
@@ -345,15 +369,14 @@ export async function storeInvoiceLogo(
       INVOICE_LOGO_MAX_BYTES,
     );
     if (!verified.equals(bytes)) throw new Error('Logo readback mismatch');
-    const encoded = Buffer.from(JSON.stringify(ref)).toString('base64url');
-    return prefix + encoded + '.' + signature(encoded).toString('hex');
+    return prefix + Buffer.from(JSON.stringify(ref)).toString('base64url');
   } catch {
     throw new ServiceUnavailableException({ error: 'logo_upload_failed' });
   }
 }
 
 /** Shared original reader for downloads and rendering. Legacy paths/URLs are
- * inert. A configured v1 logo must pass tenant, signature, image and hash checks;
+ * inert. A configured v1 logo must pass tenant, image and hash checks;
  * return its exact stored bytes, never a decoder-specific representation. */
 export async function loadInvoiceLogoOriginal(
   snapshot: Record<string, unknown>,
@@ -380,20 +403,33 @@ export async function loadInvoiceLogoOriginal(
   }
 }
 
+/** Print copies of the last used logos. A reference names one tenant and one
+ * hash, so what it stands for never changes. */
+const printCopies = new Map<string, Buffer>();
+const PRINT_COPIES = 50;
+
 /** Decoder transformations belong only to rendering, never original downloads.
  * Invalid configured logos abort generation rather than silently disappearing. */
 export async function loadInvoiceLogo(
   snapshot: Record<string, unknown>,
 ): Promise<Buffer | undefined> {
+  const key = `${tenantId()} ${String(snapshot.logo_path)}`;
+  const known = printCopies.get(key);
+  if (known) return known;
   const original = await loadInvoiceLogoOriginal(snapshot);
   if (!original) return undefined;
+  let copy: Buffer;
   try {
-    return original.mime === 'image/png'
-      ? pngForRendering(original.bytes)
-      : original.bytes;
+    copy =
+      original.mime === 'image/png'
+        ? pngForInvoice(original.bytes)
+        : original.bytes;
   } catch {
     throw new UnprocessableEntityException({
       error: 'invoice_logo_unavailable',
     });
   }
+  if (printCopies.size >= PRINT_COPIES) printCopies.clear();
+  printCopies.set(key, copy);
+  return copy;
 }

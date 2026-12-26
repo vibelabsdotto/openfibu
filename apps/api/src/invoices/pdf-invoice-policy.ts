@@ -1,7 +1,9 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
-import { createHash } from 'node:crypto';
 
-export const TAX_NUMBER_RE = /^(?:\d{2,3}\/\d{3}\/\d{4,5}|\d{13})$/;
+/** As printed on the notices: 123/456/78901, 123/4567/8901 (Nordrhein-Westfalen),
+ * 12345/67890 (Baden-Württemberg) or with spaces; otherwise the 13 digits of ELSTER. */
+export const TAX_NUMBER_RE =
+  /^(?:\d{2,3}[/ ]\d{3,4}[/ ]\d{4,5}|\d{5}[/ ]\d{5}|\d{13})$/;
 export const VAT_ID_RE = /^DE\d{9}$/;
 export const SMALL_INVOICE_GROSS = 2500000;
 /** Explicit issuance choice for an outgoing EU B2B service whose recipient
@@ -13,6 +15,36 @@ export function isEuReverseCharge(source: {
   document_settings?: { tax_regime?: string | null } | null;
 }): boolean {
   return source.document_settings?.tax_regime === 'reverse_charge_eu';
+}
+/** Issued under § 19 UStG; the facts are checked in small-business.ts. */
+export function isSmallBusiness(source: {
+  document_settings?: unknown;
+}): boolean {
+  return (
+    (source.document_settings as { tax_regime?: unknown } | null | undefined)
+      ?.tax_regime === 'small_business'
+  );
+}
+/** § 19 Abs. 1 UStG frees supplies made in Germany, whoever the customer is.
+ * Where the supply is made stays the issuer's explicit statement. */
+export function isDomesticSmallBusinessSupply(source: {
+  document_settings?: unknown;
+}): boolean {
+  return (
+    isSmallBusiness(source) &&
+    (source.document_settings as { place_of_supply?: unknown })
+      .place_of_supply === 'domestic'
+  );
+}
+/** § 34a UStDV: a small business may always issue a non-electronic invoice,
+ * so the transition period of § 27 Abs. 38 UStG does not limit it. */
+export function pdfTransitionApplies(source: {
+  gross_total: unknown;
+  document_settings?: unknown;
+}): boolean {
+  return (
+    Number(source.gross_total) > SMALL_INVOICE_GROSS && !isSmallBusiness(source)
+  );
 }
 /** The PDF business-case opt-in is still required; absence is not foreign-country permission. */
 export function allowsMissingBuyer(source: {
@@ -39,7 +71,9 @@ export function allowsMissingBuyer(source: {
       buyer.country === '' ||
       buyer.country === 'DE') &&
     (settings?.currency == null || settings.currency === 'EUR') &&
-    (settings?.tax_regime == null || settings.tax_regime === 'domestic') &&
+    (settings?.tax_regime == null ||
+      settings.tax_regime === 'domestic' ||
+      isSmallBusiness(source)) &&
     [seller?.currency, buyer?.currency].every(
       (c) => c === undefined || c === 'EUR',
     )
@@ -66,8 +100,7 @@ export interface PdfInvoiceSource {
   delivery_date: string | null;
   service_period_start?: string | null;
   service_period_end?: string | null;
-  finalized_pdf_b64: string | null;
-  finalized_xml: string | null;
+  /** Names the issued PDF in the document storage; null: not issued. */
   pdf_sha256: string | null;
   xml_sha256: string | null;
 }
@@ -116,7 +149,9 @@ export function assertPdfScope(
     source.pdf_business_case !== 'domestic-standard' ||
     source.pdf_recipient_consent !== true ||
     source.seller_snapshot.country !== 'DE' ||
-    (source.buyer_snapshot.country !== 'DE' && !allowsMissingBuyer(source)) ||
+    (source.buyer_snapshot.country !== 'DE' &&
+      !allowsMissingBuyer(source) &&
+      !isDomesticSmallBusinessSupply(source)) ||
     [source.seller_snapshot.currency, source.buyer_snapshot.currency].some(
       (c) => c !== undefined && c !== 'EUR',
     ) ||
@@ -129,7 +164,7 @@ export function assertPdfScope(
     throw new BadRequestException({ error: 'unsupported_pdf_business_case' });
   }
   if (
-    Number(source.gross_total) > SMALL_INVOICE_GROSS &&
+    pdfTransitionApplies(source) &&
     (source.issue_date < '2025-01-01' ||
       source.issue_date > '2026-12-31' ||
       source.delivery_date < '2025-01-01' ||
@@ -139,21 +174,16 @@ export function assertPdfScope(
     throw new BadRequestException({ error: 'pdf_transition_expired' });
   }
 }
-export function verifiedInvoicePdf(
-  source: Pick<PdfInvoiceSource, 'finalized_pdf_b64' | 'pdf_sha256'>,
-): Buffer {
-  if (!source.finalized_pdf_b64 || !source.pdf_sha256)
+/** The invoice was issued with a PDF. Its bytes are checked where they are
+ * delivered (`openInvoiceFile`), not here. */
+export function assertIssuedPdf(
+  source: Pick<PdfInvoiceSource, 'pdf_sha256'>,
+): void {
+  if (!source.pdf_sha256)
     throw new ConflictException({ error: 'invoice_original_missing' });
-  const bytes = Buffer.from(source.finalized_pdf_b64, 'base64');
-  if (
-    !bytes.length ||
-    createHash('sha256').update(bytes).digest('hex') !== source.pdf_sha256
-  )
-    throw new ConflictException({ error: 'invoice_original_corrupt' });
-  return bytes;
 }
 export function assertInvoiceOriginal(source: PdfInvoiceSource): void {
-  verifiedInvoicePdf(source);
+  assertIssuedPdf(source);
   if (source.invoice_format === 'pdf') {
     if (source.pdf_business_case === EU_REVERSE_CHARGE) {
       // No e-invoice obligation for a recipient abroad (§ 14 Abs. 2 UStG);
@@ -161,15 +191,8 @@ export function assertInvoiceOriginal(source: PdfInvoiceSource): void {
       if (!isEuReverseCharge(source) || source.pdf_recipient_consent !== false)
         throw new ConflictException({ error: 'invoice_original_corrupt' });
     } else assertPdfScope(source, berlinDate(), false);
-    if (source.finalized_xml !== null || source.xml_sha256 !== null)
+    if (source.xml_sha256 !== null)
       throw new ConflictException({ error: 'invoice_original_corrupt' });
-  } else {
-    if (!source.finalized_xml || !source.xml_sha256)
-      throw new ConflictException({ error: 'invoice_original_missing' });
-    if (
-      createHash('sha256').update(source.finalized_xml).digest('hex') !==
-      source.xml_sha256
-    )
-      throw new ConflictException({ error: 'invoice_original_corrupt' });
-  }
+  } else if (!source.xml_sha256)
+    throw new ConflictException({ error: 'invoice_original_missing' });
 }

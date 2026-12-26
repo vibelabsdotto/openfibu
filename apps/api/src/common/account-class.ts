@@ -55,6 +55,7 @@ const re = /^(\d{1,5})$/;
 /** Klassifikation nach Kontonummer (string, führende Nullen optional). */
 export function classifyAccount(
   number: string | null | undefined,
+  withPartners = false,
 ): AccountClass {
   if (!number || !re.test(number)) {
     return { kind: 'neutral', gruppe: 'unbekannt' };
@@ -98,6 +99,18 @@ export function classifyAccount(
         klasse,
       };
     case 2:
+      // Gesellschafterdarlehen der Vollhafter (2020–2029) und Teilhafter
+      // (2070–2079) sowie die Privatkonten der Teilhafter (2500–2799) weist
+      // der SKR04 2026 als Fremdkapital aus. Ohne Unternehmensform bleiben sie
+      // wie bisher Eigenkapital.
+      if (
+        withPartners &&
+        ((within >= 20 && within <= 29) ||
+          (within >= 70 && within <= 79) ||
+          (within >= 500 && within <= 799))
+      ) {
+        return { kind: 'passiva', gruppe: 'fremdkapital', klasse };
+      }
       // 2100–2199 Privatkonten (SKR03-Relikt im Privat-Kontenblock), Rest EK.
       if (within >= 100 && within <= 199) {
         return { kind: 'passiva', gruppe: 'privat', klasse };
@@ -138,6 +151,9 @@ export function isPnlAccount(number: string | null | undefined): boolean {
   const kind = classifyAccount(number).kind;
   return kind === 'ertrag' || kind === 'aufwand';
 }
+
+/** Geldtransit und Verrechnungskonto: money on its way, SKR04. */
+export const TRANSIT_ACCOUNTS: readonly string[] = ['1360', '1460'];
 
 /** Geldmittel (Bank/Kasse/Paypal) — Basis für Cashflow-Dashboard-Split. */
 export function isLiquidAccount(number: string | null | undefined): boolean {

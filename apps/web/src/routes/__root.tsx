@@ -2,6 +2,7 @@ import { createRootRouteWithContext, HeadContent, Scripts } from "@tanstack/reac
 import type { QueryClient } from "@tanstack/react-query"
 import type { CheckedSession } from "@/lib/server-auth"
 import { Toaster } from "@/components/ui/toast"
+import { themeScript } from "@/lib/theme"
 import ErrorPage from "@/components/error-page"
 import "@fontsource-variable/geist"
 import "@fontsource-variable/geist-mono"
@@ -26,8 +27,9 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient; veri
     </main>
   ),
   shellComponent: ({ children }) => (
-    <html lang="de">
+    <html lang="de" suppressHydrationWarning>
       <head>
+        <script dangerouslySetInnerHTML={{ __html: themeScript }} />
         <HeadContent />
       </head>
       <body className="font-sans antialiased">

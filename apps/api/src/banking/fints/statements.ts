@@ -138,12 +138,8 @@ export function parseCamtBatch(
     fail('fints_parse_error');
   return rows;
 }
-export function parseCamt(
-  source: FintsSource,
-  account: FintsAccount,
-  pages?: CamtPages,
-): FintsTransaction[] {
-  const xml = decodeXml(source.bytes);
+function camtDocument(bytes: Buffer): { header: Obj; reports: unknown[] } {
+  const xml = decodeXml(bytes);
   if (
     xml.length > 12 * 1024 * 1024 ||
     /<!DOCTYPE|<!ENTITY/i.test(xml) ||
@@ -157,6 +153,8 @@ export function parseCamt(
     parseAttributeValue: false,
     trimValues: true,
     processEntities: true,
+    // Numeric characters such as &#252;.
+    htmlEntities: true,
     allowBooleanAttributes: false,
   });
   let root: Obj;
@@ -169,7 +167,21 @@ export function parseCamt(
   const container = obj(doc.BkToCstmrAcctRpt ?? doc.BkToCstmrStmt);
   const reports = list(container.Rpt ?? container.Stmt);
   if (!reports.length) fail('fints_parse_error');
-  const header = obj(container.GrpHdr);
+  return { header: obj(container.GrpHdr), reports };
+}
+/** Every account named in the file, once each. Empty when a report has no IBAN. */
+export function camtIbans(bytes: Buffer): string[] {
+  const ibans = camtDocument(bytes).reports.map((report) =>
+    text(at(report, 'Acct.Id.IBAN')),
+  );
+  return ibans.includes('') ? [] : [...new Set(ibans)];
+}
+export function parseCamt(
+  source: FintsSource,
+  account: FintsAccount,
+  pages?: CamtPages,
+): FintsTransaction[] {
+  const { header, reports } = camtDocument(source.bytes);
   recordPage(pages, `message:${text(header.MsgId)}`, header.MsgPgntn);
   const rows: FintsTransaction[] = [];
   for (const report of reports) {
@@ -195,22 +207,8 @@ export function parseCamt(
       if (!['BOOK', 'PDNG', 'INFO'].includes(status)) fail('fints_parse_error');
       const details = list(e.NtryDtls).flatMap((v) => list(obj(v).TxDtls));
       // One Ntry is one booked bank movement. Never repeat its aggregate amount
-      // for each TxDtls. Preserve all descriptions and verify explicit totals.
-      const detailMoney = details.map(
-        (d) => at(d, 'AmtDtls.TxAmt.Amt') ?? obj(d).Amt,
-      );
-      if (details.length > 1 && detailMoney.some((v) => v !== undefined)) {
-        if (detailMoney.some((v) => v === undefined)) fail('fints_parse_error');
-        const totals = detailMoney.map((v, i) =>
-          signedXml(v, obj(details[i]).CdtDbtInd ?? e.CdtDbtInd),
-        );
-        if (
-          totals.some((v) => v.currency !== money.currency) ||
-          totals.reduce((n, v) => n + scaled(v.amount), 0n) !==
-            scaled(money.amount)
-        )
-          fail('fints_parse_error');
-      }
+      // for each TxDtls. Their amounts can differ from it, with a fee or in
+      // another currency; the booked amount counts.
       const party = text(e.CdtDbtInd) === 'DBIT' ? 'Cdtr' : 'Dbtr';
       const names = details.map(
         (d) =>
@@ -227,8 +225,11 @@ export function parseCamt(
         ...details.map((d) => text(obj(d).AddtlTxInf)),
         text(e.AddtlNtryInf),
       );
+      // BookgDt is optional as long as the movement is only announced.
+      const day = status === 'BOOK' ? e.BookgDt : (e.BookgDt ?? e.ValDt);
+      if (status !== 'BOOK' && day === undefined) continue;
       const row = base(source, rows.length);
-      row.booking_date = xmlDate(e.BookgDt);
+      row.booking_date = xmlDate(day);
       row.value_date = e.ValDt === undefined ? null : xmlDate(e.ValDt);
       row.amount_eur = money.amount;
       row.currency = money.currency;

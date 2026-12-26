@@ -14,22 +14,24 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { useSession } from "@/lib/use-session"
-import { currentInvoiceOwner, invoiceRequest, useInvoiceOwner, type InvoiceOwner } from "@/lib/invoice-api"
-import { confirmedRead } from "@/lib/session-check"
+import { useInvoiceOwner, type InvoiceOwner } from "@/lib/invoice-api"
 import {
   companyDetailLabels, contactForm, contactIssues, contactPayload, sameCompanyData,
   type CompanyDetailField, type Contact, type ContactAddress, type ContactForm,
 } from "@/lib/company-data"
 import { EditorCountry, EditorInput, EditorSelect } from "./editor-fields"
 import { EditorLogo, LOGO_FILE_INPUT_ID, type LogoState } from "./editor-logo"
-import { useEditorSession, type EditorSession } from "./editor-session"
+import { numberRangesQuery, ownCompaniesQuery, rangeKinds } from "@/lib/company-queries"
+import { bankAccountsQuery } from "@/lib/queries"
+import { useResourceQuery } from "@/lib/resources"
+import { useEditorSession, useNewerRecord, type EditorSession } from "./editor-session"
 import { EditorFeedback } from "./editor-shell"
 
 // Display mirror of the issuing checks (apps/api/src/invoices/pdf-invoice-policy.ts,
 // required-fields/validation.ts). The API stays authoritative; nothing here blocks saving.
-const TAX_NUMBER_RE = /^(?:\d{2,3}\/\d{3}\/\d{4,5}|\d{13})$/
+const TAX_NUMBER_RE = /^(?:\d{2,3}[/ ]\d{3,4}[/ ]\d{4,5}|\d{5}[/ ]\d{5}|\d{13})$/
 const VAT_ID_RE = /^DE\d{9}$/
-const taxNumberHint = "Format 123/456/78901 oder 13 Ziffern ohne Leerzeichen."
+const taxNumberHint = "So wie auf dem Steuerbescheid, zum Beispiel 123/456/78901, oder 13 Ziffern ohne Leerzeichen."
 const vatIdHint = "Format DE und 9 Ziffern, zum Beispiel DE123456789."
 
 type Check = { label: string; ok: boolean; detail?: string; optional?: boolean; upload?: boolean }
@@ -61,10 +63,6 @@ function readiness(form: ContactForm, address: ContactAddress | undefined, logo:
   ]
 }
 
-async function ownedRead<T>(path: string, owner: InvoiceOwner, signal: AbortSignal): Promise<T> {
-  return confirmedRead(invoiceRequest<T>(path, { signal }), currentInvoiceOwner(owner.userId, owner))
-}
-
 /** Einstellungen > Unternehmen: the one company profile of this company. */
 export function CompanyProfileSettings() {
   const session = useSession()
@@ -83,27 +81,15 @@ function OwnerProfile({ userId }: { userId: string }) {
   return <ProfileLoader key={`${owner.userId}:${owner.tenantId}:${owner.sessionId}`} userId={userId} owner={owner} />
 }
 
-type Profiles = { revision: number; id?: string; name?: string; count: number; error?: string }
 function ProfileLoader({ userId, owner }: { userId: string; owner: InvoiceOwner }) {
   const [revision, setRevision] = useState(0)
-  const [profiles, setProfiles] = useState<Profiles | null>(null)
+  const own = useResourceQuery(ownCompaniesQuery(owner), () => "Firmenprofil konnte nicht geladen werden.")
   const [creating, setCreating] = useState(false)
-  useEffect(() => {
-    const controller = new AbortController()
-    let active = true
-    ownedRead<Contact[]>("/v1/contacts?type=own&limit=100", owner, controller.signal).then((rows) => {
-      if (!active) return
-      if (!Array.isArray(rows)) throw new Error("invalid")
-      // Invoices take the oldest active company profile as sender; show that one.
-      const sorted = rows.filter((row) => row.types?.includes("own")).sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id))
-      setProfiles({ revision, id: sorted[0]?.id, name: sorted[0]?.display_name, count: sorted.length })
-    }).catch(() => { if (active) setProfiles({ revision, count: 0, error: "Firmenprofil konnte nicht geladen werden." }) })
-    return () => { active = false; controller.abort() }
-  }, [owner, revision])
-  const reload = () => setRevision((value) => value + 1)
-  if (!profiles || profiles.revision !== revision) return <ProfileSkeleton />
-  if (profiles.error) return <Alert variant="destructive"><AlertTitle>Nicht geladen</AlertTitle><AlertDescription className="flex flex-col items-start gap-3"><p>{profiles.error}</p><Button variant="outline" onClick={reload}>Erneut versuchen</Button></AlertDescription></Alert>
-  if (!profiles.id && !creating) return <Card>
+  // Invoices take the oldest active company profile as sender; show that one.
+  const profile = own.data?.[0]
+  if (own.loading) return <ProfileSkeleton />
+  if (!own.data) return <Alert variant="destructive"><AlertTitle>Nicht geladen</AlertTitle><AlertDescription className="flex flex-col items-start gap-3"><p>{own.error}</p><Button variant="outline" onClick={own.reload}>Erneut versuchen</Button></AlertDescription></Alert>
+  if (!profile && !creating) return <Card>
     <CardContent>
       <Empty>
         <EmptyHeader>
@@ -115,16 +101,16 @@ function ProfileLoader({ userId, owner }: { userId: string; owner: InvoiceOwner 
     </CardContent>
   </Card>
   return <div className="flex min-w-0 flex-col gap-6">
-    {profiles.count > 1 && <Alert>
+    {own.data.length > 1 && <Alert>
       <CircleAlertIcon />
-      <AlertTitle>Es gibt {profiles.count} Firmenprofile</AlertTitle>
-      <AlertDescription>Rechnungen nehmen das älteste als Absender: {profiles.name}. Nur dieses wird hier gezeigt. Die anderen bleiben gespeichert, werden aber nicht verwendet.</AlertDescription>
+      <AlertTitle>Es gibt {own.data.length} Firmenprofile</AlertTitle>
+      <AlertDescription>Rechnungen nehmen das älteste als Absender: {profile?.display_name}. Nur dieses wird hier gezeigt. Die anderen bleiben gespeichert, werden aber nicht verwendet.</AlertDescription>
     </Alert>}
-    <ProfileForm key={`${profiles.id ?? "new"}:${revision}`} userId={userId} contactId={profiles.id}
+    <ProfileForm key={`${profile?.id ?? "new"}:${revision}`} userId={userId} contactId={profile?.id}
       onSaved={(created) => {
         toast.add({ title: created ? "Firmenprofil angelegt" : "Firmenprofil gespeichert", type: "success", priority: "low", timeout: 5000 })
         setCreating(false)
-        reload()
+        setRevision((value) => value + 1)
       }} />
     <NumberRanges owner={owner} />
   </div>
@@ -141,7 +127,6 @@ function withBillingAddress(form: ContactForm): ContactForm {
   if (form.addresses.length) return form
   return { ...form, addresses: [{ id: crypto.randomUUID(), kind: "billing", street: "", zip: "", city: "", country: "DE" }] }
 }
-type BankAccount = { id: string; name: string; iban: string; bic: string }
 
 function ProfileFields({ session, onSaved }: { session: EditorSession; onSaved: (created: boolean) => void }) {
   const contact = session.loaded?.record as Contact | undefined
@@ -152,7 +137,7 @@ function ProfileFields({ session, onSaved }: { session: EditorSession; onSaved: 
   const [logoFile, setLogoFile] = useState<File | null>(null)
   // Logo errors show at the logo, form errors at the form.
   const [logoAttempt, setLogoAttempt] = useState(false)
-  const [accounts, setAccounts] = useState<BankAccount[]>([])
+  const accounts = (useResourceQuery(bankAccountsQuery(owner), String).data ?? []).filter((row) => typeof row.iban === "string" && row.iban.trim())
   const [logoState, setLogoState] = useState<LogoState | null>(null)
   const dirty = !sameCompanyData(form, initial)
   const locked = session.busy || session.uncertain || session.stale
@@ -167,13 +152,7 @@ function ProfileFields({ session, onSaved }: { session: EditorSession; onSaved: 
   // "Bereit" only with a readable logo or none at all.
   const badge = missing ? `${missing} ${missing === 1 ? "Angabe fehlt" : "Angaben fehlen"}`
     : logo === "pending" ? "Wird geprüft …" : logo === "unknown" ? "Logo nicht geprüft" : "Bereit"
-  useEffect(() => {
-    const controller = new AbortController()
-    ownedRead<BankAccount[]>("/v1/bank-accounts", owner, controller.signal)
-      .then((rows) => { if (Array.isArray(rows)) setAccounts(rows.filter((row) => typeof row.iban === "string" && row.iban.trim())) })
-      .catch(() => {})
-    return () => controller.abort()
-  }, [owner])
+  useNewerRecord(session, !dirty && !logoFile && !locked)
   useEffect(() => {
     if (!dirty && !logoFile && !session.busy) return
     const prevent = (event: BeforeUnloadEvent) => { event.preventDefault() }
@@ -276,7 +255,6 @@ function ProfileFields({ session, onSaved }: { session: EditorSession; onSaved: 
                 {input("tax_number", { placeholder: "123/456/78901", issue: formatIssue("tax_number") })}
                 {input("tax_id", { placeholder: "DE123456789", issue: formatIssue("tax_id") })}
               </FieldGroup>
-              <FieldDescription>Annahme: Sollversteuerung, vierteljährlich. Steuerprofil folgt.</FieldDescription>
             </FieldSet>
             <FieldSeparator />
             <FieldSet disabled={locked}>
@@ -330,23 +308,8 @@ function ProfileFields({ session, onSaved }: { session: EditorSession; onSaved: 
   </>
 }
 
-const rangeKinds = [
-  { kind: "invoice", label: "Rechnungen", href: "/invoices" },
-  { kind: "quote", label: "Angebote", href: "/invoices" },
-  { kind: "receipt", label: "Belege", href: "/documents" },
-] as const
 function NumberRanges({ owner }: { owner: InvoiceOwner }) {
-  const [next, setNext] = useState<Record<string, string | null> | null>(null)
-  useEffect(() => {
-    const controller = new AbortController()
-    let active = true
-    // Read only: the peek endpoint never allocates a number.
-    Promise.all(rangeKinds.map(({ kind }) => ownedRead<{ next?: unknown }>(`/v1/number-ranges/next?kind=${kind}`, owner, controller.signal)
-      .then((value) => [kind, typeof value?.next === "string" ? value.next : null] as const)
-      .catch(() => [kind, null] as const)))
-      .then((entries) => { if (active) setNext(Object.fromEntries(entries)) })
-    return () => { active = false; controller.abort() }
-  }, [owner])
+  const next = useResourceQuery(numberRangesQuery(owner), String).data
   return <Card>
     <CardHeader>
       <CardTitle><h2>Nummernkreise</h2></CardTitle>

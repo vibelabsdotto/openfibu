@@ -13,8 +13,9 @@ export const runtimeTables: Readonly<Record<string, readonly string[]>> = {
   // with "permission denied for table __drizzle_migrations".
   __drizzle_migrations: read,
   // UPDATE is required by existing SELECT ... FOR UPDATE/FOR SHARE and the
-  // closing source SHARE locks. No INSERT or DELETE of global catalogs/tenant.
-  tenants: ['SELECT', 'UPDATE'],
+  // closing source SHARE locks. INSERT: hosted sign-up creates a tenant
+  // (HOSTED_SIGN_UP). No DELETE, and no INSERT into global catalogs.
+  tenants: lockableAppend,
   // Public registration gate. Runtime reads it and upserts (INSERT ... ON
   // CONFLICT DO UPDATE) per owner decision; rows are never deleted.
   tenant_settings: lockableAppend,
@@ -42,6 +43,8 @@ export const runtimeTables: Readonly<Record<string, readonly string[]>> = {
   categories: mutable,
   chart_of_accounts: mutable,
   documents: mutable,
+  // Files OpenFibu made itself: written once, never changed or removed.
+  stored_files: append,
   number_ranges: mutable,
   assets: mutable,
   asset_depreciations: lockableAppend,
@@ -92,6 +95,24 @@ export const runtimeTables: Readonly<Record<string, readonly string[]>> = {
   booking_evidence: mutable,
   booking_capture_policies: lockableAppend,
   booking_capital_classifications: append,
+  company_profiles: mutable,
+  company_partners: mutable,
+  // Posted appropriations and issued receipts are reversed or voided by the
+  // API, never deleted; only their drafts are.
+  profit_appropriations: mutable,
+  profit_appropriation_bookings: mutable,
+  booking_spheres: mutable,
+  charitable_reserves: mutable,
+  donation_receipts: mutable,
+  donation_receipt_bookings: mutable,
+  community_plans: mutable,
+  fee_runs: mutable,
+  fee_run_items: mutable,
+  deadline_states: mutable,
+  closing_items: mutable,
+  closing_item_links: mutable,
+  closing_inputs: append,
+  closing_submissions: append,
 };
 
 // Invoker-rights helpers used by actual triggers and business SQL. Trigger

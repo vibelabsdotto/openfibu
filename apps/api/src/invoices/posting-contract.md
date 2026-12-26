@@ -40,7 +40,8 @@ This section supersedes the historical issue-date-only descriptions below.
 - `invoice-vat-transfer`: deferred -> due VAT, amount VAT, tax_amount 0, proportional to Ist payment. Revenue remains accrual-based.
 - `seller_snapshot.tax_method` freezes validated `soll|ist`, default `soll`. SKR04 due VAT 3806/3801, deferred VAT 3816/3811, debtor 10000, overpayment liability 3500. Missing or ambiguous accounts fail closed.
 - Monetary storage stays SCALE=4. Unit prices retain four decimals; invoice line net and VAT-group totals are HALF_UP rounded to cents consistently in stored totals, journal, PDF and EN16931 XML. Installment allocation retains SCALE=4 precision and exact residual units.
-- Finalized invoices presently support explicit standard 7% and 19% groups. Zero-rate, exemption, RC, small-business and cross-border tax cases require explicit case/reason metadata and remain blocked, rather than guessing an exemption.
+- Small business (§ 19 UStG) with a matching company profile on the service date: debtor 10000 to 4185, case `small-business-sale`, no VAT rows. Unpaid cancellation reverses it; refunds stay blocked (`small_business_refund_unsupported`).
+- Otherwise finalized invoices support explicit standard 7% and 19% groups. Zero-rate, exemption, RC and cross-border tax cases require explicit case/reason metadata and remain blocked, rather than guessing an exemption.
 
 ## Payment source gate
 
@@ -69,7 +70,7 @@ This section supersedes the historical issue-date-only descriptions below.
 
 `PUT /v1/invoices/:id` with `{ "status": "cancelled" }` atomically creates a full cancellation document for an unpaid finalized invoice. It has a fresh number from the invoice range, a unique `original_invoice_id`, positive credited net/tax/gross totals, CII type 381 with `InvoiceReferencedDocument/IssuerAssignedID`, and immutable hashed PDF/XML bytes. The existing original endpoints still return the original invoice.
 
-- `GET /v1/invoices/:id/correction`: metadata, totals, original link, hashes and stored bytes; 404 if absent.
+- `GET /v1/invoices/:id/correction`: metadata, totals, original link, hashes; 404 if absent. The files come from `/correction/pdf` and the XML downloads, not inside the JSON.
 - `GET /v1/invoices/:id/correction/pdf`: stored `application/pdf`.
 - `GET /v1/invoices/:id/correction/xrechnung`: stored `application/xml`.
 - Repeating the cancelled status creates no duplicate document. The explicit correction endpoint rejects a second correction. Partial monetary credit notes, party changes, replacement invoices and dedicated correction mailing remain unsupported. Partial receipts and partial actual refunds of a full agreed cancellation are supported under refund-contract.md.

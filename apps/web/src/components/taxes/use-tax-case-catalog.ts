@@ -1,33 +1,21 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
-import { useSession } from "@/lib/use-session"
 import { bookkeepingError, bookkeepingRequest, type BookkeepingOwner } from "@/lib/bookkeeping-api"
+import { rarelyChanged, useResourceQuery, type ResourceQuery } from "@/lib/resources"
 import { parseTaxCaseCatalog, type TaxCaseCatalog } from "@/lib/tax-model"
+import { useOwner } from "@/lib/use-session"
 
 export type TaxCatalogResource = { data: TaxCaseCatalog | null; loading: boolean; error: string | null }
+export const taxCasesQuery = (owner: BookkeepingOwner): ResourceQuery<TaxCaseCatalog | null> => ({
+  queryKey: ["tax-cases", owner, "/v1/bookings/tax-cases"],
+  load: async (signal) => parseTaxCaseCatalog(await bookkeepingRequest<unknown>(owner, "/v1/bookings/tax-cases", signal)),
+  staleTime: rarelyChanged,
+})
+const nobody = { userId: "", tenantId: "", sessionId: "" }
 export function useTaxCaseCatalog(userId: string, expected?: { tenantId: string; sessionId?: string }, revision = 0): TaxCatalogResource {
-  const session = useSession()
-  const user = session.data?.user as { id?: string; tenantId?: string; disabled?: boolean } | undefined
-  const tenantId = user?.tenantId
-  const sessionId = session.data?.session.id
-  const authorized = !user?.disabled && user?.id === userId && !!tenantId && !!sessionId
-    && (!expected || (expected.tenantId === tenantId && (!expected.sessionId || expected.sessionId === sessionId)))
-  const token = useMemo(() => ({ userId, tenantId, sessionId, authorized, revision }), [userId, tenantId, sessionId, authorized, revision])
-  const [result, setResult] = useState<{ token: object; data: TaxCaseCatalog | null; error: string | null } | null>(null)
-  useEffect(() => {
-    if (!authorized || !tenantId || !sessionId) return
-    const controller = new AbortController()
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30000)])
-    const owner: BookkeepingOwner = { userId, tenantId, sessionId }
-    void bookkeepingRequest<unknown>(owner, "/v1/bookings/tax-cases", signal).then((value) => {
-      const data = parseTaxCaseCatalog(value)
-      if (!controller.signal.aborted) setResult({ token, data, error: data ? null : "Der Steuerfallkatalog ist unvollständig. Kein Supportstatus ableitbar." })
-    }).catch((cause) => {
-      if (!controller.signal.aborted) setResult({ token, data: null, error: bookkeepingError(cause) })
-    })
-    return () => controller.abort()
-  }, [authorized, userId, tenantId, sessionId, token])
-  if (!authorized) return { data: null, loading: session.isPending, error: session.isPending ? null : "Der Steuerfallkatalog ist in dieser Sitzung nicht bestätigt." }
-  return result?.token === token ? { data: result.data, loading: false, error: result.error } : { data: null, loading: true, error: null }
+  const signedIn = useOwner(userId)
+  const owner = signedIn && (!expected || (expected.tenantId === signedIn.tenantId && (!expected.sessionId || expected.sessionId === signedIn.sessionId))) ? signedIn : null
+  const { data, loading, error } = useResourceQuery(taxCasesQuery(owner ?? nobody), bookkeepingError, { revision, enabled: !!owner })
+  if (!owner) return { data: null, loading: false, error: "Der Steuerfallkatalog ist in dieser Sitzung nicht bestätigt." }
+  return { data, loading, error: error ?? (loading || data ? null : "Der Steuerfallkatalog ist unvollständig. Kein Supportstatus ableitbar.") }
 }

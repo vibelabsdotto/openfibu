@@ -1,5 +1,6 @@
 "use client";
 
+import { apiFetch } from "@/lib/changes"
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { ExternalLinkIcon, FileTextIcon, RefreshCwIcon } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -234,7 +235,7 @@ function RequestedPreview({
           ? await currentInvoiceOwner(expectedUserId, expectedOwner)
           : undefined;
         if (!current()) return;
-        const response = await fetch(
+        const response = await apiFetch(
           originalId
             ? `/v1/invoices/${encodeURIComponent(originalId)}/pdf`
             : endpoint,

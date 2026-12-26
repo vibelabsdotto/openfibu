@@ -2,7 +2,7 @@
 
 import { useState } from "react"
 import Link from "@/lib/navigation"
-import { CheckIcon, LockIcon, LockOpenIcon } from "lucide-react"
+import { CheckIcon, CircleAlertIcon, LockIcon, LockOpenIcon } from "lucide-react"
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -18,11 +18,12 @@ import { ResourceState } from "./bookkeeping-shared"
 import { useMonthTax } from "./month-figures"
 import { PeriodLockDialog } from "./period-lock-dialog"
 import { PeriodUnlockDrawer } from "./period-unlock-drawer"
+import { lockPreviewPath, periodOverviewPath } from "@/lib/queries"
 import { useBookkeepingResource } from "./use-bookkeeping-resource"
 
 const bookings = (row: PeriodOverview) => row.draft_count + row.posted_count + row.reversed_count
 const drafts = (count: number) => count === 1 ? "1 Entwurf" : `${count} Entwürfe`
-const emptyMonth = (period: string): PeriodOverview => ({ period, locked: false, locked_at: null, locked_by: null, note: "", draft_count: 0, posted_count: 0, reversed_count: 0, foreign_count: 0, draft_amount: 0, total_amount: 0, history: [] })
+const emptyMonth = (period: string): PeriodOverview => ({ period, locked: false, locked_at: null, locked_by: null, note: "", draft_count: 0, posted_count: 0, reversed_count: 0, foreign_count: 0, draft_amount: 0, total_amount: 0, history: [], vat_todo: null })
 
 function StateBadge({ locked }: { locked: boolean }) {
   return <Badge variant={locked ? "secondary" : "outline"}>{locked ? <LockIcon data-icon="inline-start" /> : <LockOpenIcon data-icon="inline-start" />}{locked ? "Gesperrt" : "Offen"}</Badge>
@@ -42,8 +43,9 @@ function reported(filings: Filing[] | null, month: string) {
 function MonthRow({ owner, row, revision, filings, onOpen }: { owner: BookkeepingOwner; row: PeriodOverview; revision: number; filings: Filing[] | null; onOpen: (period: string, opener: HTMLElement) => void }) {
   const hasBookings = bookings(row) > 0
   const filing = reported(filings, row.period)
+  const todo = row.vat_todo
   const { tax, loading } = useMonthTax(owner, hasBookings ? row.period : null, revision)
-  const preview = useBookkeepingResource<LockPreview>(owner, !row.locked && row.draft_count > 0 ? `/v1/periods/${encodeURIComponent(row.period)}/lock-preview` : null, revision)
+  const preview = useBookkeepingResource<LockPreview>(owner, !row.locked && row.draft_count > 0 ? lockPreviewPath(row.period) : null, revision)
   const blockers = Array.isArray(preview.data?.blocking_issues) ? preview.data.blocking_issues.length : null
   const latest = row.history[0]
   const remark = latest?.reason ? `${latest.action === "unlock" ? "Entsperrt" : "Gesperrt"}: ${latest.reason}` : row.note
@@ -60,13 +62,15 @@ function MonthRow({ owner, row, revision, filings, onOpen }: { owner: Bookkeepin
         {row.locked && row.locked_at && <span className="text-xs text-muted-foreground tabular-nums">Gesperrt am {formatDateTime(row.locked_at)}</span>}
         {remark && <span className="line-clamp-2 text-xs text-muted-foreground">{remark}</span>}
         {filing && <Link href={`/reports?tab=ustva&period=${filing.period}`} className="inline-flex items-center gap-1 text-xs text-muted-foreground underline-offset-4 hover:underline"><CheckIcon aria-hidden className="size-3" />UStVA gemeldet am {formatDate(filing.at)}</Link>}
+        {todo?.step === "lock_months" && !row.locked && <button type="button" title={todo.hint} className="inline-flex items-center gap-1 text-left text-xs text-destructive underline-offset-4 hover:underline" onClick={(event) => onOpen(row.period, event.currentTarget)}><CircleAlertIcon aria-hidden className="size-3 shrink-0" />UStVA übermittelt, Monat noch offen</button>}
+        {todo?.step === "record_submission" && <Link href={`/reports?tab=ustva&period=${todo.period}`} title={todo.hint} className="inline-flex items-center gap-1 text-xs text-destructive underline-offset-4 hover:underline"><CircleAlertIcon aria-hidden className="size-3 shrink-0" />UStVA noch nicht als übermittelt erfasst</Link>}
       </div>
     </TableCell>
     <TableCell className="hidden sm:table-cell"><StateBadge locked={row.locked} /></TableCell>
     <TableCell className="hidden text-right tabular-nums sm:table-cell">{row.draft_count || EMPTY}</TableCell>
     <TableCell className="hidden text-right tabular-nums md:table-cell">{row.posted_count + row.reversed_count || EMPTY}</TableCell>
     <TableCell className="hidden text-right tabular-nums md:table-cell">{hasBookings ? formatMinor(row.total_amount) : EMPTY}</TableCell>
-    <TableCell className="text-right tabular-nums">{!hasBookings ? EMPTY : tax ? <span className="flex flex-col items-end">{formatMinor(tax.due)}{tax.draftCount > 0 && <span className="text-xs text-muted-foreground">davon {formatMinor(tax.draftDue)} aus Entwürfen</span>}</span> : loading ? <Skeleton className="ml-auto h-4 w-20" /> : EMPTY}</TableCell>
+    <TableCell className="text-right tabular-nums">{!hasBookings ? EMPTY : tax ? <span className="flex flex-col items-end">{formatMinor(tax.due)}{tax.draftCount > 0 && <span className="text-xs text-muted-foreground">davon {formatMinor(tax.draftDue)} aus Entwürfen</span>}</span> : loading ? <span className="flex flex-col items-end"><Skeleton className="my-0.5 h-4 w-20" />{row.draft_count > 0 && <Skeleton className="my-0.5 h-3 w-48" />}</span> : EMPTY}</TableCell>
     <TableCell className="hidden text-right md:table-cell">{row.locked || row.draft_count === 0 ? EMPTY : blockers === null ? preview.loading ? <Skeleton className="ml-auto h-4 w-8" /> : EMPTY : blockers > 0 ? <Badge variant="destructive">{blockers}</Badge> : <span className="text-muted-foreground">Keine</span>}</TableCell>
   </TableRow>
 }
@@ -75,7 +79,7 @@ function MonthRow({ owner, row, revision, filings, onOpen }: { owner: Bookkeepin
 export function MonthsTab({ owner, month, onMonth }: { owner: BookkeepingOwner; month: string | null; onMonth: (period: string | null) => void }) {
   const [revision, setRevision] = useState(0)
   const [opener, setOpener] = useState<HTMLElement | null>(null)
-  const resource = useBookkeepingResource<unknown>(owner, "/v1/periods/overview", revision)
+  const resource = useBookkeepingResource<unknown>(owner, periodOverviewPath, revision)
   const reports = useFilings(owner.userId, revision)
   let rows: PeriodOverview[] | null = null
   let parseError: string | null = null
@@ -86,6 +90,11 @@ export function MonthsTab({ owner, month, onMonth }: { owner: BookkeepingOwner; 
   const visible = (rows ?? []).filter((row) => row.period <= current || bookings(row) > 0)
   const next = [...visible].filter((row) => !row.locked && row.period < current && bookings(row) > 0).sort((a, b) => a.period.localeCompare(b.period))[0]
   const selected = month && PERIOD_RE.test(month) && rows ? rows.find((row) => row.period === month) ?? emptyMonth(month) : null
+  // The panel is chosen when a month opens: locking refreshes the overview while
+  // the lock dialog still reads its result back.
+  const [panel, setPanel] = useState<{ period: string; unlock: boolean } | null>(null)
+  if (selected && panel?.period !== selected.period) setPanel({ period: selected.period, unlock: selected.locked && recovery !== selected.period })
+  if (!month && panel) setPanel(null)
   function open(period: string, element: HTMLElement) { setOpener(element); onMonth(period) }
   function closed() { setOpener(null); onMonth(null); setRevision((value) => value + 1) }
   const fallback = () => opener ?? document.getElementById("bookkeeping-title") ?? document.body
@@ -100,9 +109,9 @@ export function MonthsTab({ owner, month, onMonth }: { owner: BookkeepingOwner; 
           <TableBody>{visible.map((row) => <MonthRow key={row.period} owner={owner} row={row} revision={revision} filings={reports.filings} onOpen={open} />)}</TableBody>
         </Table>
       </div>
-      <p className="text-xs text-muted-foreground">Summe ist das Buchungsvolumen nach Buchungsdatum. Die Zahllast stammt aus der UStVA-Vorschau mit Sollversteuerung und rechnet Entwürfe mit ein.</p>
+      <p className="text-xs text-muted-foreground">Summe ist das Buchungsvolumen nach Buchungsdatum: alle Beträge ohne Vorzeichen, Stornos zählen mit. Die Zahllast stammt aus der Vorschau der Voranmeldung und rechnet Entwürfe mit ein.</p>
     </ResourceState>
-    {selected && (selected.locked
+    {selected && panel?.period === selected.period && (panel.unlock
       ? <PeriodUnlockDrawer key={selected.period} owner={owner} period={selected.period} history={selected.history} note={selected.note} opener={fallback()} onClosed={closed} onSaved={() => {}} />
       : <PeriodLockDialog key={selected.period} owner={owner} period={selected.period} history={selected.history} opener={fallback()} onClosed={closed} onSaved={() => {}} />)}
   </div>

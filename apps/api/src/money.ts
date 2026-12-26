@@ -1,17 +1,11 @@
 /**
- * Geld-Arithmetik (nach uBuchhaltung (MIT), money.py).
- * Alle Betraege als BIGINT Minor Units, SCALE=4 (1 Unit = 0,0001 EUR), ROUND_HALF_UP.
- * Absichtlich ohne Nest-Imports (reine Lib, unit-testbar).
+ * Money arithmetic without framework imports.
+ * Amounts are BIGINT minor units with SCALE=4 (1 unit = 0.0001 EUR), rounded
+ * half up. Parsing, multiplying and tax splitting use exact BigInt fractions,
+ * so neither amounts nor factors are truncated before the final rounding.
+ * rateToPct accepts percentages (19) and fractions (0.19).
  *
- * Port-Notizen (geprueft gegen money.py):
- * - to_minor: Decimal(str|float) quantize HALF_UP auf SCALE -> hier exakt mit
- *   BigInt-Bruchrechnung (beliebig viele Nachkommastellen, kein Abschneiden).
- * - multiply: Python multipliziert Decimal(minor) * Decimal(factor) in voller
- *   Praezision -> hier exakt als minor * zaehler/nenner (kein Runden des
- *   Faktors auf 4 Stellen).
- * - round_minor/tax_from_net/tax_from_gross/gross_from_net: identische Formeln.
- * - rateToPct: Zusatz-Helper (Original kennt nur Prozentzahlen); akzeptiert
- *   zusaetzlich Bruchform (0.19 -> 19), z. B. fuer tax_keys-Seed (fraktional).
+ * Derived from uBuchhaltung (MIT version), see THIRD_PARTY_NOTICES.md.
  */
 export const SCALE = 4;
 export const FACTOR = 10 ** SCALE; // 10000
@@ -220,6 +214,18 @@ export function taxFromGross(grossMinor: number, ratePct: number): number {
   const g = minorInteger(grossMinor);
   const net = divHalfUp(g * 10000n, 10000n + rateHundredths);
   return safeNumber(g - net);
+}
+
+/** Steuer aus dem Brutto in vollen Cents, nur einmal gerundet. */
+export function taxCentsFromGross(grossMinor: number, ratePct: number): number {
+  const rateHundredths = taxRateHundredths(ratePct);
+  const cent = 10n ** BigInt(SCALE - 2);
+  return safeNumber(
+    divHalfUp(
+      minorInteger(grossMinor) * rateHundredths,
+      (10000n + rateHundredths) * cent,
+    ) * cent,
+  );
 }
 
 /** Brutto = Netto + Steuer (auf Netto). */

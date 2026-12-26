@@ -6,13 +6,27 @@ import {
 import { sql } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
 import type { DbExecutor } from '../common/audit';
+import type { DuplicateIssue } from '../common/duplicates';
 import {
   assertWorkflowRecordActive,
   workflowRecordFilter,
 } from '../common/workflow-removal';
-import { readBookingOriginal } from '../common/booking-evidence';
-import { taxCaseIssues, type TaxFields } from '../common/tax-cases';
-import { formatDe, taxFromNet, toEur, toMinor } from '../money';
+import { assertDocumentReady } from '../common/booking-evidence';
+import { caseIssue } from '../common/capital-cases';
+import {
+  isPairedReverseCharge,
+  taxCaseIssues,
+  type TaxFields,
+} from '../common/tax-cases';
+import {
+  formatDe,
+  roundMinor,
+  taxCentsFromGross,
+  taxFromNet,
+  toEur,
+  toMinor,
+} from '../money';
+import { assertWholeCents, isWholeCents } from '../common/cents';
 import { taxInput } from './tax-input';
 import {
   draftTaxPlanSql,
@@ -35,6 +49,7 @@ export interface KontierungAccount {
 export interface KontierungIssue {
   code: string;
   message: string;
+  related?: DuplicateIssue['related'];
 }
 export interface KontierungAccountPair {
   coa_id: string;
@@ -135,6 +150,8 @@ export interface KontierungPreviewInput extends Omit<
   bank_id: string;
   coa_id?: string | null;
   counter_coa_id?: string | null;
+  /** Betrag, der über die Bank läuft. Der Server teilt ihn in Netto und Steuer auf; schließt amount_eur und amount aus. */
+  gross_amount_eur?: string | number;
   booking_date?: string;
   tax_date?: string | null;
   document_id?: string | null;
@@ -177,22 +194,63 @@ function date(value: unknown, field: string): string {
     throw new BadRequestException({ error: 'bad_request', field });
   return value;
 }
-function amount(input: KontierungPreviewInput, fallback: number): number {
-  if (input.amount_eur !== undefined) {
-    try {
-      return toMinor(input.amount_eur);
-    } catch {
-      throw new BadRequestException({
-        error: 'bad_request',
-        field: 'amount_eur',
-      });
-    }
+function euro(value: string | number, field: string): number {
+  let minor: number;
+  try {
+    minor = toMinor(value);
+  } catch {
+    throw new BadRequestException({ error: 'bad_request', field });
   }
-  const result = input.amount === undefined ? fallback : input.amount;
-  if (!Number.isSafeInteger(result))
-    throw new BadRequestException({ error: 'bad_request', field: 'amount' });
-  return result;
+  return assertWholeCents(minor, field);
 }
+function amount(input: KontierungPreviewInput, fallback: number): number {
+  if (input.amount_eur !== undefined)
+    return euro(input.amount_eur, 'amount_eur');
+  // The preview reports a remainder of older fractions; it is no input error.
+  if (input.amount === undefined) return fallback;
+  if (!Number.isSafeInteger(input.amount))
+    throw new BadRequestException({ error: 'bad_request', field: 'amount' });
+  return assertWholeCents(input.amount, 'amount');
+}
+/**
+ * Netto und Steuer eines Kontierungsentwurfs. Aus dem Bankbetrag wird die
+ * Steuer einmal auf den Cent gerundet herausgerechnet (§ 35 Abs. 1 UStDV,
+ * dieselbe Regel wie `taxCaseIssues`), damit Netto plus Steuer den Umsatz
+ * genau deckt. Bei Reverse Charge und ohne Steuersatz ist der Bankbetrag die
+ * Bemessungsgrundlage.
+ */
+function kontierungAmounts(
+  input: KontierungPreviewInput,
+  fields: TaxFields,
+  fallback: number,
+): { net: number; tax: number } {
+  const rate =
+    fields.tax_rate_status === 'known' &&
+    CORE.includes(fields.tax_category ?? '')
+      ? fields.tax_rate
+      : null;
+  if (input.gross_amount_eur === undefined) {
+    const net = amount(input, fallback);
+    return {
+      net,
+      tax: rate === null ? 0 : roundMinor(taxFromNet(net, rate)),
+    };
+  }
+  for (const field of ['amount_eur', 'amount'] as const)
+    if (input[field] !== undefined)
+      throw new BadRequestException({
+        error: 'gross_amount_conflict',
+        field,
+      });
+  const gross = euro(input.gross_amount_eur, 'gross_amount_eur');
+  if (rate === null) return { net: gross, tax: 0 };
+  if (isPairedReverseCharge(fields.tax_category))
+    return { net: gross, tax: roundMinor(taxFromNet(gross, rate)) };
+  const tax = taxCentsFromGross(gross, rate);
+  return { net: gross - tax, tax };
+}
+export const FRACTION_OF_CENT =
+  'Der Betrag enthält Bruchteile eines Cents. Stelle die alten Entwürfe unter Buchhaltung, Monate in einem Schritt auf ganze Cent (CLI: openfibu booking cents).';
 /** Shared admission for previews and generic bank-child writes. */
 export function bankAllocationIssues(
   bank: BankAllocation,
@@ -340,13 +398,14 @@ export async function liabilitySettlements(
   join payable a on a.id=s.account_id
   join documents d on d.tenant_id=${tenant} and d.id=s.document_id and d.kind='document'
     and ${workflowRecordFilter('document', sql`d.id`)}
-  where s.has_credit and s.open>0
+  where s.has_credit and s.open>=50
   order by d.date desc nulls last,d.number,d.id,a.number`);
   const remainder = Math.abs(bank.remainder);
   return (result.rows as RawSettlementRow[])
     .filter((row) => Number(row.currencies) === 1)
     .map((row) => {
-      const open = Math.trunc(Number(row.open));
+      // A payment is whole cents, whatever an older booking left over.
+      const open = roundMinor(Math.trunc(Number(row.open)));
       return {
         document_id: String(row.document_id),
         document_number: row.number ?? '',
@@ -577,7 +636,7 @@ export function assertLiabilityBalancesKept(
     const open = now.credit - now.debit;
     if (
       liabilitySettled(now) &&
-      open < 0 &&
+      open <= -100 &&
       open < (old ? old.credit - old.debit : 0)
     )
       throw liabilitySettledConflict(now, 'link', bookingId);
@@ -602,7 +661,7 @@ export function liabilitySettlementFindings(
         code: 'liability_settlement_without_open_item',
         message: `${belegLabel(b)}: Der Ausgleich bucht ${money(b.payment_debit, b.currency)} ins Soll von ${b.account_number}, mit diesem Beleg ist dort aber keine Verbindlichkeit gebucht. Prüfe die Verbindlichkeitsbuchung oder lösche den Ausgleich, bevor du den Monat sperrst.`,
       });
-    else if (b.debit > b.credit)
+    else if (b.debit - b.credit >= 100)
       findings.push({
         id,
         code: 'liability_settled_twice',
@@ -618,6 +677,7 @@ const SETTLEMENT_DERIVED = [
   'counter_coa_id',
   'amount_eur',
   'amount',
+  'gross_amount_eur',
   'positions',
   'tax_category',
   'tax_subcase',
@@ -635,6 +695,8 @@ export async function kontierungPreview(
   tx: DbExecutor,
   tenant: string,
   input: KontierungPreviewInput,
+  /** Legal form of a date; null: no profile, every case is allowed. */
+  caseProfile: (date: string) => Promise<Parameters<typeof caseIssue>[1]>,
 ): Promise<KontierungPreview> {
   if (
     !input ||
@@ -756,7 +818,6 @@ export async function kontierungPreview(
       tax_date: null,
       coa_id: settlement?.account.id ?? null,
       counter_coa_id: bank.bank_coa_id,
-      amount: settlement?.open_amount ?? 0,
       posting_kind: 'payment',
       tax_category: null,
       tax_subcase: null,
@@ -795,13 +856,18 @@ export async function kontierungPreview(
           : 'Die Steuerangaben sind ungültig.',
     });
   }
-  const net = amount(input, bank.amount);
-  const taxAmount =
-    fields.tax_rate_status === 'known' &&
-    fields.tax_rate !== null &&
-    CORE.includes(fields.tax_category ?? '')
-      ? taxFromNet(net, fields.tax_rate)
-      : 0;
+  const { net, tax: taxAmount } = kontierungAmounts(
+    input,
+    fields,
+    input.settles_document_id == null
+      ? bank.amount
+      : (settlement?.open_amount ?? 0),
+  );
+  if (!isWholeCents(net))
+    blocking_issues.push({
+      code: 'fraction_of_cent',
+      message: FRACTION_OF_CENT,
+    });
   const draft: KontierungDraft = {
     ...fields,
     amount: net,
@@ -846,6 +912,8 @@ export async function kontierungPreview(
     });
   if (debit) draft.coa_id = debit.id;
   if (credit) draft.counter_coa_id = credit.id;
+  const refused = caseIssue(draft, await caseProfile(draft.booking_date));
+  if (refused) blocking_issues.push(refused);
   const effect = await projectedBankEffect(tx, tenant, {
     ...draft,
     bank_coa_id: bank.bank_coa_id,
@@ -892,7 +960,7 @@ export async function kontierungPreview(
       });
     else {
       try {
-        await readBookingOriginal(doc, tenant);
+        assertDocumentReady(doc);
       } catch (error) {
         if (!(error instanceof ConflictException)) throw error;
         blocking_issues.push({

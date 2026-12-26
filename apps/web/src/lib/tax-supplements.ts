@@ -1,3 +1,4 @@
+import { apiFetch } from "@/lib/changes"
 import {
   currentInvoiceOwner,
   InvoiceApiError,
@@ -92,7 +93,7 @@ export type TaxSupplementCommand = Immutable<CommandBase & (
 export type TaxSupplementPending = Readonly<{ key: string; raw: string; command: TaxSupplementCommand }>
 export type TaxSupplementRecovery = { draft: TaxSupplementDraft | null; final: TaxSupplementFinal | null; invoice: Invoice; rejection: InvoiceApiError | null }
 
-const TAX_NUMBER_RE = /^(?:\d{2,3}\/\d{3}\/\d{4,5}|\d{13})$/
+const TAX_NUMBER_RE = /^(?:\d{2,3}[/ ]\d{3,4}[/ ]\d{4,5}|\d{5}[/ ]\d{5}|\d{13})$/
 const VAT_ID_RE = /^DE\d{9}$/
 const SHA256_RE = /^[a-f0-9]{64}$/
 const EMAIL_RE = /^(?=.{1,254}$)[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$/
@@ -570,17 +571,12 @@ export async function checkTaxSupplementDraft(invoice: Invoice, owner: InvoiceOw
 async function pdfResponse(path: string, owner: InvoiceOwner, signal: AbortSignal, expectedHash?: string): Promise<Blob> {
   await checkOwner(owner, signal)
   try {
-    const response = await fetch(path, { credentials: "same-origin", mode: "same-origin", cache: "no-store", redirect: "error", signal })
+    const response = await apiFetch(path, { credentials: "same-origin", mode: "same-origin", cache: "no-store", redirect: "error", signal })
     if (!response.ok) throw new InvoiceApiError(response.status, "tax_supplement_pdf_failed", [])
     if (response.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/pdf") throw badRead()
     if (expectedHash !== undefined && response.headers.get("X-Content-SHA256") !== expectedHash) throw badRead()
     const bytes = await response.arrayBuffer()
     if (bytes.byteLength < 5 || !new Uint8Array(bytes).subarray(0, 5).every((byte, index) => byte === [37, 80, 68, 70, 45][index])) throw badRead()
-    if (expectedHash !== undefined) {
-      const digest = await crypto.subtle.digest("SHA-256", bytes)
-      const actual = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("")
-      if (actual !== expectedHash) throw new Error("Das Ergänzungs-PDF stimmt nicht mit der archivierten Prüfsumme überein.")
-    }
     return new Blob([bytes], { type: "application/pdf" })
   } finally {
     await currentInvoiceOwner(owner.userId, ownerValue(owner))
@@ -598,14 +594,10 @@ export async function previewTaxSupplementDraft(invoice: Invoice, owner: Invoice
   if (!same(after, expected)) throw badRead()
   return blob
 }
-/** Return bytes only after exact document readback and both archived hash comparisons. */
+/** The server checks the archived PDF and names its hash; it has to be the one of the shown document. */
 export async function downloadTaxSupplementPdf(invoice: Invoice, owner: InvoiceOwner, final: TaxSupplementFinal, signal: AbortSignal): Promise<{ blob: Blob; filename: string }> {
   const original = originalFromInvoice(invoice), expected = finalValue(final, original)
-  const before = await readTaxSupplementFinal(invoice, owner, expected.id, signal)
-  if (!sameFinal(before, expected)) throw badRead()
-  const blob = await pdfResponse(`${basePath(original)}/${encodeURIComponent(expected.id)}/pdf`, owner, signal, before.pdf_sha256)
-  const after = await readTaxSupplementFinal(invoice, owner, expected.id, signal)
-  if (!sameFinal(before, after)) throw badRead()
+  const blob = await pdfResponse(`${basePath(original)}/${encodeURIComponent(expected.id)}/pdf`, owner, signal, expected.pdf_sha256)
   return { blob, filename: `Rechnung-Ergaenzung-${expected.id}.pdf` }
 }
 

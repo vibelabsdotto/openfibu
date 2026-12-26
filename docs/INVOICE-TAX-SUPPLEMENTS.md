@@ -133,7 +133,7 @@ Der Folgestand übernimmt keine beliebigen Tabellenstände ohne passenden Migrat
 
 ## Fachliche Quellen und Grenzen
 
-Geprüft am 08.09.2026. Detaillierte amtliche Belege und wortgetreu geprüfte Zitate stehen im lokalen Rechtsbericht `.hermes/reports/report-invoice-tax-supplement-legal-2026-09-08.md`.
+Geprüft am 08.09.2026.
 
 - [§ 31 Abs. 5 UStDV](https://www.gesetze-im-internet.de/ustdv_1980/__31.html): separates, spezifisch und eindeutig auf das Original bezogenes Berichtigungsdokument; Form nach § 14 UStG.
 - [§ 14 UStG](https://www.gesetze-im-internet.de/ustg_1980/__14.html): Steuernummer oder USt-IdNr., grundsätzlich sechs Monate für gewöhnliche steuerpflichtige B2B-Leistungen, Form und Unversehrtheit.

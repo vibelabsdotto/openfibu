@@ -17,7 +17,7 @@ Response:
   ids: string[];
   can_lock: boolean;
   blocking_issues: Array<{ id: string; code: string; message: string }>;
-  warning_issues: Array<{ id: string; code: string; message: string }>;
+  warning_issues: Array<{ id: string; code: string; message: string; related?: { type: 'document' | 'booking' | 'invoice'; id: string } }>;
   items: JournalRow[];
   tax_components: Array<TaxComponent & { tax_source_booking_id: string }>;
   unlock_mode: 'additions_only';
@@ -26,7 +26,7 @@ Response:
 
 Selection is every active `type=entry,status=draft` row whose booking month **or effective tax month** equals the target. Effective tax date is `tax_date ?? booking_date`. Selection expands recursively to complete protected economic groups, tax sources/components and draft reversal originals. The UI must disclose both dates and these exact selected IDs. A draft booked in another month can therefore be included. Bank source heads and historical removed drafts are not journal candidates. A removed parent blocks its selected child through the existing posting validator.
 
-All posting validators, original-integrity checks, account/tax rules and machine-readable blocking reasons are reused from `posting.ts`. A locked target adds `period_locked`. Liability settlement: for every ordinary document linked to a selected draft, a payable account (SKR04 3300, creditors 70000–99999) whose `payment` debits exceed its credits adds `liability_settled_twice`; a `payment` debit without any credit from the same document adds `liability_settlement_without_open_item`. Both block the lock (`id` = settlement booking) because 3300 would stay in debit. Empty unlocked periods can be locked. More than 100 entries are inspected/written in internal batches within one transaction, not partial commands. Selection membership and each posting fingerprint are bound to the tenant, version and target period state.
+All posting validators, original-integrity checks, account/tax rules and machine-readable blocking reasons are reused from `posting.ts`. A locked target adds `period_locked`. Liability settlement: for every ordinary document linked to a selected draft, a payable account (SKR04 3300, creditors 70000–99999) whose `payment` debits exceed its credits adds `liability_settled_twice`; a `payment` debit without any credit from the same document adds `liability_settlement_without_open_item`. Both block the lock (`id` = settlement booking) because 3300 would stay in debit. Drafts with fractions of a cent add `fraction_of_cent`; `POST /v1/bookings/whole-cents` rounds them in one step. Remainders below one cent from posted bookings add `posted_fraction_of_cent`, a warning for companies with a balance sheet that blocks only the last month of the fiscal year; `POST /v1/bookings/rounding-difference` clears them. `possible_duplicate_booking` and `invoice_draft_maybe_booked` are warnings with `related`, never blockers. Empty unlocked periods can be locked. More than 100 entries are inspected/written in internal batches within one transaction, not partial commands. Selection membership and each posting fingerprint are bound to the tenant, version and target period state.
 
 ## Explicit commit
 
@@ -62,7 +62,7 @@ Conflicts: `period_lock_changed` for stale previews or failed journal readback, 
 
 ## Exact readback and uncertain responses
 
-`GET /v1/periods/:period/lock-commands/:key` returns the command response with `replayed:true`, or JSON `null`. It checks the same tenant and period and verifies that all recorded draft IDs still exist as posted/reversed journal entries. `null` is not proof that an in-flight commit failed. Persist the complete payload and key before POST. After an ambiguous response, read this exact command; do not generate a new key or automatically resend. A deliberately retried identical command is idempotent.
+`GET /v1/periods/:period/lock-commands/:key` returns the command response with `replayed:true`, or JSON `null`. It checks the same tenant and period and verifies that all recorded draft IDs still exist as posted/reversed journal entries. `null` is not proof that an in-flight commit failed. This answer already proves the lock, so a client does not read the entries one by one. Persist the complete payload and key before POST. After an ambiguous response, read this exact command; do not generate a new key or automatically resend. A deliberately retried identical command is idempotent.
 
 A later unlock leaves `committed:true` but returns the current `locked:false`. Replaying the old command does not relock the period or post later additions. A new lock requires a new preview and command key. The readback does not claim that a later lock cycle is this command's original cycle.
 
@@ -82,4 +82,4 @@ Period lock is not an annual closing, filing approval, bank reconciliation or co
 
 ## Monatsübersicht
 
-`GET /v1/periods/overview` ist schreibfrei und liefert je Monat mit Buchungen oder Sperrhistorie: `period`, Zustand `open|locked`, Anzahl Entwürfe und festgeschriebener Buchungen, Buchungsvolumen, Sperrnotiz sowie den Sperr-/Entsperrverlauf mit Begründung und Zeitpunkt. Die Web-Monatsübersicht nutzt diesen Endpunkt; festgeschrieben wird weiterhin ausschließlich über `lock-preview` und `lock-commit`.
+`GET /v1/periods/overview` ist schreibfrei und liefert je Monat mit Buchungen oder Sperrhistorie: `period`, Zustand `open|locked`, Anzahl Entwürfe und festgeschriebener Buchungen, Buchungsvolumen, Sperrnotiz sowie den Sperr-/Entsperrverlauf mit Begründung und Zeitpunkt. Dazu `vat_return` `{period, submitted_on, open_step, hint}`: was zwischen Umsatzsteuer-Voranmeldung und Monatssperre noch fehlt (`lock_months` oder `record_submission`). Die Web-Monatsübersicht nutzt diesen Endpunkt; festgeschrieben wird weiterhin ausschließlich über `lock-preview` und `lock-commit`.

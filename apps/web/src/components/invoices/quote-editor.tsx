@@ -25,13 +25,15 @@ import { PillTabsContent } from "@/components/ui/pill-tabs"
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
+import { useCompanyVat } from "@/lib/use-company-vat"
 import { useSession } from "@/lib/use-session"
-import { clearlyRejected, loadContacts, useInvoiceOwner } from "@/lib/invoice-api"
+import { contactsQuery } from "@/lib/queries"
+import { useResourceQuery } from "@/lib/resources"
+import { clearlyRejected, useInvoiceOwner } from "@/lib/invoice-api"
 import {
   previewTotals,
   type DraftForm,
   type FieldIssue,
-  type InvoiceContact,
 } from "@/lib/invoices"
 import {
   confirmQuoteUpdate,
@@ -67,21 +69,27 @@ function formSnapshot(form: QuoteForm) {
  * the invoice drawer's PillTabs root and fills its "data" and "preview" panels;
  * without `initial` (new quote) it renders the form only.
  */
-export function QuoteEditor({
+export function QuoteEditor(props: Omit<Parameters<typeof QuoteFields>[0], "smallBusiness">) {
+  const { loading, smallBusiness } = useCompanyVat()
+  if (!props.initial && loading)
+    return <div role="status" aria-label="Angebot wird vorbereitet" className="flex flex-col gap-4 p-4 sm:p-6"><Skeleton className="h-10 w-full" /><Skeleton className="h-40 w-full" /></div>
+  return <QuoteFields {...props} smallBusiness={smallBusiness} />
+}
+
+function QuoteFields({
+  smallBusiness,
   initial,
   today,
   onSaved,
   onCancel,
 }: {
+  smallBusiness: boolean
   initial?: Quote
   today: string
   onSaved: (quote: Quote) => void
   onCancel: () => void
 }) {
-  const [contacts, setContacts] = useState<InvoiceContact[] | null>(null)
-  const [contactsError, setContactsError] = useState<string | null>(null)
-  const [contactsRevision, setContactsRevision] = useState(0)
-  const [start, setStart] = useState(() => quoteForm(initial, today))
+  const [start, setStart] = useState(() => quoteForm(initial, today, smallBusiness))
   const [form, setForm] = useState<QuoteForm>(start)
   const [issues, setIssues] = useState<FieldIssue[]>([])
   const [formError, setFormError] = useState<string | null>(null)
@@ -103,32 +111,12 @@ export function QuoteEditor({
   const session = useSession()
   const sessionUserId = (session.data?.user as { id?: string } | undefined)?.id ?? ""
   const { owner } = useInvoiceOwner(sessionUserId)
-
-  useEffect(() => {
-    let active = true
-    const controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(), 15000)
-    loadContacts(controller.signal)
-      .then((loaded) => {
-        if (!active) return
-        setContacts(loaded)
-        setContactsError(null)
-      })
-      .catch((error: unknown) => {
-        if (!active) return
-        setContactsError(
-          error instanceof Error
-            ? error.message
-            : "Die Kontaktliste konnte nicht geladen werden.",
-        )
-      })
-      .finally(() => clearTimeout(timeout))
-    return () => {
-      active = false
-      controller.abort()
-      clearTimeout(timeout)
-    }
-  }, [contactsRevision])
+  const contactList = useResourceQuery(
+    contactsQuery(owner ?? { userId: "", tenantId: "" }),
+    (error) => (error instanceof Error ? error.message : "Die Kontaktliste konnte nicht geladen werden."),
+    { enabled: !!owner },
+  )
+  const { data: contacts, error: contactsError } = contactList
 
   useEffect(() => {
     if (!dirty && !saving) return
@@ -259,11 +247,7 @@ export function QuoteEditor({
                   type="button"
                   variant="outline"
                   size="sm"
-                  onClick={() => {
-                    setContactsError(null)
-                    setContacts(null)
-                    setContactsRevision((value) => value + 1)
-                  }}
+                  onClick={contactList.reload}
                 >
                   Erneut laden
                 </Button>
@@ -346,6 +330,7 @@ export function QuoteEditor({
         onChange={(items) => update({ ...form, items })}
         issues={issues}
         disabled={locked}
+        settings={settings}
         discount={settings.discount}
         onDiscountChange={(discount) =>
           update({ ...form, document_settings: { ...settings, discount } })

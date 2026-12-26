@@ -1,4 +1,17 @@
+import type { RelatedIssue } from "@/lib/bookkeeping-api"
 import type { TaxFields } from "@/lib/tax-model"
+
+// Building a format costs more than using it, and a list formats every cell.
+const dateFormat = new Intl.DateTimeFormat("de-DE", { timeZone: "UTC" })
+const moneyFormats = new Map<string, Intl.NumberFormat>()
+function moneyFormat(currency: string, language: "de" | "en") {
+  const key = language + currency
+  const known = moneyFormats.get(key)
+  if (known) return known
+  const format = new Intl.NumberFormat(language === "en" ? "en-US" : "de-DE", { style: "currency", currency, minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  moneyFormats.set(key, format)
+  return format
+}
 
 export type InvoiceStatus =
   "draft" | "final" | "sent" | "paid" | "partial" | "overdue" | "cancelled" | "accepted" | "declined" | "expired"
@@ -38,6 +51,8 @@ export type DocumentSettings = {
   cash_discount?: { days: number; percent: string } | null
   discount?: Discount | null
   tax_regime?: "domestic" | "domestic_exempt" | "reverse_charge" | "intra_community" | "export" | "small_business" | "reverse_charge_eu" | "non_taxable_abroad" | "oss"
+  /** Stated by the issuer: the supply is made in Germany. */
+  place_of_supply?: "domestic"
   tax_exemption_reason?: string | null
 }
 export function defaultDocumentSettings(): DocumentSettings {
@@ -105,6 +120,7 @@ export type Invoice = ArchiveMetadata & {
   id: string
   document_type: "invoice" | "quote"
   number: string | null
+  created_at?: string
   status: InvoiceStatus
   contact_id: string | null
   seller_contact_id?: string | null
@@ -136,6 +152,10 @@ export type Invoice = ArchiveMetadata & {
   invoice_format?: InvoiceFormat
   pdf_business_case?: "domestic-standard" | "eu-reverse-charge" | null
   pdf_recipient_consent?: boolean
+  /** Drafts only: details letters of this legal form need (GmbHG, HGB, AktG). */
+  letterhead_missing?: { field: string; message: string }[]
+  /** Drafts only: this revenue may already be booked. */
+  warning_issues?: RelatedIssue[]
   pending_tax?: {
     mode?: "owner_force"
     override_reason_code?: "missing_seller_tax_id"
@@ -240,12 +260,7 @@ export function formatMoney(
   const value = BigInt(minor)
   const cents = (abs(value) + BigInt(50)) / BigInt(100)
   try {
-    const parts = new Intl.NumberFormat(language === "en" ? "en-US" : "de-DE", {
-      style: "currency",
-      currency,
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    }).formatToParts(cents / BigInt(100))
+    const parts = moneyFormat(currency, language).formatToParts(cents / BigInt(100))
     const formatted = parts.map((part) => part.type === "fraction"
       ? String(cents % BigInt(100)).padStart(2, "0")
       : part.value).join("")
@@ -256,7 +271,7 @@ export function formatMoney(
 }
 export function formatDate(date: string | null | undefined) {
   return date && isIsoDate(date)
-    ? new Intl.DateTimeFormat("de-DE", { timeZone: "UTC" }).format(
+    ? dateFormat.format(
         new Date(`${date}T00:00:00Z`),
       )
     : "Nicht festgelegt"
@@ -463,7 +478,7 @@ function documentSettingsPayload(value: unknown, fields: FieldIssue[]): Document
     fields.push({ path: "document_settings", message: "Bitte gültige Dokumenteinstellungen angeben." })
     return defaults
   }
-  unknownFields(value, Object.keys(defaults), "document_settings", fields)
+  unknownFields(value, [...Object.keys(defaults), "place_of_supply"], "document_settings", fields)
   const settings = { ...defaults }
   for (const key of ["subject", "header_text", "footer_text", "contact_person", "cost_center", "tax_exemption_reason"] as const) {
     if (value[key] === undefined) continue
@@ -481,6 +496,7 @@ function documentSettingsPayload(value: unknown, fields: FieldIssue[]): Document
     language: ["de", "en"],
     payment_method: ["bank_transfer", "cash", "direct_debit", "paypal", "credit_card", "netting", "cheque"],
     tax_regime: ["domestic", "domestic_exempt", "reverse_charge", "intra_community", "export", "small_business", "reverse_charge_eu", "non_taxable_abroad", "oss"],
+    place_of_supply: ["domestic"],
   } as const
   for (const key of Object.keys(options) as Array<keyof typeof options>) {
     if (value[key] === undefined) continue
@@ -529,12 +545,18 @@ function documentSettingsPayload(value: unknown, fields: FieldIssue[]): Document
   return settings
 }
 
+export const isGermany = (country: unknown) =>
+  typeof country === "string" && ["de", "deutschland", "germany"].includes(country.trim().toLowerCase())
+
 export function isZeroTaxRegime(settings?: DocumentSettings | null) {
   return !!settings?.tax_regime && settings.tax_regime !== "domestic" && settings.tax_regime !== "oss"
 }
 
+/** § 34a UStDV; same sentence as in the API. */
+export const SMALL_BUSINESS_REASON = "Steuerfrei nach § 19 UStG (Kleinunternehmer)."
+
 const regimeReasons: Partial<Record<NonNullable<DocumentSettings["tax_regime"]>, string>> = {
-  small_business: "Gemäß § 19 UStG wird keine Umsatzsteuer berechnet.",
+  small_business: SMALL_BUSINESS_REASON,
   reverse_charge: "Steuerschuldnerschaft des Leistungsempfängers.",
   reverse_charge_eu: "Steuerschuldnerschaft des Leistungsempfängers.",
   intra_community: "Steuerfreie innergemeinschaftliche Lieferung.",

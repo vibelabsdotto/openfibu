@@ -6,6 +6,8 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as AppRouteImport } from './routes/_app'
 import { Route as AcceptInvitationRouteImport } from './routes/accept-invitation'
 import { Route as BootstrapRouteImport } from './routes/bootstrap'
+import { Route as ConfirmEmailRouteImport } from './routes/confirm-email'
+import { Route as OnboardingRouteImport } from './routes/onboarding'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as SignUpRouteImport } from './routes/sign-up'
@@ -14,6 +16,9 @@ import { Route as AppBookkeepingRouteImport } from './routes/_app.bookkeeping'
 import { Route as AppContactsRouteImport } from './routes/_app.contacts'
 import { Route as AppDocumentsRouteImport } from './routes/_app.documents'
 import { Route as AppInvoicesRouteImport } from './routes/_app.invoices'
+import { Route as AppMembersRouteImport } from './routes/_app.members'
+import { Route as AppNonprofitRouteImport } from './routes/_app.nonprofit'
+import { Route as AppPublicBusinessRouteImport } from './routes/_app.public-business'
 import { Route as AppReportsRouteImport } from './routes/_app.reports'
 import { Route as AppSettingsRouteImport } from './routes/_app.settings'
 import { Route as AppTransactionsRouteImport } from './routes/_app.transactions'
@@ -36,6 +41,16 @@ const AcceptInvitationRoute = AcceptInvitationRouteImport.update({
 const BootstrapRoute = BootstrapRouteImport.update({
   id: '/bootstrap',
   path: '/bootstrap',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ConfirmEmailRoute = ConfirmEmailRouteImport.update({
+  id: '/confirm-email',
+  path: '/confirm-email',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const OnboardingRoute = OnboardingRouteImport.update({
+  id: '/onboarding',
+  path: '/onboarding',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ResetPasswordRoute = ResetPasswordRouteImport.update({
@@ -76,6 +91,21 @@ const AppDocumentsRoute = AppDocumentsRouteImport.update({
 const AppInvoicesRoute = AppInvoicesRouteImport.update({
   id: '/invoices',
   path: '/invoices',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppMembersRoute = AppMembersRouteImport.update({
+  id: '/members',
+  path: '/members',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppNonprofitRoute = AppNonprofitRouteImport.update({
+  id: '/nonprofit',
+  path: '/nonprofit',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppPublicBusinessRoute = AppPublicBusinessRouteImport.update({
+  id: '/public-business',
+  path: '/public-business',
   getParentRoute: () => AppRoute,
 } as any)
 const AppReportsRoute = AppReportsRouteImport.update({
@@ -128,6 +158,8 @@ export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
   '/accept-invitation': typeof AcceptInvitationRoute
   '/bootstrap': typeof BootstrapRoute
+  '/confirm-email': typeof ConfirmEmailRoute
+  '/onboarding': typeof OnboardingRoute
   '/reset-password': typeof ResetPasswordRoute
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
@@ -135,6 +167,9 @@ export interface FileRoutesByFullPath {
   '/contacts': typeof AppContactsRoute
   '/documents': typeof AppDocumentsRoute
   '/invoices': typeof AppInvoicesRoute
+  '/members': typeof AppMembersRoute
+  '/nonprofit': typeof AppNonprofitRoute
+  '/public-business': typeof AppPublicBusinessRoute
   '/reports': typeof AppReportsRoute
   '/settings': typeof AppSettingsRouteWithChildren
   '/transactions': typeof AppTransactionsRoute
@@ -148,6 +183,8 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/accept-invitation': typeof AcceptInvitationRoute
   '/bootstrap': typeof BootstrapRoute
+  '/confirm-email': typeof ConfirmEmailRoute
+  '/onboarding': typeof OnboardingRoute
   '/reset-password': typeof ResetPasswordRoute
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
@@ -155,6 +192,9 @@ export interface FileRoutesByTo {
   '/contacts': typeof AppContactsRoute
   '/documents': typeof AppDocumentsRoute
   '/invoices': typeof AppInvoicesRoute
+  '/members': typeof AppMembersRoute
+  '/nonprofit': typeof AppNonprofitRoute
+  '/public-business': typeof AppPublicBusinessRoute
   '/reports': typeof AppReportsRoute
   '/transactions': typeof AppTransactionsRoute
   '/': typeof AppIndexRoute
@@ -170,6 +210,8 @@ export interface FileRoutesById {
   '/_app': typeof AppRouteWithChildren
   '/accept-invitation': typeof AcceptInvitationRoute
   '/bootstrap': typeof BootstrapRoute
+  '/confirm-email': typeof ConfirmEmailRoute
+  '/onboarding': typeof OnboardingRoute
   '/reset-password': typeof ResetPasswordRoute
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
@@ -177,6 +219,9 @@ export interface FileRoutesById {
   '/_app/contacts': typeof AppContactsRoute
   '/_app/documents': typeof AppDocumentsRoute
   '/_app/invoices': typeof AppInvoicesRoute
+  '/_app/members': typeof AppMembersRoute
+  '/_app/nonprofit': typeof AppNonprofitRoute
+  '/_app/public-business': typeof AppPublicBusinessRoute
   '/_app/reports': typeof AppReportsRoute
   '/_app/settings': typeof AppSettingsRouteWithChildren
   '/_app/transactions': typeof AppTransactionsRoute
@@ -194,6 +239,8 @@ export interface FileRouteTypes {
     | '/'
     | '/accept-invitation'
     | '/bootstrap'
+    | '/confirm-email'
+    | '/onboarding'
     | '/reset-password'
     | '/sign-in'
     | '/sign-up'
@@ -201,6 +248,9 @@ export interface FileRouteTypes {
     | '/contacts'
     | '/documents'
     | '/invoices'
+    | '/members'
+    | '/nonprofit'
+    | '/public-business'
     | '/reports'
     | '/settings'
     | '/transactions'
@@ -214,6 +264,8 @@ export interface FileRouteTypes {
   to:
     | '/accept-invitation'
     | '/bootstrap'
+    | '/confirm-email'
+    | '/onboarding'
     | '/reset-password'
     | '/sign-in'
     | '/sign-up'
@@ -221,6 +273,9 @@ export interface FileRouteTypes {
     | '/contacts'
     | '/documents'
     | '/invoices'
+    | '/members'
+    | '/nonprofit'
+    | '/public-business'
     | '/reports'
     | '/transactions'
     | '/'
@@ -235,6 +290,8 @@ export interface FileRouteTypes {
     | '/_app'
     | '/accept-invitation'
     | '/bootstrap'
+    | '/confirm-email'
+    | '/onboarding'
     | '/reset-password'
     | '/sign-in'
     | '/sign-up'
@@ -242,6 +299,9 @@ export interface FileRouteTypes {
     | '/_app/contacts'
     | '/_app/documents'
     | '/_app/invoices'
+    | '/_app/members'
+    | '/_app/nonprofit'
+    | '/_app/public-business'
     | '/_app/reports'
     | '/_app/settings'
     | '/_app/transactions'
@@ -258,6 +318,8 @@ export interface RootRouteChildren {
   AppRoute: typeof AppRouteWithChildren
   AcceptInvitationRoute: typeof AcceptInvitationRoute
   BootstrapRoute: typeof BootstrapRoute
+  ConfirmEmailRoute: typeof ConfirmEmailRoute
+  OnboardingRoute: typeof OnboardingRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
   SignInRoute: typeof SignInRoute
   SignUpRoute: typeof SignUpRoute
@@ -284,6 +346,20 @@ declare module '@tanstack/react-router' {
       path: '/bootstrap'
       fullPath: '/bootstrap'
       preLoaderRoute: typeof BootstrapRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/confirm-email': {
+      id: '/confirm-email'
+      path: '/confirm-email'
+      fullPath: '/confirm-email'
+      preLoaderRoute: typeof ConfirmEmailRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/onboarding': {
+      id: '/onboarding'
+      path: '/onboarding'
+      fullPath: '/onboarding'
+      preLoaderRoute: typeof OnboardingRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/reset-password': {
@@ -340,6 +416,27 @@ declare module '@tanstack/react-router' {
       path: '/invoices'
       fullPath: '/invoices'
       preLoaderRoute: typeof AppInvoicesRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/members': {
+      id: '/_app/members'
+      path: '/members'
+      fullPath: '/members'
+      preLoaderRoute: typeof AppMembersRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/nonprofit': {
+      id: '/_app/nonprofit'
+      path: '/nonprofit'
+      fullPath: '/nonprofit'
+      preLoaderRoute: typeof AppNonprofitRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/public-business': {
+      id: '/_app/public-business'
+      path: '/public-business'
+      fullPath: '/public-business'
+      preLoaderRoute: typeof AppPublicBusinessRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/reports': {
@@ -435,6 +532,9 @@ interface AppRouteChildren {
   AppContactsRoute: typeof AppContactsRoute
   AppDocumentsRoute: typeof AppDocumentsRoute
   AppInvoicesRoute: typeof AppInvoicesRoute
+  AppMembersRoute: typeof AppMembersRoute
+  AppNonprofitRoute: typeof AppNonprofitRoute
+  AppPublicBusinessRoute: typeof AppPublicBusinessRoute
   AppReportsRoute: typeof AppReportsRoute
   AppSettingsRoute: typeof AppSettingsRouteWithChildren
   AppTransactionsRoute: typeof AppTransactionsRoute
@@ -446,6 +546,9 @@ const AppRouteChildren: AppRouteChildren = {
   AppContactsRoute: AppContactsRoute,
   AppDocumentsRoute: AppDocumentsRoute,
   AppInvoicesRoute: AppInvoicesRoute,
+  AppMembersRoute: AppMembersRoute,
+  AppNonprofitRoute: AppNonprofitRoute,
+  AppPublicBusinessRoute: AppPublicBusinessRoute,
   AppReportsRoute: AppReportsRoute,
   AppSettingsRoute: AppSettingsRouteWithChildren,
   AppTransactionsRoute: AppTransactionsRoute,
@@ -458,6 +561,8 @@ const rootRouteChildren: RootRouteChildren = {
   AppRoute: AppRouteWithChildren,
   AcceptInvitationRoute: AcceptInvitationRoute,
   BootstrapRoute: BootstrapRoute,
+  ConfirmEmailRoute: ConfirmEmailRoute,
+  OnboardingRoute: OnboardingRoute,
   ResetPasswordRoute: ResetPasswordRoute,
   SignInRoute: SignInRoute,
   SignUpRoute: SignUpRoute,

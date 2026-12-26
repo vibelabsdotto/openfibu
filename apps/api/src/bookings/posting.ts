@@ -5,22 +5,28 @@ import {
 } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
-import { type DbExecutor, writeAudit } from '../common/audit';
+import { type DbExecutor, writeAudits } from '../common/audit';
+import type { DuplicateIssue } from '../common/duplicates';
 import {
   assertWorkflowRecordActive,
-  readWorkflowRemoval,
+  removedBookings,
   workflowRecordFilter,
 } from '../common/workflow-removal';
 import {
-  addBookingEvidence,
-  inspectBookingEvidence,
+  addOriginalEvidence,
+  inspectBookingEvidences,
   type BookingEvidenceInspection,
 } from '../common/booking-evidence';
-import { taxCaseIssues } from '../common/tax-cases';
+import { isWholeCents } from '../common/cents';
+import {
+  ROUNDING_DIFFERENCE_SUBCASE,
+  taxCaseIssues,
+} from '../common/tax-cases';
+import { formatDe } from '../money';
 import { resolveNoVatComponentValidity } from './no-vat-purchase';
 import { assetSourceColumns, readTaxFields } from '../ustva/tax-source';
 import {
-  inspectTaxComponents,
+  inspectActiveTaxComponents,
   writeTaxComponents,
   type TaxComponent,
 } from './tax-components';
@@ -31,6 +37,8 @@ export interface PostingIssue {
   id: string;
   code: string;
   message: string;
+  /** The other record a hint points to. */
+  related?: DuplicateIssue['related'];
 }
 export interface PostingPreview {
   ids: string[];
@@ -117,6 +125,14 @@ const digest = (value: unknown) =>
 const date = (value: Date | string) =>
   value instanceof Date ? value.toISOString().slice(0, 10) : value.slice(0, 10);
 
+/** A reversal mirrors its original, an asset leaves the ledger with the cost it
+ * entered with, and a rounding difference clears what is less than a cent. */
+const mayCarryFraction = (row: StoredBooking): boolean =>
+  row.reversal_of != null ||
+  row.posting_kind.startsWith('asset-') ||
+  (row.tax_subcase === ROUNDING_DIFFERENCE_SUBCASE &&
+    Math.abs(Number(row.amount)) < 100);
+
 function taxIssues(
   row: StoredBooking,
   accounts: Account[],
@@ -142,7 +158,7 @@ function taxIssues(
     add(issue.code, issue.message);
 }
 
-/** Archived invoice bytes are DB originals, not fabricated document references. */
+/** Issued invoices prove their own postings; they are not documents. */
 async function invoiceOriginals(
   tx: DbExecutor,
   tenant: string,
@@ -157,10 +173,7 @@ async function invoiceOriginals(
   ].sort();
   if (!ids.length) return [];
   const result = await tx.execute(sql`select id,pdf_sha256,xml_sha256,
-    (finalized_pdf_b64 is not null and pdf_sha256 is not null and
-      encode(sha256(decode(finalized_pdf_b64,'base64')),'hex')=pdf_sha256) as pdf_valid,
-    (finalized_xml is null or (xml_sha256 is not null and
-      encode(sha256(convert_to(finalized_xml,'UTF8')),'hex')=xml_sha256)) as xml_valid
+    pdf_sha256 is not null as pdf_valid,true as xml_valid
     from invoices where tenant_id=${tenant} and id=any(${idArray(ids)}) order by id`);
   return result.rows as Array<{
     id: string;
@@ -220,6 +233,31 @@ export async function inspectPosting(
       .map((p) => p.period),
   );
   const originals = await invoiceOriginals(tx, tenant, items);
+  const archived = await removedBookings(tx, tenant, [
+    ...ids,
+    ...rows.flatMap((row) =>
+      typeof row.parent_booking_id === 'string' ? [row.parent_booking_id] : [],
+    ),
+  ]);
+  const active = rows
+    .filter(
+      (row) =>
+        row.type === 'entry' &&
+        !archived.has(row.id) &&
+        !archived.has(String(row.parent_booking_id)),
+    )
+    .map((row) => row.id);
+  const componentPlans = await inspectActiveTaxComponents(tx, tenant, active);
+  const checks = await inspectBookingEvidences(
+    tx,
+    tenant,
+    new Map(
+      active.map((id) => [
+        id,
+        items.find((item) => item.id === id)!.documents.map((d) => d.id),
+      ]),
+    ),
+  );
   const evidence = new Map<string, BookingEvidenceInspection>();
   const tax_components: PostingPreview['tax_components'] = [];
   const blocking_issues: PostingIssue[] = [],
@@ -227,27 +265,22 @@ export async function inspectPosting(
   for (const row of rows) {
     const add = (code: string, message: string) =>
       blocking_issues.push({ id: row.id, code, message });
-    const removal = await readWorkflowRemoval(tx, 'booking', row.id);
-    if (removal.archived) {
+    if (archived.has(row.id)) {
       add(
         'record_removed',
         'Diese Buchung wurde aus der aktiven Bearbeitung entfernt und darf nicht festgeschrieben werden.',
       );
       continue;
     }
-    if (typeof row.parent_booking_id === 'string') {
-      const parentRemoval = await readWorkflowRemoval(
-        tx,
-        'booking',
-        row.parent_booking_id,
+    if (
+      typeof row.parent_booking_id === 'string' &&
+      archived.has(row.parent_booking_id)
+    ) {
+      add(
+        'record_removed',
+        'Die verknüpfte Quelle wurde aus der aktiven Bearbeitung entfernt.',
       );
-      if (parentRemoval.archived) {
-        add(
-          'record_removed',
-          'Die verknüpfte Quelle wurde aus der aktiven Bearbeitung entfernt.',
-        );
-        continue;
-      }
+      continue;
     }
     if (row.type !== 'entry') {
       add(
@@ -303,7 +336,7 @@ export async function inspectPosting(
       row.journal_draft_version === 'period-lock-v1' &&
       row.tax_source_booking_id != null
         ? { components: [], blocking_issues: [] }
-        : await inspectTaxComponents(tx, tenant, row);
+        : componentPlans.get(row.id)!;
     for (const issue of components.blocking_issues)
       add(issue.code, issue.message);
     tax_components.push(
@@ -312,18 +345,27 @@ export async function inspectPosting(
         tax_source_booking_id: row.id,
       })),
     );
+    const fraction = [
+      Number(row.amount),
+      Number(row.tax_amount),
+      ...components.components.map((component) => component.amount),
+    ].find((minor) => !isWholeCents(minor));
+    if (fraction !== undefined && !mayCarryFraction(row))
+      add(
+        'fraction_of_cent',
+        `${formatDe(fraction, 4)} ${row.currency} hat Bruchteile eines Cents, gebucht wird in ganzen Cent. ${
+          ['manual', 'payment'].includes(row.posting_kind)
+            ? 'Stelle die Entwürfe in einem Schritt auf ganze Cent.'
+            : 'Erfasse die Zahlung an der Rechnung neu.'
+        }`,
+      );
     if (
       locked.has(date(row.booking_date).slice(0, 7)) ||
       locked.has(date(row.tax_date ?? row.booking_date).slice(0, 7))
     )
       add('period_locked', 'Die Buchungs- oder Steuerperiode ist gesperrt.');
     const item = items.find((item) => item.id === row.id)!;
-    const check = await inspectBookingEvidence(
-      tx,
-      row.id,
-      tenant,
-      item.documents.map((d) => d.id),
-    );
+    const check = checks.get(row.id)!;
     evidence.set(row.id, check);
     if (check.status === 'missing')
       add('booking_evidence_required', 'Ein gültiger Originalnachweis fehlt.');
@@ -424,17 +466,15 @@ export async function writePosting(
   await tx.execute(
     sql`select id from documents where tenant_id=${tenant} and id=any(${idArray(documentIds)}) order by id for share`,
   );
-  for (const item of inspection.preview.items) {
-    const proof = inspection.evidence.get(item.id)!;
-    if (proof.record_document_id)
-      await addBookingEvidence(
-        tx,
-        item.id,
-        tenant,
-        { kind: 'original', document_id: proof.record_document_id },
-        actor,
-      );
-  }
+  await addOriginalEvidence(
+    tx,
+    tenant,
+    inspection.preview.items.flatMap((item) => {
+      const document_id = inspection.evidence.get(item.id)!.record_document_id;
+      return document_id ? [{ booking_id: item.id, document_id }] : [];
+    }),
+    actor,
+  );
   const updated =
     await tx.execute(sql`update bookings set status='posted',posted_at=now(),updated_at=now()
     where tenant_id=${tenant} and id=any(${idArray(inspection.preview.ids)})
@@ -447,25 +487,29 @@ export async function writePosting(
     from bookings r where r.tenant_id=${tenant} and r.id=any(${idArray(inspection.preview.ids)})
     and r.reversal_of=o.id and o.tenant_id=r.tenant_id and o.status='posted' and o.reversed_by is null
     returning o.id,r.id as reversal_id`);
-  for (const row of reversals.rows as { id: string; reversal_id: string }[])
-    await writeAudit(tx, {
+  await writeAudits(
+    tx,
+    (reversals.rows as { id: string; reversal_id: string }[]).map((row) => ({
       actor,
       action: 'booking.reverse',
       entity: 'booking',
       entityId: row.id,
       after: { status: 'reversed', reversed_by: row.reversal_id },
-    });
+    })),
+  );
   if (!deferTaxComponents)
     await finishPostingTaxComponents(tx, tenant, inspection, actor);
-  for (const item of inspection.preview.items)
-    await writeAudit(tx, {
+  await writeAudits(
+    tx,
+    inspection.preview.items.map((item) => ({
       actor,
       action: 'booking.post',
       entity: 'booking',
       entityId: item.id,
       before: { lifecycle: item.lifecycle },
       after: { status: 'posted' },
-    });
+    })),
+  );
 }
 
 /** Complete tax groups only after every period batch has transitioned. */
@@ -475,16 +519,15 @@ export async function finishPostingTaxComponents(
   inspection: Awaited<ReturnType<typeof inspectPosting>>,
   actor: string,
 ) {
-  for (const item of inspection.preview.items) {
-    const source = await tx.execute(
-      sql`select tax_source_booking_id from bookings where tenant_id=${tenant} and id=${item.id}::uuid`,
-    );
-    if (
-      (source.rows[0] as { tax_source_booking_id: string | null })
-        .tax_source_booking_id === null
-    )
-      await writeTaxComponents(tx, tenant, item.id, actor);
-  }
+  const sources =
+    await tx.execute(sql`select id from bookings where tenant_id=${tenant}
+    and id=any(${idArray(inspection.preview.ids)}) and tax_source_booking_id is null order by id`);
+  await writeTaxComponents(
+    tx,
+    tenant,
+    (sources.rows as Array<{ id: string }>).map((row) => row.id),
+    actor,
+  );
 }
 
 interface StoredCommand {

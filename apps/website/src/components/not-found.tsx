@@ -7,8 +7,8 @@ export function NotFound() {
       <Metadata page="404" />
       <h1 className="text-3xl font-semibold tracking-tight">Seite nicht gefunden</h1>
       <p className="text-muted-foreground">Diese Seite gibt es nicht.</p>
-      <a href="/blog" className={buttonVariants({ variant: "outline", className: "self-start" })}>
-        Zum Blog
+      <a href="/" className={buttonVariants({ variant: "outline", className: "self-start" })}>
+        Zur Startseite
       </a>
     </main>
   );

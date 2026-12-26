@@ -1,18 +1,24 @@
 import fs from 'node:fs';
 import { PERIOD_ROUTES, runPeriod } from './period-commands.mjs';
 import { ApiError, assertInstance, connect, download, request, UsageError } from './client.mjs';
-import { booleanFlag, integerFlag } from './fields.mjs';
-import { FINANCIAL_ROUTES, bookingControlsText, runCloseCalculators, validateFinancial } from './financial-commands.mjs';
+import { booleanFlag, decimalFlag, integerFlag, jsonFlag } from './fields.mjs';
+import { FINANCIAL_ROUTES, bookingControlsText, closingText, runCloseCalculators, validateFinancial } from './financial-commands.mjs';
 import { BOOKING_TAX_FLAGS, bookingTaxLines, copyBookingTax, taxCasesText, validateBookingFilters, writeBooking } from './booking-tax.mjs';
 import { INVOICE_TEMPLATE_ROUTES, runInvoiceTemplate } from './invoice-template-commands.mjs';
 import { MONTHLY_SERVICE_ROUTES, runMonthlyService } from './invoice-monthly-commands.mjs';
 import { removeWorkflowRecord } from './workflow-removal.mjs';
+import { BOOKING_ROUTES, runBooking } from './booking-commands.mjs';
 import { SETTLE_ROUTES, runSettle } from './settle-commands.mjs';
 import { TAX_SUPPLEMENT_BATCH_ROUTES, runTaxSupplementBatch } from './tax-supplement-commands.mjs';
 import { REMINDER_ROUTES, runReminder } from './reminder-commands.mjs';
+import { ANNUAL_CLOSING_ROUTES, runAnnualClosing } from './annual-closing-commands.mjs';
 import { OVERVIEW_ROUTES, runOverview } from './overview-commands.mjs';
+import { COMPANY_TAX_ROUTES, runCompanyTax } from './company-tax-commands.mjs';
 import { ADMIN_ROUTES, runAdmin } from './admin-commands.mjs';
+import { COMPANY_ROUTES, runCompany } from './company-commands.mjs';
 import { BANK_ROUTES, runBank } from './bank-commands.mjs';
+import { APPROPRIATION_ROUTES } from './appropriation-commands.mjs';
+import { NONPROFIT_ROUTES, runNonprofit } from './nonprofit-commands.mjs';
 
 // Additional adapters share only transport/field copying, never accounting logic.
 export const EXTRA_ROUTES = {
@@ -21,11 +27,17 @@ export const EXTRA_ROUTES = {
   ...INVOICE_TEMPLATE_ROUTES,
   ...MONTHLY_SERVICE_ROUTES,
   ...SETTLE_ROUTES,
+  ...BOOKING_ROUTES,
   ...TAX_SUPPLEMENT_BATCH_ROUTES,
   ...REMINDER_ROUTES,
   ...OVERVIEW_ROUTES,
+  ...ANNUAL_CLOSING_ROUTES,
+  ...COMPANY_TAX_ROUTES,
   ...ADMIN_ROUTES,
   ...BANK_ROUTES,
+  ...COMPANY_ROUTES,
+  ...APPROPRIATION_ROUTES,
+  ...NONPROFIT_ROUTES,
   'booking tax-cases': { path: '/v1/bookings/tax-cases' },
   'booking journal': { path: '/v1/bookings/journal', query: ['search', 'lifecycle', 'from', 'to', 'coa', 'origin', 'currency', 'page', 'limit', 'sort', 'direction', 'archived'] },
   'booking journal show': { path: '/v1/bookings/journal/:id' },
@@ -60,7 +72,7 @@ export const EXTRA_ROUTES = {
   'reminder update': { method: 'PUT', path: '/v1/reminders/:id', fields: ['level', 'sent-at', 'notes'], integers: ['level'] },
   'reminder rm': { method: 'DELETE', path: '/v1/reminders/:id' },
   'document download': { path: '/v1/documents/:id/file', download: true },
-  'booking entry add': { method: 'POST', path: '/v1/bookings/:id/entries', fields: ['amount', 'date', 'tax-date', 'coa', 'counter-coa', 'tax-amount', ...BOOKING_TAX_FLAGS, 'status', 'currency', 'contact', 'category', 'doc-number', 'iban', 'notes', 'rationale', 'document-id'], required: ['amount'], map: { amount: 'amount_eur', date: 'booking_date', coa: 'coa_id', 'counter-coa': 'counter_coa_id', 'tax-amount': 'tax_amount_eur', contact: 'contact_id', category: 'category_id', 'doc-number': 'document_number', iban: 'foreign_iban' } },
+  'booking entry add': { method: 'POST', path: '/v1/bookings/:id/entries', fields: ['amount', 'date', 'tax-date', 'coa', 'counter-coa', 'tax-amount', ...BOOKING_TAX_FLAGS, 'status', 'currency', 'contact', 'category', 'document-number', 'doc-number', 'iban', 'notes', 'rationale', 'document-id', 'sphere'], required: ['amount'], map: { amount: 'amount_eur', date: 'booking_date', coa: 'coa_id', 'counter-coa': 'counter_coa_id', 'tax-amount': 'tax_amount_eur', contact: 'contact_id', category: 'category_id', 'document-number': 'document_number', 'doc-number': 'document_number', iban: 'foreign_iban' } },
   'invoice convert': { method: 'POST', path: '/v1/invoices/:id/convert' },
   'invoice payment matches': { path: '/v1/invoices/payment-matches', query: ['bank-id'] },
   'invoice payment apply-match': { method: 'POST', path: '/v1/invoices/payment-matches/apply', fields: ['bank-id'], required: ['bank-id'] },
@@ -96,18 +108,23 @@ export async function runExtra(command, args, ctx) {
   if (Object.hasOwn(INVOICE_TEMPLATE_ROUTES, command)) return runInvoiceTemplate(command, args);
   if (Object.hasOwn(MONTHLY_SERVICE_ROUTES, command)) return runMonthlyService(command, args);
   if (Object.hasOwn(SETTLE_ROUTES, command)) return runSettle(command, args);
+  if (Object.hasOwn(BOOKING_ROUTES, command)) return runBooking(command, args, ctx);
   if (Object.hasOwn(TAX_SUPPLEMENT_BATCH_ROUTES, command)) return runTaxSupplementBatch(command, args);
   if (Object.hasOwn(REMINDER_ROUTES, command)) return runReminder(command, args);
+  if (Object.hasOwn(ANNUAL_CLOSING_ROUTES, command)) return runAnnualClosing(command, args, ctx);
   if (Object.hasOwn(OVERVIEW_ROUTES, command)) return runOverview(command, args, ctx);
+  if (Object.hasOwn(COMPANY_TAX_ROUTES, command)) return runCompanyTax(command, args, ctx);
   if (Object.hasOwn(ADMIN_ROUTES, command)) return runAdmin(command, args, ctx);
   if (Object.hasOwn(BANK_ROUTES, command)) return runBank(command, args, ctx);
+  if (Object.hasOwn(COMPANY_ROUTES, command)) return runCompany(command, args, ctx);
+  if (Object.hasOwn(NONPROFIT_ROUTES, command)) return runNonprofit(command, args, ctx);
   const spec = EXTRA_ROUTES[command];
   const need = (name) => { const v = args[name]; if (typeof v !== 'string' || !v) throw new UsageError(`${command} benötigt --${name}`); return v; };
   for (const name of spec.required ?? []) need(name);
   const target = spec.path.replace(/:([a-zA-Z]+)/g, (_, name) => encodeURIComponent(args[spec.params?.[name] ?? name] ?? (name === 'id' ? args._positional[0] : undefined) ?? need(spec.params?.[name] ?? name)));
   const body = {};
   for (const name of spec.fields ?? []) if (args[name] !== undefined) {
-    body[spec.map?.[name] ?? name.replaceAll('-', '_')] = spec.booleans?.includes(name) ? booleanFlag(args[name], name) : spec.integers?.includes(name) ? integerFlag(args[name], name) : args[name];
+    body[spec.map?.[name] ?? name.replaceAll('-', '_')] = spec.booleans?.includes(name) ? booleanFlag(args[name], name) : spec.integers?.includes(name) ? integerFlag(args[name], name) : spec.decimals?.includes(name) ? decimalFlag(args[name], name) : spec.json?.includes(name) ? jsonFlag(args[name], name) : args[name];
   }
   if (['PUT', 'PATCH'].includes(spec.method) && !Object.keys(body).length) throw new UsageError(`${command} benötigt mindestens ein Feld`);
   if (body.expected_snapshot_hash !== undefined && !/^[0-9a-f]{64}$/.test(body.expected_snapshot_hash)) throw new UsageError('--expected-snapshot-hash erwartet snapshot_hash unverändert (64 kleine Hexzeichen)');
@@ -159,6 +176,14 @@ export async function runExtra(command, args, ctx) {
   if (command === 'booking controls' && !ctx.json) {
     process.stdout.write(`${bookingControlsText(data)}\n`);
     return;
+  }
+  if (['closing add', 'closing package', 'closing event add', 'closing show', 'closing get'].includes(command) && !ctx.json) {
+    process.stdout.write(`${closingText(data)}\n`);
+    return;
+  }
+  if (command === 'report trial-balance' && data?.excluded_drafts?.count) {
+    const left = data.excluded_drafts;
+    process.stderr.write(`Hinweis: ${left.count} ${left.count === 1 ? 'Entwurf zählt' : 'Entwürfe zählen'} nicht mit, zusammen ${left.amount_eur} EUR. Alle stehen in excluded_drafts.\n${left.reasons.map((reason) => `  ${reason.count}x ${reason.message}`).join('\n')}\n`);
   }
   // JSON keeps every producer field; readable nested JSON is the human fallback.
   if (command === 'booking entry add' && !ctx.json) process.stdout.write(`Split angelegt und zurückgelesen\n${bookingTaxLines(data?.booking ?? data)}\n`);

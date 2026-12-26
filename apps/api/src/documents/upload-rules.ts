@@ -30,6 +30,16 @@ export const ALLOWED_MIME: Record<UploadFormat, string> = {
   txt: 'text/plain',
 };
 
+/** The content type of a stored document from its format, without reading it. */
+export function storedMediaType(format?: string | null): string | undefined {
+  if (!format) return undefined;
+  if (format.startsWith('pdf')) return ALLOWED_MIME.pdf;
+  if (format === 'camt' || format.endsWith('xml-candidate'))
+    return ALLOWED_MIME.xml;
+  if (format === 'mt940' || format === 'vivid') return ALLOWED_MIME.txt;
+  return ALLOWED_MIME[format as UploadFormat];
+}
+
 /**
  * Magic-Byte-Sniffing über die ersten Bytes (plus TXT-Fallback für
  * rein druckbaren Text). Liefert null bei nicht erkennbarem/verbotenem

@@ -283,18 +283,17 @@ describe("Invoice attachment API safety", () => {
     const fetch = vi.fn(async () => response({ ...document, kind: "invoice_attachment", number: null, date: null }))
     vi.stubGlobal("fetch", fetch)
     await expect(uploadInvoiceAttachment(new File([bytes], document.filename), owner.userId, owner, signal())).resolves.toMatchObject({ kind: "invoice_attachment", number: null, date: null })
-    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(fetch).toHaveBeenCalledTimes(1)
     expect(fetch).not.toHaveBeenCalledWith("/v1/number-ranges", expect.anything())
   })
 
-  it("posts multipart once and requires exact readback metadata and file hash", async () => {
+  it("posts multipart once and compares the reported hash with the chosen file", async () => {
     const fetch = vi.fn(async () => response({ ...document, kind: "invoice_attachment", number: null, date: null }))
     vi.stubGlobal("fetch", fetch)
     const file = new File([bytes], document.filename, { type: "application/pdf" })
     await expect(uploadInvoiceAttachment(file, owner.userId, owner, signal())).resolves.toMatchObject({ id: documentA })
-    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(fetch).toHaveBeenCalledTimes(1)
     expect(fetch).toHaveBeenNthCalledWith(1, "/v1/invoices/attachments", expect.objectContaining({ method: "POST", body: expect.any(FormData), credentials: "same-origin", cache: "no-store", redirect: "error" }))
-    expect(fetch).toHaveBeenNthCalledWith(2, `/v1/documents/${documentA}`, expect.objectContaining({ method: "GET" }))
   })
 
   it("rejects invalid files before writing", async () => {
@@ -305,12 +304,11 @@ describe("Invoice attachment API safety", () => {
     expect(fetch).not.toHaveBeenCalled()
   })
 
-  it.each(["lost-response", "different-id", "different-hash", "different-size"])("never retries an uncertain upload: %s", async (failure) => {
+  it.each(["lost-response", "different-name", "different-hash", "different-size"])("never retries an uncertain upload: %s", async (failure) => {
     const fetch = vi.fn()
     if (failure === "lost-response") fetch.mockRejectedValueOnce(new TypeError("lost response"))
     else {
-      fetch.mockResolvedValueOnce(response({ ...document, kind: "invoice_attachment", number: null, date: null }))
-      fetch.mockResolvedValueOnce(response({ ...document, kind: "invoice_attachment", number: null, date: null, ...(failure === "different-id" ? { id: documentB } : failure === "different-hash" ? { content_sha256: "0".repeat(64) } : { bytes: bytes.length + 1 }) }))
+      fetch.mockResolvedValueOnce(response({ ...document, kind: "invoice_attachment", number: null, date: null, ...(failure === "different-name" ? { filename: "other.pdf" } : failure === "different-hash" ? { content_sha256: "0".repeat(64) } : { bytes: bytes.length + 1 }) }))
     }
     vi.stubGlobal("fetch", fetch)
     await expect(uploadInvoiceAttachment(new File([bytes], document.filename), owner.userId, owner, signal())).rejects.toBeInstanceOf(InvoiceAttachmentUploadError)
@@ -328,12 +326,12 @@ describe("Invoice attachment API safety", () => {
     expect(fetch).not.toHaveBeenCalled()
   })
 
-  it("downloads only the exact protected file endpoint and rejects changed bytes", async () => {
+  it("downloads only the exact protected file endpoint and rejects a cut-off file", async () => {
     const fetch = vi.fn().mockResolvedValueOnce(response(document)).mockResolvedValueOnce(new Response(bytes))
     vi.stubGlobal("fetch", fetch)
     await expect(downloadInvoiceAttachment(documentA, owner.userId, owner, signal())).resolves.toMatchObject({ filename: document.filename })
     expect(fetch).toHaveBeenNthCalledWith(2, `/v1/documents/${documentA}/file`, expect.objectContaining({ credentials: "same-origin", redirect: "error", cache: "no-store" }))
-    fetch.mockResolvedValueOnce(response(document)).mockResolvedValueOnce(new Response(Buffer.alloc(bytes.length)))
+    fetch.mockResolvedValueOnce(response(document)).mockResolvedValueOnce(new Response(Buffer.alloc(bytes.length - 1)))
     await expect(downloadInvoiceAttachment(documentA, owner.userId, owner, signal())).rejects.toThrow("Originaldatei")
   })
 

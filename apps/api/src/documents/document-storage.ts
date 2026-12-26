@@ -38,11 +38,17 @@ export function validateDocumentStorageConfig() {
   return { mode, endpoint, bucket, accessKeyId, secretAccessKey } as const;
 }
 
+/** One client per process: its connections stay open between requests. */
+let shared: { key: string; bucket: string; client: S3Client } | undefined;
 function r2() {
   const config = validateDocumentStorageConfig();
   if (config.mode !== 'r2')
     throw new Error('R2 document storage is not configured');
-  return {
+  const key = JSON.stringify(config);
+  if (shared?.key === key) return shared;
+  shared?.client.destroy();
+  shared = {
+    key,
     bucket: config.bucket,
     client: new S3Client({
       region: 'auto',
@@ -55,6 +61,7 @@ function r2() {
       maxAttempts: 3,
     }),
   };
+  return shared;
 }
 function keyFor(path: string, bucket: string, tenant: string): string {
   if (!uuid.test(tenant)) throw new Error('Invalid document tenant');
@@ -101,8 +108,9 @@ function checkSize(size: number, max: number) {
 export async function putDocumentOriginal(
   bytes: Buffer,
   tenant = tenantId(),
+  maxBytes = 10 * 1024 * 1024,
 ): Promise<string> {
-  checkSize(bytes.length, 10 * 1024 * 1024);
+  checkSize(bytes.length, maxBytes);
   const config = validateDocumentStorageConfig();
   if (config.mode === 'local') {
     const dir = process.env.UPLOAD_DIR ?? '/data/uploads';
@@ -114,6 +122,7 @@ export async function putDocumentOriginal(
     try {
       try {
         await file.writeFile(bytes);
+        await file.datasync();
       } finally {
         await file.close();
       }
@@ -125,19 +134,41 @@ export async function putDocumentOriginal(
   }
   const { client, bucket } = r2();
   const path = `r2://${bucket}/${tenant}/${randomUUID()}`;
+  await client.send(
+    new PutObjectCommand({
+      Bucket: bucket,
+      Key: keyFor(path, bucket, tenant),
+      Body: bytes,
+      IfNoneMatch: '*',
+      ContentType: 'application/octet-stream',
+    }),
+  );
+  return path;
+}
+
+/** The storage answered that it has no such file, or the reference can never
+ * name one. Everything else, such as a refused login, is a failure. */
+export function isMissingOriginal(error: unknown): boolean {
+  const { code, $metadata } = error as {
+    code?: unknown;
+    $metadata?: { httpStatusCode?: number };
+  };
+  if ($metadata) return $metadata.httpStatusCode === 404;
+  if (code !== undefined) return code === 'ENOENT' || code === 'ELOOP';
+  return error instanceof Error && !/timeout/i.test(error.name);
+}
+
+/** Asks the object storage for a file that cannot exist. Throws unless it
+ * answers; a local directory needs no question. */
+export async function probeDocumentStorage(): Promise<void> {
+  if (validateDocumentStorageConfig().mode === 'local') return;
+  const { client, bucket } = r2();
   try {
     await client.send(
-      new PutObjectCommand({
-        Bucket: bucket,
-        Key: keyFor(path, bucket, tenant),
-        Body: bytes,
-        IfNoneMatch: '*',
-        ContentType: 'application/octet-stream',
-      }),
+      new GetObjectCommand({ Bucket: bucket, Key: `probe/${randomUUID()}` }),
     );
-    return path;
-  } finally {
-    client.destroy();
+  } catch (error) {
+    if (!isMissingOriginal(error)) throw error;
   }
 }
 
@@ -172,33 +203,29 @@ export async function readDocumentOriginal(
     }
   }
   const { client, bucket } = r2();
+  const result = await client.send(
+    new GetObjectCommand({
+      Bucket: bucket,
+      Key: keyFor(path, bucket, tenant ?? tenantId()),
+    }),
+  );
+  if (!result.Body) throw new Error('Document original body missing');
+  const body = result.Body as AsyncIterable<Uint8Array> & {
+    destroy?: () => void;
+  };
   try {
-    const result = await client.send(
-      new GetObjectCommand({
-        Bucket: bucket,
-        Key: keyFor(path, bucket, tenant ?? tenantId()),
-      }),
-    );
-    if (!result.Body) throw new Error('Document original body missing');
-    const body = result.Body as AsyncIterable<Uint8Array> & {
-      destroy?: () => void;
-    };
-    try {
-      checkSize(result.ContentLength ?? 0, maxBytes);
-      const chunks: Buffer[] = [];
-      let size = 0;
-      for await (const chunk of body) {
-        const bytes = Buffer.from(chunk);
-        size += bytes.length;
-        checkSize(size, maxBytes);
-        chunks.push(bytes);
-      }
-      return Buffer.concat(chunks);
-    } finally {
-      body.destroy?.();
+    checkSize(result.ContentLength ?? 0, maxBytes);
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of body) {
+      const bytes = Buffer.from(chunk);
+      size += bytes.length;
+      checkSize(size, maxBytes);
+      chunks.push(bytes);
     }
+    return Buffer.concat(chunks);
   } finally {
-    client.destroy();
+    body.destroy?.();
   }
 }
 
@@ -212,14 +239,10 @@ export async function deleteDocumentOriginal(
     return;
   }
   const { client, bucket } = r2();
-  try {
-    await client.send(
-      new DeleteObjectCommand({
-        Bucket: bucket,
-        Key: keyFor(path, bucket, tenant),
-      }),
-    );
-  } finally {
-    client.destroy();
-  }
+  await client.send(
+    new DeleteObjectCommand({
+      Bucket: bucket,
+      Key: keyFor(path, bucket, tenant),
+    }),
+  );
 }

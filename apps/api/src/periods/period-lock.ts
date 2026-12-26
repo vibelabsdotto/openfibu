@@ -2,11 +2,21 @@ import { BadRequestException, ConflictException } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
 import { type DbExecutor, writeAudit } from '../common/audit';
+import {
+  bookingDuplicates,
+  duplicateIndex,
+  type DuplicateIssue,
+  invoiceDraftIssue,
+  invoiceDuplicates,
+} from '../common/duplicates';
 import { workflowRecordFilter } from '../common/workflow-removal';
 import {
-  addBookingEvidence,
+  addOriginalEvidence,
   evidenceReadyAtPosting,
 } from '../common/booking-evidence';
+import { bankLifecycleSql } from '../bookings/booking-states';
+import { roundingResidues } from '../bookings/cents';
+import { formatDe } from '../money';
 import {
   finishPostingTaxComponents,
   inspectPosting,
@@ -65,6 +75,71 @@ async function periodState(tx: DbExecutor, tenant: string, period: string) {
   );
 }
 
+/** Older postings with fractions of a cent stop the closing of a balance sheet.
+ * The last month of the fiscal year is the last chance to clear them. */
+async function residueIssue(tx: DbExecutor, tenant: string, period: string) {
+  const [year, month] = period.split('-').map(Number);
+  const day = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+  const profile =
+    await tx.execute(sql`select profit_method from company_profiles
+    where tenant_id=${tenant} and valid_from<=${day} order by valid_from desc limit 1`);
+  if (
+    (profile.rows[0] as { profit_method: string } | undefined)
+      ?.profit_method !== 'balance'
+  )
+    return null;
+  const { fiscal_year, accounts } = await roundingResidues(tx, tenant, day);
+  if (!accounts.length) return null;
+  const last = fiscal_year.to <= day;
+  const numbers = accounts.map((a) => a.account_number);
+  const shown = numbers.slice(0, 5).join(', ');
+  return {
+    last,
+    issue: {
+      id: period,
+      code: 'posted_fraction_of_cent',
+      message: `${accounts.length === 1 ? 'Ein Konto hat' : `${accounts.length} Konten haben`} aus früheren Buchungen Bruchteile eines Cents im Saldo (${shown}${numbers.length > 5 ? ' und weitere' : ''}). ${
+        last
+          ? 'Buche jetzt die Rundungsdifferenz, sonst lässt sich das Geschäftsjahr nicht abschließen.'
+          : 'Buche die Rundungsdifferenz spätestens im letzten Monat des Geschäftsjahres.'
+      }`,
+    },
+  };
+}
+
+/** Drafts of this month that may repeat another booking, and invoice drafts
+ * whose revenue is already in the books. Hints, never a reason to stop. */
+async function duplicateIssues(
+  tx: DbExecutor,
+  tenant: string,
+  period: string,
+  ids: string[],
+): Promise<Array<DuplicateIssue & { id: string }>> {
+  const index = await duplicateIndex(tx, tenant);
+  const selected = new Set(ids);
+  const reported = new Set<string>();
+  const issues = index.bookings
+    .filter((booking) => selected.has(booking.id!))
+    .flatMap((booking) => {
+      reported.add(booking.id!);
+      return bookingDuplicates(index, booking)
+        .filter((issue) => !reported.has(issue.related.id))
+        .map((issue) => ({ id: booking.id!, ...issue }));
+    });
+  for (const invoice of index.invoices)
+    for (const booking of invoiceDuplicates(index, invoice))
+      if (
+        [booking.date, invoice.issue_date, invoice.service_date].some((date) =>
+          date?.startsWith(period),
+        )
+      )
+        issues.push({
+          id: booking.id!,
+          ...invoiceDraftIssue(booking, invoice),
+        });
+  return issues;
+}
+
 /** Include both dates: closing a tax month must not strand an active draft. */
 export async function inspectPeriodLock(
   tx: DbExecutor,
@@ -120,12 +195,30 @@ export async function inspectPeriodLock(
   // Bank heads are sources and never posted. Their original review is written
   // by this lock when a valid bank original is linked; otherwise the head
   // blocks the lock exactly as booking controls report it.
-  const banks =
-    await tx.execute(sql`select b.id from bookings b where b.tenant_id=${tenant}
-    and b.type='bank' and ${workflowRecordFilter('booking', sql`b.id`)}
-    and to_char(b.booking_date,'YYYY-MM')=${period}
-    and booking_evidence_status(b)='missing' order by b.id`);
-  const bankIds = (banks.rows as { id: string }[]).map((row) => row.id);
+  const banks = await tx.execute(
+    sql`select l.id,l.evidence_status,l.allocation_status,b.booking_date::text as day,b.amount::text as amount,b.currency
+      from ${bankLifecycleSql(
+        tenant,
+        sql`select b.id from bookings b where b.tenant_id=${tenant} and b.type='bank'
+        and ${workflowRecordFilter('booking', sql`b.id`)} and to_char(b.booking_date,'YYYY-MM')=${period}`,
+      )} l join bookings b on b.tenant_id=${tenant} and b.id=l.id
+    where l.evidence_status='missing' or l.allocation_status<>'complete' order by b.booking_date,l.id`,
+  );
+  const bankRows = banks.rows as Array<{
+    id: string;
+    evidence_status: string;
+    allocation_status: string;
+    day: string;
+    amount: string;
+    currency: string;
+  }>;
+  const bankName = (id: string) => {
+    const row = bankRows.find((bank) => bank.id === id)!;
+    return `Der Bankumsatz vom ${row.day.split('-').reverse().join('.')} über ${formatDe(BigInt(row.amount))} ${row.currency}`;
+  };
+  const bankIds = bankRows
+    .filter((row) => row.evidence_status === 'missing')
+    .map((row) => row.id);
   const ready = await evidenceReadyAtPosting(tx, tenant, bankIds);
   const bank_evidence = bankIds
     .filter((id) => ready.has(id))
@@ -134,23 +227,21 @@ export async function inspectPeriodLock(
     blocking_issues.push({
       id,
       code: 'booking_evidence_required',
-      message:
-        'Der Bankumsatz hat kein gültiges verknüpftes Bankoriginal (Datei fehlt, Hash/Größe weicht ab oder mehrdeutig).',
+      message: `${bankName(id)} hat kein gültiges verknüpftes Bankoriginal (Datei fehlt, Hash/Größe weicht ab oder mehrdeutig).`,
     });
   // Same allocation state booking controls report as bank_allocation_incomplete:
   // an unassigned or partial bank head could not be booked after the lock.
-  const unallocated =
-    await tx.execute(sql`select b.id from bookings b where b.tenant_id=${tenant}
-    and b.type='bank' and ${workflowRecordFilter('booking', sql`b.id`)}
-    and to_char(b.booking_date,'YYYY-MM')=${period}
-    and booking_bank_lifecycle(b)->>'allocation_status' is distinct from 'complete' order by b.id`);
-  for (const row of unallocated.rows as { id: string }[])
+  for (const row of bankRows.filter(
+    ({ allocation_status }) => allocation_status !== 'complete',
+  ))
     blocking_issues.push({
       id: row.id,
       code: 'bank_allocation_incomplete',
-      message:
-        'Der Bankumsatz ist nicht vollständig zugeordnet und könnte nach der Sperre nicht mehr gebucht werden.',
+      message: `${bankName(row.id)} ist noch nicht vollständig zugeordnet. Kontiere ihn, nach dem Sperren geht das nicht mehr.`,
     });
+  const residue = await residueIssue(tx, tenant, period);
+  if (residue?.last) blocking_issues.push(residue.issue);
+  const duplicates = await duplicateIssues(tx, tenant, period, ids);
   // A running month can still receive bank transactions and documents.
   const today = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Europe/Berlin',
@@ -194,7 +285,11 @@ export async function inspectPeriodLock(
       ids,
       can_lock: blocking_issues.length === 0,
       blocking_issues,
-      warning_issues: inspections.flatMap((i) => i.preview.warning_issues),
+      warning_issues: [
+        ...inspections.flatMap((i) => i.preview.warning_issues),
+        ...(residue && !residue.last ? [residue.issue] : []),
+        ...duplicates,
+      ],
       items: inspections.flatMap((i) => i.preview.items),
       tax_components: inspections.flatMap((i) => i.preview.tax_components),
       /** Bank originals whose review this lock writes. */
@@ -300,14 +395,12 @@ export async function commitPeriodLock(
   // Existing tax legs may be in a later batch than their source.
   for (const batch of inspection.inspections)
     await finishPostingTaxComponents(tx, tenant, batch, actor);
-  for (const item of inspection.preview.bank_evidence)
-    await addBookingEvidence(
-      tx,
-      item.booking_id,
-      tenant,
-      { kind: 'original', document_id: item.document_id },
-      actor,
-    );
+  await addOriginalEvidence(
+    tx,
+    tenant,
+    inspection.preview.bank_evidence,
+    actor,
+  );
   await tx.execute(sql`insert into accounting_periods(tenant_id,period,locked,locked_at,locked_by,note)
     values(${tenant},${period},true,now(),${actor},${input.note ?? ''})
     on conflict(tenant_id,period) do update set locked=true,locked_at=now(),locked_by=${actor},note=${input.note ?? ''}`);

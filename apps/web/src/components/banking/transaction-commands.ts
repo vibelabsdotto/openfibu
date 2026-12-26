@@ -1,6 +1,7 @@
 "use client"
 
 import { useLayoutEffect, useRef, useState } from "react"
+import { useAhead, type Ahead } from "@/lib/ahead"
 import { validBankDetail, type BankTransactionDetail, type BankTransactionEntry, type KontierungDraft } from "@/lib/bank-transactions"
 import { BookkeepingUiError, bookkeepingError, bookkeepingRequest, currentBookkeepingOwner, ownerKey, readJournal, sameIds, type BookkeepingOwner, type JournalRow } from "@/lib/bookkeeping-api"
 import { sameTaxFields } from "@/lib/tax-model"
@@ -49,32 +50,41 @@ export function requestSignal(signal: AbortSignal, timeout = 30000) {
   return AbortSignal.any([signal, AbortSignal.timeout(timeout)])
 }
 
-/** One mounted owner/source owns every request and callback. */
+/** One mounted owner/source owns every request and callback. With `changes` the result shows at once and the form
+ * steps aside; that write then also finishes when the view below is closed. */
 export function useBankCommand(owner: BookkeepingOwner) {
   const lifetime = useRef<AbortController | null>(null)
   const action = useRef<AbortController | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const ahead = useAhead()
+  const { active, start, done, failed } = ahead
   useLayoutEffect(() => {
     const controller = new AbortController()
     lifetime.current = controller
-    return () => { controller.abort(); action.current?.abort() }
-  }, [owner])
-  function run(work: (signal: AbortSignal) => Promise<void>) {
+    return () => {
+      if (active()) return
+      controller.abort(); action.current?.abort()
+    }
+  }, [owner, active])
+  function run(work: (signal: AbortSignal) => Promise<void>, changes?: Ahead[]) {
     const mount = lifetime.current
     if (!mount || mount.signal.aborted || action.current) return
     const controller = new AbortController()
     action.current = controller
     const signal = AbortSignal.any([mount.signal, controller.signal])
     setBusy(true); setError(null)
-    void work(signal).catch((cause) => {
-      if (!signal.aborted) setError(bookkeepingError(cause))
+    if (changes) start(controller, changes)
+    void work(signal).then(done, (cause) => {
+      const message = bookkeepingError(cause)
+      failed(message)
+      if (!signal.aborted) setError(message)
     }).finally(() => {
       if (action.current === controller) action.current = null
       if (!signal.aborted) setBusy(false)
     })
   }
-  return { busy, error, setError, run }
+  return { busy, error, setError, run, aside: ahead.aside }
 }
 export function allocationAvailable(bank: BankTransactionDetail) {
   return !bank.archived && Number.isSafeInteger(bank.remainder) && bank.amount !== 0 && bank.remainder !== 0 &&

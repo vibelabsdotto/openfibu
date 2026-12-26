@@ -6,7 +6,11 @@ import { textArray } from '../common/sql-arrays';
 import { tenantId } from '../common/tenant';
 import { workflowRecordFilter } from '../common/workflow-removal';
 import { readDocumentOriginal } from '../documents/document-storage';
-import { sha256Hex, sniffMagic } from '../documents/upload-rules';
+import {
+  sha256Hex,
+  sniffMagic,
+  storedMediaType,
+} from '../documents/upload-rules';
 import { fail } from './required-fields/errors';
 
 export const MAX_INVOICE_ATTACHMENTS = 20;
@@ -38,6 +42,7 @@ interface DocumentOriginal {
   path: string;
   bytes: number;
   content_sha256: string | null;
+  original_format?: string | null;
 }
 
 /** Missing means no attachments on create, not an implicit PUT clear. */
@@ -73,7 +78,7 @@ async function documentOriginal(
   activeOnly = false,
 ) {
   const rows = await tx.execute(sql`
-    SELECT id,filename,path,bytes,content_sha256
+    SELECT id,filename,path,bytes,content_sha256,original_format
     FROM documents WHERE tenant_id=${tenantId()} AND id=${id} ${activeOnly ? sql`AND ${workflowRecordFilter('document', sql`documents.id`)}` : sql``} ${lock ? sql`FOR SHARE` : sql``}`);
   const row = rows.rows[0] as DocumentOriginal | undefined;
   return row ? { ...row, bytes: Number(row.bytes) } : undefined;
@@ -96,7 +101,10 @@ function metadataIntegrity(
     return 'corrupt';
   return 'verified';
 }
-async function inspectOriginal(doc?: DocumentOriginal, link?: AttachmentLink) {
+async function inspectOriginal(
+  doc?: DocumentOriginal,
+  link?: AttachmentLink,
+): Promise<{ integrity: Integrity; content?: Buffer; media_type?: string }> {
   const integrity = metadataIntegrity(doc, link);
   if (integrity !== 'verified') return { integrity };
   const content = await readDocumentOriginal(doc!.path).catch(() => null);
@@ -130,9 +138,13 @@ export async function prepareInvoiceAttachments(
         bytes + doc.bytes > MAX_INVOICE_ATTACHMENT_BYTES)
     )
       fail('draft', 'document_ids', 'invalid');
-    const checked = await inspectOriginal(doc);
-    if (!doc || checked.integrity !== 'verified')
+    if (!doc || metadataIntegrity(doc) !== 'verified')
       fail('draft', `document_ids.${index}`, 'unavailable');
+    // Only documents from before the stored format need a look into the file.
+    const media =
+      storedMediaType(doc.original_format) ??
+      (await inspectOriginal(doc)).media_type;
+    if (!media) fail('draft', `document_ids.${index}`, 'unavailable');
     // The upload filename stays independent from the storage locator.
     if (
       !doc.filename ||
@@ -153,7 +165,7 @@ export async function prepareInvoiceAttachments(
       document_path: doc.path,
       document_sha256: doc.content_sha256!,
       document_bytes: doc.bytes,
-      media_type: checked.media_type,
+      media_type: media,
     });
   }
   return links;
@@ -198,16 +210,13 @@ export async function readInvoiceAttachments(
 }
 
 /**
- * `readInvoiceAttachments` for several invoices: links and document rows in
- * one query, originals checked concurrently. Keyed by the given invoice ids.
- * `verifyContent: false` (list) never touches storage: the verdict then
- * comes from the stored document row and link metadata only. Detail,
- * download, finalization and send keep reading and hashing the originals.
+ * `readInvoiceAttachments` for several invoices, keyed by the given invoice
+ * ids. The verdict compares the link with the document row; download and send
+ * read and hash the files themselves.
  */
 export async function readInvoiceAttachmentsFor(
   tx: DbExecutor,
   invoiceIds: readonly string[],
-  verifyContent = true,
 ): Promise<Map<string, InvoiceAttachment[]>> {
   const rows =
     invoiceIds.length === 0
@@ -230,34 +239,32 @@ export async function readInvoiceAttachmentsFor(
             doc_content_sha256: string | null;
           }
         >);
-  const checked = await Promise.all(
-    rows.map(async (row) => {
-      const link: AttachmentLink = {
-        document_id: row.document_id,
-        position: row.position,
-        filename: row.filename,
-        document_path: row.document_path,
-        document_bytes: row.document_bytes,
-        document_sha256: row.document_sha256,
-        media_type: row.media_type,
-      };
-      const doc: DocumentOriginal | undefined =
-        row.doc_id === null
-          ? undefined
-          : {
-              id: row.doc_id,
-              filename: row.doc_filename,
-              path: row.doc_path,
-              bytes: Number(row.doc_bytes),
-              content_sha256: row.doc_content_sha256,
-            };
-      // Keep only the verdict; the checked bytes are not held for the list.
-      const { integrity } = verifyContent
-        ? await inspectOriginal(doc, link)
-        : { integrity: metadataIntegrity(doc, link) };
-      return { invoice: row.invoice_id, link, integrity };
-    }),
-  );
+  const checked = rows.map((row) => {
+    const link: AttachmentLink = {
+      document_id: row.document_id,
+      position: row.position,
+      filename: row.filename,
+      document_path: row.document_path,
+      document_bytes: row.document_bytes,
+      document_sha256: row.document_sha256,
+      media_type: row.media_type,
+    };
+    const doc: DocumentOriginal | undefined =
+      row.doc_id === null
+        ? undefined
+        : {
+            id: row.doc_id,
+            filename: row.doc_filename,
+            path: row.doc_path,
+            bytes: Number(row.doc_bytes),
+            content_sha256: row.doc_content_sha256,
+          };
+    return {
+      invoice: row.invoice_id,
+      link,
+      integrity: metadataIntegrity(doc, link),
+    };
+  });
   return new Map(
     invoiceIds.map((id) => [
       id,
@@ -268,8 +275,31 @@ export async function readInvoiceAttachmentsFor(
   );
 }
 
-/** Finalization/download/send all verify the bound hash, length and MIME. */
-export async function verifiedInvoiceAttachments(
+/** The attachments an issued invoice names; every document is still the one
+ * that was linked. */
+export async function checkedInvoiceAttachments(
+  tx: DbExecutor,
+  invoiceId: string,
+): Promise<InvoiceAttachment[]> {
+  const result: InvoiceAttachment[] = [];
+  for (const link of await loadInvoiceAttachmentLinks(tx, invoiceId)) {
+    const integrity = metadataIntegrity(
+      await documentOriginal(tx, link.document_id, true),
+      link,
+    );
+    if (integrity !== 'verified')
+      throw new ConflictException({
+        error: 'invoice_attachment_integrity_failed',
+        document_id: link.document_id,
+        integrity,
+      });
+    result.push(shape(invoiceId, link, integrity));
+  }
+  return result;
+}
+
+/** The files for sending, each compared with its hash, length and type. */
+export async function invoiceAttachmentFiles(
   tx: DbExecutor,
   invoiceId: string,
 ) {

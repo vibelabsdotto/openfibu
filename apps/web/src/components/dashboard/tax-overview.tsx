@@ -1,6 +1,5 @@
 "use client"
 
-import { useMemo } from "react"
 import Link from "@/lib/navigation"
 import { cn } from "cn"
 import { Badge } from "@/components/ui/badge"
@@ -16,10 +15,14 @@ import {
 } from "@/components/ui/card"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { formatMinor } from "@/lib/format"
-import { kz83, parseUstvaReport, taxIssueLabel, ustvaNotes, type UstvaReport } from "@/lib/ustva"
+import { kz83, taxIssueLabel, ustvaNotes, type UstvaReport } from "@/lib/ustva"
+import { useUstva } from "@/components/taxes/use-ustva"
+import { useSignedIn } from "@/lib/use-session"
 import { NoData, ResourceContent } from "./dashboard-parts"
-import { draftsLabel, MONTHS_HREF, quarterLabel, sumMoney } from "./dashboard-format"
-import { relevantQuarter, type DashboardWorklist } from "./dashboard-worklist"
+import { draftsLabel, MONTHS_HREF, sumMoney } from "./dashboard-format"
+import { SmallBusinessNumbers } from "@/components/taxes/limits"
+import { vatMethodLabels, vatPeriodLabel, vatPeriodLabels, type CompanyVat } from "@/lib/company-tax"
+import { relevantPeriod, type DashboardWorklist } from "./dashboard-worklist"
 import {
   useDashboardResource,
   type DashboardResource,
@@ -48,17 +51,22 @@ export function TaxOverview({
   retry: () => void
   worklist: DashboardResource<DashboardWorklist>
 }) {
-  const period = relevantQuarter(worklist.data, today)
-  const years = useMemo(() => formYears(worklist.data), [worklist.data])
+  const period = relevantPeriod(worklist.data, today)
+  const ustva = worklist.data?.ustva
+  const method = ustva?.method ?? "soll"
+  const years = formYears(worklist.data)
   const supported = !years || years.includes(period.slice(0, 4))
+  if (ustva?.profile && !ustva.required) return <NoReturn revision={revision} retry={retry} />
   return (
     <Card className="min-w-0 [--card-spacing:--spacing(6)]">
       <CardHeader>
         <CardTitle>
-          <h2>Umsatzsteuer {quarterLabel(period)}</h2>
+          <h2>Umsatzsteuer {vatPeriodLabel(period)}</h2>
         </CardTitle>
         <CardDescription>
-          Annahme: Sollversteuerung, vierteljährlich. Nicht gespeichert.
+          {ustva?.profile
+            ? `${vatMethodLabels[method]}, ${vatPeriodLabels[ustva.interval]}`
+            : worklist.loading || !ustva ? "" : "Annahme: Sollversteuerung, vierteljährlich. Nicht gespeichert."}
         </CardDescription>
         <CardAction>
           <Badge variant="secondary">Vorschau</Badge>
@@ -70,7 +78,7 @@ export function TaxOverview({
             {() => null}
           </ResourceContent>
         ) : supported ? (
-          <TaxNumbers period={period} years={years} revision={revision} retry={retry} />
+          <TaxNumbers period={period} method={method} years={years} revision={revision} retry={retry} />
         ) : (
           <NoData title={`Für ${period.slice(0, 4)} noch keine Voranmeldung`}>
             {years?.length
@@ -91,31 +99,55 @@ export function TaxOverview({
   )
 }
 
+/** Small business, exempt or yearly: there is no preliminary return to show. */
+function NoReturn({ revision, retry }: { revision: number; retry: () => void }) {
+  const resource = useDashboardResource<CompanyVat>("/v1/company-tax/vat", revision)
+  const small = resource.data?.small_business
+  return (
+    <Card className="min-w-0 [--card-spacing:--spacing(6)]">
+      <CardHeader>
+        <CardTitle>
+          <h2>{small ? "Kleinunternehmer" : "Umsatzsteuer"}</h2>
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="flex-1">
+        <ResourceContent resource={resource} retry={retry}>
+          {(data) => data.small_business
+            ? <SmallBusinessNumbers state={data.small_business} />
+            : <NoData title="Keine Voranmeldung nötig">
+              {data.status === "exempt"
+                ? "Nach den Angaben zum Unternehmen fällt keine Umsatzsteuer an."
+                : "Du gibst nur die Jahreserklärung ab."}
+            </NoData>}
+        </ResourceContent>
+      </CardContent>
+      <CardFooter className="justify-end">
+        <Link href="/reports?tab=ustva" className={cn(buttonVariants({ variant: "link", size: "sm" }))}>
+          Zur Umsatzsteuer
+        </Link>
+      </CardFooter>
+    </Card>
+  )
+}
+
 function TaxNumbers({
   period,
+  method,
   years,
   revision,
   retry,
 }: {
   period: string
+  method: "soll" | "ist"
   years: string[] | null
   revision: number
   retry: () => void
 }) {
-  const raw = useDashboardResource<unknown>(
-    `/v1/ustva/preview?month=${period}&method=soll`,
-    revision,
-  )
-  const { data: rawData, error: rawError, loading } = raw
   // Same reader as the tax page, so both show the same Kz 83.
-  const resource = useMemo((): DashboardResource<UstvaReport> => {
-    if (loading || rawError || !rawData) return { data: null, error: rawError, loading }
-    try {
-      return { data: parseUstvaReport(rawData, period, "soll", years ?? undefined), error: null, loading: false }
-    } catch (error) {
-      return { data: null, loading: false, error: error instanceof Error ? error.message : "Die Daten sind unvollständig." }
-    }
-  }, [rawData, rawError, loading, period, years])
+  const report = useUstva(useSignedIn().userId, period, method, revision)
+  const known = !years || years.includes(period.slice(0, 4))
+  const resource: DashboardResource<UstvaReport> = known || !report.data ? report
+    : { data: null, loading: false, error: "Die Umsatzsteuerberechnung enthält unvollständige oder widersprüchliche Daten. Bitte neu laden." }
   return (
     <ResourceContent resource={resource} retry={retry}>
       {(data) => {

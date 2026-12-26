@@ -1,3 +1,4 @@
+import { CAPITAL_CASES } from './capital-cases';
 import { aggregateUstva, USTVA_MONEY_FIELDS, type UstvaInput } from './tax';
 import {
   datevTaxMapping,
@@ -56,7 +57,11 @@ describe('non-taxable-outside-exchange / other-non-exchange', () => {
       'share-capital-contribution',
       'realized-exchange-difference',
       'shareholder-clearing',
+      'closing-entry',
+      'rounding-difference',
       'other-non-exchange',
+      ...CAPITAL_CASES.map((c) => c.id),
+      'member-contribution',
     ]);
     expect(requiredTaxFields(item, 'other-non-exchange')).toEqual([
       'tax_subcase',

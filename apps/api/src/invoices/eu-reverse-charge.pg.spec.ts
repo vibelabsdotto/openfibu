@@ -4,22 +4,22 @@ import { join } from 'node:path';
 
 import type { AuthContext } from '../auth/auth.types';
 import { runWithTenant } from '../common/tenant';
-import { DatabaseService } from '../database/database.service';
-import { loadMigrationLineages } from '../database/migration-lineage';
+import type { DatabaseService } from '../database/database.service';
+import { openTestSchema } from '../database/pg-schema.testing';
+import { EuerService } from '../euer/euer.service';
+import { LegalFormsService } from '../legal-forms/legal-forms.service';
 import { UstvaService } from '../ustva/ustva.service';
 import { zmReport } from '../ustva/zm';
 import { REVERSE_CHARGE_STATEMENT } from './eu-reverse-charge';
 import { seedInvoiceParty } from './invoice-fixtures.testing';
 import { InvoicesService } from './invoices.service';
 
-const TARGET = 'postgres://postgres@127.0.0.1:55436/vibeaccounting_dev';
 const GOOGLE_VAT = 'IE9825613N';
 
 /** Issuance of an EU reverse-charge invoice through the real service, SQL and
  * migrations (including the PDF format check), in a test-owned schema. */
 describe('EU reverse-charge invoice on PostgreSQL', () => {
-  const schema = 'eu_rc_' + randomUUID().replaceAll('-', '');
-  let admin: DatabaseService;
+  let close: () => Promise<void>;
   let db: DatabaseService;
   let invoices: InvoicesService;
   let ustva: UstvaService;
@@ -28,26 +28,7 @@ describe('EU reverse-charge invoice on PostgreSQL', () => {
   let seller: string;
 
   beforeAll(async () => {
-    if (process.env.VA_ISO_DB !== TARGET)
-      throw new Error('unsafe_test_database');
-    admin = new DatabaseService(TARGET);
-    await admin.check();
-    await admin.pool.query(`CREATE SCHEMA "${schema}"`);
-    const url = new URL(TARGET);
-    url.searchParams.set('options', `-c search_path=${schema}`);
-    db = new DatabaseService(url.toString());
-    // The fresh lineage in journal order, exactly as the migrator applies it
-    // to an empty database. Only this schema is written.
-    const fresh = loadMigrationLineages(db.resolveMigrationDirectory()).find(
-      (lineage) => lineage.name === 'fresh',
-    );
-    for (const file of fresh!.files)
-      await db.pool.query(
-        file.sql
-          .replaceAll('"public".', `"${schema}".`)
-          .replace(/(?<![\w"])public\./g, `"${schema}".`)
-          .replaceAll("search_path TO 'public'", `search_path TO '${schema}'`),
-      );
+    ({ db, close } = await openTestSchema('eu_rc'));
     invoices = new InvoicesService(db);
     ustva = new UstvaService(db);
     const tenant = randomUUID();
@@ -100,13 +81,7 @@ describe('EU reverse-charge invoice on PostgreSQL', () => {
     });
   }, 120000);
 
-  afterAll(async () => {
-    await db?.onModuleDestroy();
-    if (admin) {
-      await admin.pool.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
-      await admin.onModuleDestroy();
-    }
-  });
+  afterAll(async () => close?.());
 
   const as = <T>(fn: () => Promise<T>) => runWithTenant(owner, fn);
   const draft = (net: string, month: string) =>
@@ -260,6 +235,19 @@ describe('EU reverse-charge invoice on PostgreSQL', () => {
     const ist = await as(() => ustva.preview('2026-Q4', 'ist', true));
     expect(ist.blocking_issues).toEqual([]);
     expect(ist.kz21_eu_b2b_service_basis).toBe(3102500);
+
+    // The cash statement takes the payment on the revenue account.
+    await db.pool.query(
+      "UPDATE bookings SET status='posted' WHERE invoice_id=$1",
+      [created.id],
+    );
+    const euer = await as(() =>
+      new EuerService(db, new LegalFormsService(db)).getEuer(2026),
+    );
+    expect(euer.blocking_issues).toEqual([]);
+    expect(euer.einnahmen).toEqual([
+      expect.objectContaining({ account: '4336', amount: 3102500 }),
+    ]);
   });
 
   it('sperrt Storno und Gutschrift einer Reverse-Charge-Rechnung ausdrücklich', async () => {

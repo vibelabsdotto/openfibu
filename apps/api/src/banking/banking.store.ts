@@ -18,7 +18,7 @@ import {
 import { TAX_MODEL_VERSION, taxRuleVersionFor } from '../common/tax-cases';
 import { toEur, toMinor } from '../money';
 import type { FintsAccount, FintsStep } from './fints/types';
-import type { VividBatch } from './vivid';
+import { FILE_BANK_URL, type StatementFile } from './statement-file';
 import { bankingInformation } from './banking.types';
 import type {
   BankingAccess,
@@ -28,6 +28,7 @@ import type {
   LinkRow,
   MappingInput,
   RunRow,
+  SyncAccountRow,
   TransactionRow,
   BankingRecoveryAction,
   ImportItemStatus,
@@ -60,7 +61,8 @@ function dedupeKnowledge(history: DedupeRow[]) {
   const runs = new Set<string>();
   for (const t of history) {
     const ref = t.bank_reference;
-    if (!ref) continue;
+    // An announced movement keeps its reference when it settles.
+    if (!ref || t.status === 'unsupported') continue;
     const runRef = digest([t.run_id, ref]);
     if (
       t.identity_key.startsWith('fallback:') ||
@@ -98,6 +100,7 @@ function dedupeIdentity(
     return {
       identity,
       reused,
+      matched: match?.identity_key,
       duplicate: !!match && !match.archived,
       removed: match?.archived
         ? match
@@ -126,6 +129,7 @@ function dedupeIdentity(
   return {
     identity: `fallback:${fingerprint}:${ordinal}`,
     reused,
+    matched: match?.identity_key,
     duplicate: !!match && !match.archived,
     removed: match?.archived
       ? match
@@ -136,6 +140,9 @@ function dedupeIdentity(
         : undefined,
   };
 }
+
+const movementKey = (account: string, date: string, amount: number) =>
+  digest([account, date, amount]);
 
 function recovery(bookingId: string): BankingRecoveryAction {
   return {
@@ -156,8 +163,8 @@ export class BankingStore {
   /**
    * Owner check against live PostgreSQL state. Web sessions are always
    * accepted; API tokens only where the caller explicitly passes `agent`
-   * (stored-credential sync, approval polling, Vivid import, commit).
-   * FinTS configuration and credentials always require a session.
+   * (fetch with stored credentials, approval, statement files, commit).
+   * Connecting a bank and its credentials always require a session.
    */
   async authorize(
     auth: AuthContext | undefined,
@@ -229,7 +236,7 @@ export class BankingStore {
     tx: DbExecutor = this.database.db,
   ): Promise<ConnectionRow> {
     const result = await tx.execute(
-      sql`SELECT ${connectionColumns} FROM bank_connections WHERE bank_id <> 'vivid' AND tenant_id=${auth.tenantId} AND id=${id}`,
+      sql`SELECT ${connectionColumns} FROM bank_connections WHERE bank_url <> ${FILE_BANK_URL} AND tenant_id=${auth.tenantId} AND id=${id}`,
     );
     if (!result.rows[0]) fail('not_found', 404);
     return result.rows[0] as ConnectionRow;
@@ -290,10 +297,10 @@ export class BankingStore {
   }
   async listConnections(auth: AuthContext, limit: number, offset: number) {
     const rows = await this.database.db.execute(
-      sql`SELECT id FROM bank_connections WHERE bank_id <> 'vivid' AND tenant_id=${auth.tenantId} ORDER BY created_at DESC,id DESC LIMIT ${limit} OFFSET ${offset}`,
+      sql`SELECT id FROM bank_connections WHERE bank_url <> ${FILE_BANK_URL} AND tenant_id=${auth.tenantId} ORDER BY created_at DESC,id DESC LIMIT ${limit} OFFSET ${offset}`,
     );
     const count = await this.database.db.execute(
-      sql`SELECT count(*)::int AS n FROM bank_connections WHERE bank_id <> 'vivid' AND tenant_id=${auth.tenantId}`,
+      sql`SELECT count(*)::int AS n FROM bank_connections WHERE bank_url <> ${FILE_BANK_URL} AND tenant_id=${auth.tenantId}`,
     );
     return {
       items: await Promise.all(
@@ -304,19 +311,41 @@ export class BankingStore {
       total: Number((count.rows[0] as { n: number }).n),
     };
   }
-  async create(auth: AuthContext, input: ConnectionInput) {
-    const id = randomUUID();
-    await this.atomic(auth, async (tx) => {
-      await tx.execute(
-        sql`INSERT INTO bank_connections(id,tenant_id,name,bank_id,bank_url,user_id,status) VALUES(${id},${auth.tenantId},${input.name.trim()},${input.bank_id},${input.bank_url},${input.user_id},'draft')`,
-      );
-      await writeAudit(tx, {
-        actor: auth.email,
-        action: 'banking.connection.create',
-        entity: 'bank_connection',
-        entityId: id,
-        after: { status: 'draft' },
-      });
+  /**
+   * A bank whose access was never stored keeps its accounts and history: it is
+   * continued instead of added a second time.
+   */
+  async create(
+    auth: AuthContext,
+    input: ConnectionInput,
+    seal: (id: string) => SealedCredentials,
+    login: string | undefined,
+    assertIdle: (id: string) => void,
+  ) {
+    const id = await this.atomic(auth, async (tx) => {
+      const waiting = (
+        await tx.execute(sql`SELECT c.id FROM bank_connections c WHERE c.tenant_id=${auth.tenantId}
+          AND c.bank_id=${input.bank_id} AND c.bank_url=${input.bank_url} AND c.status<>'disconnected'
+          AND (c.user_id IS NULL OR c.user_id=${login ?? null})
+          AND NOT EXISTS(SELECT 1 FROM bank_connection_credentials k WHERE k.tenant_id=c.tenant_id AND k.connection_id=c.id)
+          ORDER BY c.created_at LIMIT 1`)
+      ).rows[0] as { id: string } | undefined;
+      const id = waiting?.id ?? randomUUID();
+      if (waiting) assertIdle(id);
+      else {
+        await tx.execute(
+          sql`INSERT INTO bank_connections(id,tenant_id,name,bank_id,bank_url,status) VALUES(${id},${auth.tenantId},${input.name.trim()},${input.bank_id},${input.bank_url},'draft')`,
+        );
+        await writeAudit(tx, {
+          actor: auth.email,
+          action: 'banking.connection.create',
+          entity: 'bank_connection',
+          entityId: id,
+          after: { status: 'draft' },
+        });
+      }
+      await this.writeCredentials(tx, auth, id, seal(id));
+      return id;
     });
     return this.connectionDto(auth, id);
   }
@@ -398,26 +427,37 @@ export class BankingStore {
           'Der Bankzugang ist getrennt. Lege einen neuen Bankzugang an.',
         );
       assertIdle();
-      const sealed = seal();
-      const replaced = await tx.execute(
-        sql`SELECT 1 FROM bank_connection_credentials WHERE tenant_id=${auth.tenantId} AND connection_id=${id} FOR UPDATE`,
-      );
-      await tx.execute(sql`INSERT INTO bank_connection_credentials(connection_id,tenant_id,key_id,sealed,created_by)
-        VALUES(${id},${auth.tenantId},${sealed.key_id},${sealed.sealed},${auth.userId!})
-        ON CONFLICT (connection_id) DO UPDATE SET key_id=EXCLUDED.key_id,sealed=EXCLUDED.sealed,created_by=EXCLUDED.created_by,updated_at=now()`);
-      // The encrypted copy replaces the plaintext login identifier.
-      await tx.execute(
-        sql`UPDATE bank_connections SET user_id=NULL,updated_at=now() WHERE tenant_id=${auth.tenantId} AND id=${id}`,
-      );
-      await writeAudit(tx, {
-        actor: auth.email,
-        action: 'banking.credentials.store',
-        entity: 'bank_connection',
-        entityId: id,
-        after: { stored: true, replaced: replaced.rows.length > 0 },
-      });
+      await this.writeCredentials(tx, auth, id, seal());
     });
     return this.connectionDto(auth, id);
+  }
+  private async writeCredentials(
+    tx: DbExecutor,
+    auth: AuthContext,
+    id: string,
+    sealed: SealedCredentials,
+  ) {
+    const replaced = await tx.execute(
+      sql`SELECT 1 FROM bank_connection_credentials WHERE tenant_id=${auth.tenantId} AND connection_id=${id} FOR UPDATE`,
+    );
+    await tx.execute(sql`INSERT INTO bank_connection_credentials(connection_id,tenant_id,key_id,sealed,created_by)
+      VALUES(${id},${auth.tenantId},${sealed.key_id},${sealed.sealed},${auth.userId!})
+      ON CONFLICT (connection_id) DO UPDATE SET key_id=EXCLUDED.key_id,sealed=EXCLUDED.sealed,created_by=EXCLUDED.created_by,updated_at=now()`);
+    // The encrypted copy replaces the plaintext login identifier.
+    await tx.execute(
+      sql`UPDATE bank_connections SET user_id=NULL,updated_at=now() WHERE tenant_id=${auth.tenantId} AND id=${id}`,
+    );
+    // Vivid accounts linked before the server kept a key were never marked.
+    await tx.execute(
+      sql`UPDATE bank_account_links l SET can_sync=true,updated_at=now() FROM bank_connections c WHERE c.tenant_id=l.tenant_id AND c.id=l.connection_id AND c.bank_id='vivid' AND l.tenant_id=${auth.tenantId} AND l.connection_id=${id} AND l.active AND NOT l.can_sync`,
+    );
+    await writeAudit(tx, {
+      actor: auth.email,
+      action: 'banking.credentials.store',
+      entity: 'bank_connection',
+      entityId: id,
+      after: { stored: true, replaced: replaced.rows.length > 0 },
+    });
   }
   async deleteCredentials(
     auth: AuthContext,
@@ -456,7 +496,7 @@ export class BankingStore {
     await this.atomic(auth, async (tx) => {
       const connection = await this.connection(auth, id, tx);
       assertActive();
-      if (!connection.user_id || connection.status === 'disconnected')
+      if (connection.status === 'disconnected')
         fail('connection_disconnected', 409);
       const assigned = new Set<string>();
       for (const selected of input.accounts) {
@@ -465,14 +505,20 @@ export class BankingStore {
         const actual = accountIdentity(connection.bank_id, a);
         const prior = (
           await tx.execute(
-            sql`SELECT l.*,c.bank_id FROM bank_account_links l JOIN bank_connections c ON c.tenant_id=l.tenant_id AND c.id=l.connection_id WHERE l.tenant_id=${auth.tenantId}`,
+            sql`SELECT l.*,c.bank_id FROM bank_account_links l JOIN bank_connections c ON c.tenant_id=l.tenant_id AND c.id=l.connection_id WHERE l.tenant_id=${auth.tenantId} AND c.bank_url <> ${FILE_BANK_URL}`,
           )
         ).rows as (LinkRow & { bank_id: string })[];
+        // A statement file only proves the IBAN, so it counts by IBAN alone.
+        const uploaded = (
+          await tx.execute(
+            sql`SELECT l.id,l.bank_account_id FROM bank_account_links l JOIN bank_connections c ON c.tenant_id=l.tenant_id AND c.id=l.connection_id WHERE l.tenant_id=${auth.tenantId} AND c.bank_url=${FILE_BANK_URL} AND l.active AND l.iban=${a.iban.replace(/\s/g, '').toUpperCase()}`,
+          )
+        ).rows as { id: string; bank_account_id: string }[];
         const identityMatches = prior.filter(
           (p) => accountIdentity(p.bank_id, p) === actual,
         );
         let bankId = selected.bank_account_id;
-        if (!bankId && identityMatches.length)
+        if (!bankId && (identityMatches.length || uploaded.length))
           fail(
             'existing_bank_account_required',
             409,
@@ -481,10 +527,17 @@ export class BankingStore {
         if (bankId) {
           const existing = (
             await tx.execute(
-              sql`SELECT id,iban,is_cash FROM bank_accounts WHERE tenant_id=${auth.tenantId} AND id=${bankId} FOR UPDATE`,
+              sql`SELECT id,name,iban,skr_account,is_cash FROM bank_accounts WHERE tenant_id=${auth.tenantId} AND id=${bankId} FOR UPDATE`,
             )
           ).rows[0] as
-            { id: string; iban: string; is_cash: boolean } | undefined;
+            | {
+                id: string;
+                name: string;
+                iban: string;
+                skr_account: string;
+                is_cash: boolean;
+              }
+            | undefined;
           if (!existing) fail('not_found', 404);
           if (existing.is_cash) fail('cash_not_supported', 422);
           const known = prior.filter((p) => p.bank_account_id === bankId);
@@ -509,6 +562,10 @@ export class BankingStore {
             await tx.execute(
               sql`UPDATE bank_accounts SET iban=${a.iban},bic=${a.bic},holder=${a.holder} WHERE tenant_id=${auth.tenantId} AND id=${bankId}`,
             );
+          if (!existing.skr_account)
+            await tx.execute(
+              sql`UPDATE bank_accounts SET skr_account=${await this.bankLedger(tx, auth, existing.name)} WHERE tenant_id=${auth.tenantId} AND id=${bankId}`,
+            );
         } else {
           bankId = randomUUID();
           if (
@@ -520,8 +577,12 @@ export class BankingStore {
             ).rows.length
           )
             fail('invalid_skr_account');
+          const name =
+            selected.name?.trim() || a.name || a.iban || a.account_number;
+          const ledger =
+            selected.skr_account || (await this.bankLedger(tx, auth, name));
           await tx.execute(
-            sql`INSERT INTO bank_accounts(id,tenant_id,name,holder,iban,bic,bank_name,skr_account,is_cash) VALUES(${bankId},${auth.tenantId},${selected.name?.trim() || a.name || a.iban || a.account_number},${a.holder},${a.iban},${a.bic},${connection.name},${selected.skr_account ?? ''},false)`,
+            sql`INSERT INTO bank_accounts(id,tenant_id,name,holder,iban,bic,bank_name,skr_account,is_cash) VALUES(${bankId},${auth.tenantId},${name},${a.holder},${a.iban},${a.bic},${connection.name},${ledger},false)`,
           );
         }
         if (assigned.has(bankId)) fail('bank_account_already_linked', 409);
@@ -533,7 +594,16 @@ export class BankingStore {
             p.account_key === a.account_key &&
             p.bank_account_id === bankId,
         );
-        if (!same) {
+        if (same)
+          await tx.execute(
+            sql`UPDATE bank_account_links SET can_sync=${a.can_sync && a.currency === 'EUR'},can_balance=${a.can_balance && a.currency === 'EUR'},updated_at=now() WHERE tenant_id=${auth.tenantId} AND id=${same.id}`,
+          );
+        else {
+          // The online connection takes over from uploaded files. Its history
+          // stays with the same bank account and keeps preventing duplicates.
+          await tx.execute(
+            sql`UPDATE bank_account_links l SET active=false,updated_at=now() FROM bank_connections c WHERE c.tenant_id=l.tenant_id AND c.id=l.connection_id AND c.bank_url=${FILE_BANK_URL} AND l.tenant_id=${auth.tenantId} AND l.bank_account_id=${bankId} AND l.active`,
+          );
           await tx.execute(sql`INSERT INTO bank_account_links(id,tenant_id,connection_id,bank_account_id,account_key,account_identity,account_number,sub_account,iban,bic,name,holder,currency,can_sync,can_balance,active)
             VALUES(${randomUUID()},${auth.tenantId},${id},${bankId},${a.account_key},${digest([bankId, actual])},${a.account_number},${a.sub_account},${a.iban},${a.bic},${selected.name?.trim() || a.name || a.iban || a.account_number},${a.holder},${a.currency},${a.can_sync && a.currency === 'EUR'},${a.can_balance && a.currency === 'EUR'},true)`);
         }
@@ -552,6 +622,52 @@ export class BankingStore {
       });
     });
     return this.connectionDto(auth, id);
+  }
+
+  /** All bank accounts, whether a bank delivers them or a file does. */
+  async syncAccounts(auth: AuthContext): Promise<SyncAccountRow[]> {
+    return (
+      await this.database.db
+        .execute(sql`SELECT a.id,a.name,a.iban,a.skr_account,l.id AS link_id,l.last_sync_at,l.balance_eur,l.balance_as_of,
+        c.id AS connection_id,c.name AS connection_name,c.bank_id,
+        COALESCE(l.can_sync AND l.currency='EUR' AND c.status='connected' AND c.bank_url<>${FILE_BANK_URL},false) OR COALESCE(c.bank_id='vivid',false) AS online,
+        EXISTS(SELECT 1 FROM bank_connection_credentials k WHERE k.tenant_id=a.tenant_id AND k.connection_id=c.id) AS stored,
+        (SELECT max(p.last_sync_at) FROM bank_account_links p WHERE p.tenant_id=a.tenant_id AND p.bank_account_id=a.id) AS covered_at,
+        (SELECT max(t.booking_date) FROM bank_transactions t WHERE t.tenant_id=a.tenant_id AND t.bank_account_id=a.id AND t.status='imported') AS last_booking_date,
+        COALESCE(open.days,'{}') AS open_days,COALESCE(review.n,0)::int AS review_count,review.run_id AS review_import_id
+      FROM bank_accounts a
+      LEFT JOIN bank_account_links l ON l.tenant_id=a.tenant_id AND l.bank_account_id=a.id AND l.active
+      LEFT JOIN bank_connections c ON c.tenant_id=l.tenant_id AND c.id=l.connection_id
+      LEFT JOIN LATERAL (
+        SELECT array_agg(DISTINCT t.booking_date::date::text) AS days FROM bank_transactions t JOIN bank_sync_runs r ON r.tenant_id=t.tenant_id AND r.id=t.run_id
+        WHERE t.tenant_id=a.tenant_id AND t.bank_account_id=a.id AND t.status='new' AND r.status<>'discarded'
+          AND NOT EXISTS(SELECT 1 FROM bank_transactions o JOIN bank_sync_runs n ON n.tenant_id=o.tenant_id AND n.id=o.run_id
+            WHERE o.tenant_id=t.tenant_id AND o.bank_account_id=t.bank_account_id AND o.id<>t.id
+              AND ((o.status='imported' AND o.identity_key=t.identity_key)
+                OR (n.created_at>r.created_at AND (o.identity_key=t.identity_key OR o.fingerprint=t.fingerprint))))
+      ) open ON true
+      LEFT JOIN LATERAL (
+        SELECT count(DISTINCT t.identity_key) AS n,(array_agg(t.run_id ORDER BY r.created_at DESC))[1] AS run_id
+        FROM bank_transactions t JOIN bank_sync_runs r ON r.tenant_id=t.tenant_id AND r.id=t.run_id
+        WHERE t.tenant_id=a.tenant_id AND t.bank_account_id=a.id AND r.status='preview'
+          AND t.status='review' AND t.review_reason IS DISTINCT FROM 'bank_transaction_removed'
+          AND NOT EXISTS(SELECT 1 FROM bank_transactions o WHERE o.tenant_id=t.tenant_id AND o.bank_account_id=t.bank_account_id
+            AND o.status='imported' AND o.identity_key=t.identity_key)
+      ) review ON true
+      WHERE a.tenant_id=${auth.tenantId} AND NOT a.is_cash AND ${workflowRecordFilter('bank_account', sql`a.id`)}
+      ORDER BY a.name,a.id`)
+    ).rows as unknown as SyncAccountRow[];
+  }
+
+  /** IBANs of the books, to recognise an account that carries several. */
+  async knownIbans(auth: AuthContext) {
+    return (
+      (
+        await this.database.db.execute(
+          sql`SELECT upper(regexp_replace(iban, '[[:space:]]', '', 'g')) AS iban FROM bank_accounts WHERE tenant_id=${auth.tenantId} AND iban<>''`,
+        )
+      ).rows as { iban: string }[]
+    ).map((row) => row.iban);
   }
 
   private async history(tx: DbExecutor, auth: AuthContext, account: string) {
@@ -580,62 +696,148 @@ export class BankingStore {
     );
   }
 
-  private async checkVividAccount(
+  /**
+   * Imported bank transactions that this window would book a second time under
+   * another identity: a file and an online fetch may word the same movement
+   * differently. Pure online windows keep their existing identity rules.
+   */
+  private async otherSources(
     tx: DbExecutor,
     auth: AuthContext,
-    id: string,
-    iban: string,
+    accounts: string[],
+    from: string,
+    to: string,
+    file: boolean,
+    matched: Set<string>,
   ) {
-    const row = (
-      await tx.execute(sql`SELECT id FROM bank_accounts a
-      WHERE tenant_id=${auth.tenantId} AND id=${id} AND NOT is_cash
-        AND upper(regexp_replace(iban, '[[:space:]]', '', 'g'))=${iban}
-        AND ${workflowRecordFilter('bank_account', sql`a.id`)} FOR UPDATE`)
-    ).rows[0];
-    if (!row) fail('vivid_account_mismatch', 409);
-  }
-
-  private async vividTarget(
-    tx: DbExecutor,
-    auth: AuthContext,
-    batch: VividBatch,
-  ) {
-    const { bank_account_id: id, account_id: key, iban } = batch;
-    await this.checkVividAccount(tx, auth, id, iban);
-    const prior = (
-      await tx.execute(sql`SELECT l.*,c.bank_id FROM bank_account_links l
-      JOIN bank_connections c ON c.tenant_id=l.tenant_id AND c.id=l.connection_id
-      WHERE l.tenant_id=${auth.tenantId} AND (l.bank_account_id=${id}
-        OR (c.bank_id='vivid' AND (l.account_key=${key} OR l.iban=${iban})))`)
-    ).rows as (LinkRow & { bank_id: string })[];
-    if (prior.length) {
-      const link = prior[0];
-      if (
-        prior.length !== 1 ||
-        !link.active ||
-        link.bank_id !== 'vivid' ||
-        link.account_key !== key ||
-        link.bank_account_id !== id ||
-        link.iban !== iban
-      )
-        fail('bank_account_identity_mismatch', 409);
-      return { connectionId: link.connection_id, links: [link] };
+    const keys = new Set<string>();
+    for (const account of accounts) {
+      const rows = (
+        await tx.execute(sql`SELECT t.identity_key,t.booking_date,t.amount
+        FROM bank_transactions t JOIN bank_sources s ON s.tenant_id=t.tenant_id AND s.id=t.source_id
+        WHERE t.tenant_id=${auth.tenantId} AND t.bank_account_id=${account} AND t.status='imported'
+          AND t.booking_date BETWEEN ${from} AND ${to} AND (${file} OR s.source_key LIKE 'file:%')
+          AND ${workflowRecordFilter('booking', sql`t.booking_id`)}`)
+      ).rows as Pick<
+        TransactionRow,
+        'identity_key' | 'booking_date' | 'amount'
+      >[];
+      for (const row of rows)
+        if (!matched.has(digest([account, row.identity_key])))
+          keys.add(
+            movementKey(account, day(row.booking_date), Number(row.amount)),
+          );
     }
-    const connectionId = randomUUID();
-    await tx.execute(sql`INSERT INTO bank_connections(id,tenant_id,name,bank_id,bank_url,status)
-      VALUES(${connectionId},${auth.tenantId},'Vivid Business','vivid','https://api.prime.vivid.money/sme-integration/api/v1','connected')`);
-    await tx.execute(sql`INSERT INTO bank_account_links(id,tenant_id,connection_id,bank_account_id,account_key,account_identity,iban,name)
-      VALUES(${randomUUID()},${auth.tenantId},${connectionId},${id},${key},${digest(['vivid', key])},${iban},'Vivid Business')`);
-    return { connectionId, links: await this.links(auth, connectionId, tx) };
+    return keys;
   }
 
-  previewVivid(auth: AuthContext, batch: VividBatch) {
+  /**
+   * SKR04-Bankkonto für ein Bankkonto des Mandanten: das erste vorhandene ohne
+   * Bankkonto, sonst ein neues (1800, 1810 bis 1850, danach 1801 bis 1889).
+   */
+  private async bankLedger(tx: DbExecutor, auth: AuthContext, name: string) {
+    const free = (
+      await tx.execute(sql`SELECT c.number FROM chart_of_accounts c
+      WHERE c.tenant_id=${auth.tenantId} AND c.framework='04' AND c.number BETWEEN '1800' AND '1889'
+        AND length(c.number)=4 AND ${workflowRecordFilter('skr', sql`c.id`)}
+        AND NOT EXISTS(SELECT 1 FROM bank_accounts a WHERE a.tenant_id=c.tenant_id AND a.skr_account=c.number)
+      ORDER BY c.number LIMIT 1`)
+    ).rows as { number: string }[];
+    if (free[0]) return free[0].number;
+    const created = (
+      await tx.execute(sql`INSERT INTO chart_of_accounts(id,tenant_id,framework,number,name)
+      SELECT ${randomUUID()}::uuid,${auth.tenantId}::uuid,'04',n::text,${name}
+      FROM generate_series(1800,1889) n
+      WHERE NOT EXISTS(SELECT 1 FROM chart_of_accounts c WHERE c.tenant_id=${auth.tenantId} AND c.framework='04' AND c.number=n::text)
+        AND NOT EXISTS(SELECT 1 FROM bank_accounts a WHERE a.tenant_id=${auth.tenantId} AND a.skr_account=n::text)
+      ORDER BY (n%10=0 AND n<=1850) DESC,n LIMIT 1 RETURNING number`)
+    ).rows as { number: string }[];
+    if (!created[0])
+      fail(
+        'statement_ledger_account_missing',
+        422,
+        'Im Kontenrahmen ist kein Bankkonto von 1800 bis 1889 mehr frei.',
+      );
+    return created[0].number;
+  }
+
+  private async fileTarget(
+    tx: DbExecutor,
+    auth: AuthContext,
+    file: StatementFile,
+    accountName?: string,
+  ) {
+    const accounts = (
+      await tx.execute(sql`SELECT a.id,a.name,a.skr_account FROM bank_accounts a
+      WHERE a.tenant_id=${auth.tenantId} AND NOT a.is_cash
+        AND upper(regexp_replace(a.iban, '[[:space:]]', '', 'g'))=${file.iban}
+        AND ${workflowRecordFilter('bank_account', sql`a.id`)} FOR UPDATE`)
+    ).rows as { id: string; name: string; skr_account: string }[];
+    if (!accounts.length && accountName) {
+      const created = { id: randomUUID(), name: accountName, skr_account: '' };
+      await tx.execute(
+        sql`INSERT INTO bank_accounts(id,tenant_id,name,iban) VALUES(${created.id},${auth.tenantId},${created.name},${file.iban})`,
+      );
+      accounts.push(created);
+    }
+    if (accounts.length !== 1)
+      fail(
+        accounts.length
+          ? 'statement_account_ambiguous'
+          : 'statement_account_unknown',
+        422,
+        accounts.length
+          ? `Mehrere Bankkonten haben die IBAN ${file.iban}. Es darf nur eines geben.`
+          : `Zu diesem Auszug gibt es noch kein Bankkonto mit der IBAN ${file.iban}. Gib einen Namen an, um es anzulegen.`,
+      );
+    const account = accounts[0];
+    if (!account.skr_account) {
+      const ledger = await this.bankLedger(tx, auth, account.name);
+      await tx.execute(
+        sql`UPDATE bank_accounts SET skr_account=${ledger} WHERE tenant_id=${auth.tenantId} AND id=${account.id}`,
+      );
+    }
+    const active = (
+      await tx.execute(sql`SELECT l.connection_id FROM bank_account_links l
+      WHERE l.tenant_id=${auth.tenantId} AND l.bank_account_id=${account.id} AND l.active`)
+    ).rows[0] as Pick<LinkRow, 'connection_id'> | undefined;
+    let connectionId = active?.connection_id;
+    if (!connectionId) {
+      connectionId = randomUUID();
+      const bankId = file.iban.slice(4, 12);
+      const link = {
+        account_key: file.iban,
+        account_number: '',
+        sub_account: '',
+        iban: file.iban,
+        bic: '',
+        name: account.name,
+        holder: '',
+        currency: 'EUR',
+        can_sync: false,
+        can_balance: false,
+      };
+      await tx.execute(
+        sql`INSERT INTO bank_connections(id,tenant_id,name,bank_id,bank_url,status) VALUES(${connectionId},${auth.tenantId},'Kontoauszug als Datei',${bankId},${FILE_BANK_URL},'connected')`,
+      );
+      await tx.execute(sql`INSERT INTO bank_account_links(id,tenant_id,connection_id,bank_account_id,account_key,account_identity,iban,name,can_sync,can_balance)
+        VALUES(${randomUUID()},${auth.tenantId},${connectionId},${account.id},${link.account_key},${digest([account.id, accountIdentity(bankId, link)])},${link.iban},${link.name},false,false)`);
+    }
+    // The file names its account by IBAN; an online link may use another key
+    // and expect a balance that only the bank's own answer contains.
+    const links = (await this.links(auth, connectionId, tx))
+      .filter((link) => link.bank_account_id === account.id)
+      .map((link) => ({ ...link, account_key: file.iban, can_balance: false }));
+    return { connectionId, links };
+  }
+
+  previewFile(auth: AuthContext, file: StatementFile, accountName?: string) {
     return this.savePreview(
       auth,
-      batch.from,
-      batch.to,
-      batch,
-      (tx) => this.vividTarget(tx, auth, batch),
+      file.from,
+      file.to,
+      file,
+      (tx) => this.fileTarget(tx, auth, file, accountName),
       'agent',
     );
   }
@@ -648,16 +850,18 @@ export class BankingStore {
     to: string,
     step: FintsStep,
     assertActive: () => void,
-    access: BankingAccess = 'session',
+    /** Accounts whose movements are complete up to this moment. */
+    complete?: { links: string[]; until: Date },
   ) {
     return this.savePreview(
       auth,
-      from,
+      step.from && step.from < from ? step.from : from,
       to,
       step,
       () => ({ connectionId, links }),
-      access,
+      'agent',
       assertActive,
+      complete,
     );
   }
 
@@ -665,7 +869,7 @@ export class BankingStore {
     auth: AuthContext,
     from: string,
     to: string,
-    step: FintsStep | VividBatch,
+    step: FintsStep | StatementFile,
     resolveTarget: (
       tx: DbExecutor,
     ) =>
@@ -673,6 +877,7 @@ export class BankingStore {
       | { connectionId: string; links: LinkRow[] },
     access: BankingAccess,
     assertActive?: () => void,
+    complete?: { links: string[]; until: Date },
   ) {
     if (
       !Array.isArray(step.transactions) ||
@@ -680,9 +885,14 @@ export class BankingStore {
       !Array.isArray(step.balances)
     )
       fail('bank_result_incomplete', 409);
-    const transactions = step.transactions;
+    // An announced movement may be dated after the period. It is never booked
+    // from here and must not refuse the booked ones.
+    const transactions = step.transactions.filter(
+      (t) => t.booked || (t.booking_date >= from && t.booking_date <= to),
+    );
     const sources = step.sources;
     const balances = step.balances;
+    const file = 'file' in step;
     const info =
       'banking_information' in step
         ? bankingInformation(step.banking_information)
@@ -762,11 +972,7 @@ export class BankingStore {
           )
             fail('bank_result_invalid', 409);
           const amount = toMinor(t.amount_eur);
-          // Vivid keeps its record ID across metadata corrections and settlement.
-          const fp =
-            'account_id' in step
-              ? digest(['vivid', t.bank_reference])
-              : transactionFingerprint(t);
+          const fp = t.fingerprint ?? transactionFingerprint(t);
           const ref = reference(t);
           const account = source.link.bank_account_id;
           return { t, source, amount, fp, ref, account };
@@ -779,12 +985,12 @@ export class BankingStore {
           if (knowledgeByAccount.has(account)) continue;
           const incoming: DedupeRow[] = prepared
             .filter((t) => t.account === account)
-            .map(({ fp, ref }) => ({
+            .map(({ t, fp, ref }) => ({
               run_id: id,
               identity_key: '',
               fingerprint: fp,
               bank_reference: ref,
-              status: 'new',
+              status: t.booked ? 'new' : 'unsupported',
               booking_id: null,
               archived: false,
             }));
@@ -796,18 +1002,43 @@ export class BankingStore {
             ]),
           );
         }
-        for (const { t, source, amount, fp, ref, account } of prepared) {
-          const knowledge = knowledgeByAccount.get(account)!;
-          const prior = knowledge.imported;
+        const decided = prepared.map((row) => {
+          const { account, fp, ref } = row;
           const occurrenceKey = digest([account, fp]);
           const ordinal = (occurrences.get(occurrenceKey) ?? 0) + 1;
-          const { identity, reused, duplicate, removed } = dedupeIdentity(
-            knowledge,
+          const decision = dedupeIdentity(
+            knowledgeByAccount.get(account)!,
             fp,
             ref,
             ordinal,
           );
-          if (!ref || reused) occurrences.set(occurrenceKey, ordinal);
+          if (!ref || decision.reused) occurrences.set(occurrenceKey, ordinal);
+          return { ...row, decision };
+        });
+        const elsewhere = await this.otherSources(
+          tx,
+          auth,
+          [...knowledgeByAccount.keys()],
+          from,
+          to,
+          file,
+          new Set(
+            decided.map(({ account, decision }) =>
+              digest([account, decision.matched]),
+            ),
+          ),
+        );
+        for (const {
+          t,
+          source,
+          amount,
+          fp,
+          ref,
+          account,
+          decision,
+        } of decided) {
+          const prior = knowledgeByAccount.get(account)!.imported;
+          const { identity, reused, duplicate, removed } = decision;
           let status: TransactionRow['status'] = 'new';
           let review: string | null = null;
           if (!t.booked || t.currency !== 'EUR') {
@@ -828,7 +1059,8 @@ export class BankingStore {
             status = 'review';
             review = 'bank_reference_changed';
           } else if (
-            await this.overlap(tx, auth, account, t.booking_date, amount)
+            elsewhere.has(movementKey(account, t.booking_date, amount)) ||
+            (await this.overlap(tx, auth, account, t.booking_date, amount))
           ) {
             status = 'review';
             review = 'existing_booking_overlap';
@@ -858,13 +1090,17 @@ export class BankingStore {
           )
         )
           fail('bank_balance_incomplete', 409);
-        for (const l of links)
+        // A file is not an online fetch: it leaves the state of an existing
+        // connection and the start date of its next fetch alone.
+        if (!file) {
+          for (const link of complete?.links ?? [])
+            await tx.execute(
+              sql`UPDATE bank_account_links SET last_sync_at=GREATEST(last_sync_at,${complete!.until}),updated_at=now() WHERE tenant_id=${auth.tenantId} AND id=${link}`,
+            );
           await tx.execute(
-            sql`UPDATE bank_account_links SET last_sync_at=now(),updated_at=now() WHERE tenant_id=${auth.tenantId} AND id=${l.id}`,
+            sql`UPDATE bank_connections SET last_sync_at=now(),status='connected',banking_info=${JSON.stringify(info) ?? null}::jsonb,updated_at=now() WHERE tenant_id=${auth.tenantId} AND id=${connectionId}`,
           );
-        await tx.execute(
-          sql`UPDATE bank_connections SET last_sync_at=now(),status='connected',banking_info=${JSON.stringify(info) ?? null}::jsonb,updated_at=now() WHERE tenant_id=${auth.tenantId} AND id=${connectionId}`,
-        );
+        }
         for (const d of docs.values())
           await this.documents.verifyBankSourceOriginal(tx, d.document, d.sha);
         assertActive?.();
@@ -1068,13 +1304,11 @@ export class BankingStore {
     const active = owned.filter((t) => !t.archived);
     const archived = owned.length > 0 && active.length === 0;
     const blocked = active.find((t) => !t.can_delete);
-    const canDelete =
-      run.status === 'committed' && active.length > 0 && !blocked;
+    const canDelete = active.length > 0 && !blocked;
     return {
       id: run.id,
       connection_id: run.connection_id,
       connection_name: run.connection_name,
-      ...(run.bank_id === 'vivid' ? { provider: 'vivid' as const } : {}),
       status: run.status,
       version: run.version,
       from: day(run.from_date),
@@ -1134,7 +1368,6 @@ export class BankingStore {
         WHERE tenant_id=${auth.tenantId} AND id=${id} FOR UPDATE`)
       ).rows[0] as { status: RunRow['status'] } | undefined;
       if (!run) fail('not_found', 404);
-      if (run.status !== 'committed') fail('import_not_committed', 409);
       const active = (
         await tx.execute(sql`SELECT b.id,b.type,b.status,b.parent_booking_id
         FROM bank_transactions t JOIN bookings b ON b.tenant_id=t.tenant_id AND b.id=t.booking_id
@@ -1149,7 +1382,12 @@ export class BankingStore {
       }[];
       const before = await this.importDetail(auth, id, tx);
       if (!before.items.some((t) => t.booking_id))
-        fail('no_imported_transactions', 409);
+        fail(
+          run.status === 'committed'
+            ? 'no_imported_transactions'
+            : 'import_not_committed',
+          409,
+        );
       const blocked = active.filter(
         (b) =>
           b.type !== 'bank' ||
@@ -1311,11 +1549,33 @@ export class BankingStore {
     });
   }
 
+  /** Every fetch overlaps the last one. A question that is already open, or
+   * that the owner dismissed, is not asked again. */
+  private async undecided(
+    tx: DbExecutor,
+    auth: AuthContext,
+    run: string,
+    rows: TransactionRow[],
+  ) {
+    for (const t of rows)
+      if (
+        !(
+          await tx.execute(sql`SELECT 1 FROM bank_transactions o JOIN bank_sync_runs r ON r.tenant_id=o.tenant_id AND r.id=o.run_id
+            WHERE o.tenant_id=${auth.tenantId} AND o.bank_account_id=${t.bank_account_id} AND o.run_id<>${run}
+              AND o.status='review' AND (o.identity_key=${t.identity_key} OR o.fingerprint=${t.fingerprint}) LIMIT 1`)
+        ).rows.length
+      )
+        return true;
+    return false;
+  }
+
   async commit(
     auth: AuthContext,
     id: string,
     input: CommitInput,
     access: BankingAccess = 'session',
+    /** The fetch takes over on its own: what needs a decision stays open. */
+    automatic = false,
   ) {
     const hash = digest([
       input.version,
@@ -1345,23 +1605,9 @@ export class BankingStore {
           fail('preview_stale', 409);
         const rows = (
           await tx.execute(
-            sql`SELECT t.*,s.document_id,s.sha256 FROM bank_transactions t JOIN bank_sources s ON s.tenant_id=t.tenant_id AND s.id=t.source_id WHERE t.tenant_id=${auth.tenantId} AND t.run_id=${id} FOR UPDATE OF t`,
+            sql`SELECT t.*,s.document_id,s.sha256,s.source_key FROM bank_transactions t JOIN bank_sources s ON s.tenant_id=t.tenant_id AND s.id=t.source_id WHERE t.tenant_id=${auth.tenantId} AND t.run_id=${id} FOR UPDATE OF t`,
           )
         ).rows as TransactionRow[];
-        if (run.bank_id === 'vivid') {
-          const links = await this.links(auth, run.connection_id, tx);
-          if (
-            links.length !== 1 ||
-            rows.some((row) => row.bank_account_id !== links[0].bank_account_id)
-          )
-            fail('account_mapping_changed', 409);
-          await this.checkVividAccount(
-            tx,
-            auth,
-            links[0].bank_account_id,
-            links[0].iban,
-          );
-        }
         const selected = input.transaction_ids.map((id) => {
           const t = rows.find((t) => t.id === id);
           if (!t) fail('transaction_not_in_preview', 422);
@@ -1375,6 +1621,19 @@ export class BankingStore {
           tx,
           auth,
           rows,
+        );
+        const elsewhere = await this.otherSources(
+          tx,
+          auth,
+          [...knowledgeByAccount.keys()],
+          day(run.from_date),
+          day(run.to_date),
+          rows.some((t) => t.source_key.startsWith('file:')),
+          new Set(
+            rows.map((t) =>
+              digest([t.bank_account_id, decisions.get(t.id)!.matched]),
+            ),
+          ),
         );
         const selectedKeys = new Set<string>();
         for (const t of selected) {
@@ -1414,6 +1673,13 @@ export class BankingStore {
                 p.fingerprint === t.fingerprint &&
                 p.bank_reference !== t.bank_reference,
             ) ||
+              elsewhere.has(
+                movementKey(
+                  t.bank_account_id,
+                  day(t.booking_date),
+                  Number(t.amount),
+                ),
+              ) ||
               (await this.overlap(
                 tx,
                 auth,
@@ -1469,8 +1735,23 @@ export class BankingStore {
             s.sha256,
           );
         await this.authorize(auth, true, tx, access);
+        const undecided =
+          automatic &&
+          (await this.undecided(
+            tx,
+            auth,
+            id,
+            rows.filter(
+              (t) =>
+                t.status === 'review' &&
+                t.review_reason !== 'bank_transaction_removed' &&
+                !decisions.get(t.id)!.duplicate,
+            ),
+          ));
         await tx.execute(
-          sql`UPDATE bank_sync_runs SET status='committed',version=version+1,commit_hash=${hash},committed_at=now() WHERE tenant_id=${auth.tenantId} AND id=${id}`,
+          undecided
+            ? sql`UPDATE bank_sync_runs SET version=version+1 WHERE tenant_id=${auth.tenantId} AND id=${id}`
+            : sql`UPDATE bank_sync_runs SET status='committed',version=version+1,commit_hash=${hash},committed_at=now() WHERE tenant_id=${auth.tenantId} AND id=${id}`,
         );
         await writeAudit(tx, {
           actor: auth.email,

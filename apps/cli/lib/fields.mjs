@@ -18,6 +18,11 @@ export function integerFlag(value, name) {
   return Number(value);
 }
 
+export function decimalFlag(value, name) {
+  if (!/^-?\d+(?:\.\d{1,2})?$/.test(value)) throw new UsageError(`--${name} erwartet einen Betrag in EUR mit Punkt, höchstens zwei Nachkommastellen`);
+  return Number(value);
+}
+
 export const LIST_FLAGS = ['page', 'limit', 'sort', 'order', 'search', 'filters'];
 export function listQuery(args) {
   return {

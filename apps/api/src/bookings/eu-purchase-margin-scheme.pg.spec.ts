@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import request from 'supertest';
 
+import { LegalFormsService } from '../legal-forms/legal-forms.service';
 import { DatabaseService } from '../database/database.service';
 import { loadMigrationLineages } from '../database/migration-lineage';
 import { DocumentsService } from '../documents/documents.service';
@@ -24,8 +25,8 @@ import { UstvaController } from '../ustva/ustva.controller';
 import { UstvaService } from '../ustva/ustva.service';
 import { BookingsController } from './bookings.controller';
 import { BookingsService } from './bookings.service';
+import { devTestDatabaseUrl } from '../database/testing/dev-database';
 
-const TARGET = 'postgres://postgres@127.0.0.1:55436/vibeaccounting_dev';
 const PDF = Buffer.from(
   '%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 10 10]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n',
 );
@@ -50,12 +51,11 @@ describe('EU purchase under the margin scheme on PostgreSQL', () => {
       .set('Authorization', 'Bearer ' + token);
 
   beforeAll(async () => {
-    if (process.env.VA_ISO_DB !== TARGET)
-      throw new Error('unsafe_test_database');
-    admin = new DatabaseService(TARGET);
+    const target = devTestDatabaseUrl();
+    admin = new DatabaseService(target);
     await admin.check();
     await admin.pool.query(`CREATE SCHEMA "${schema}"`);
-    const url = new URL(TARGET);
+    const url = new URL(target);
     url.searchParams.set('options', `-c search_path=${schema}`);
     db = new DatabaseService(url.toString());
     // The production fresh lineage: baseline plus every journal entry after
@@ -86,7 +86,7 @@ describe('EU purchase under the margin scheme on PostgreSQL', () => {
       [userId, tenantId, email],
     );
     for (const [number, name] of [
-      ['6260', 'Sofortabschreibung geringwertiger Wirtschaftsgüter'],
+      ['6260', 'Sofortabschreibungen geringwertiger Wirtschaftsgüter'],
       ['3300', 'Verbindlichkeiten aus Lieferungen und Leistungen'],
       ['1800', 'Bank'],
     ]) {
@@ -123,7 +123,11 @@ describe('EU purchase under the margin scheme on PostgreSQL', () => {
     const module = await Test.createTestingModule({
       controllers: [BookingsController, UstvaController],
       providers: [
-        { provide: BookingsService, useValue: new BookingsService(db) },
+        {
+          provide: BookingsService,
+          useValue: new BookingsService(db, new LegalFormsService(db)),
+        },
+        { provide: LegalFormsService, useValue: new LegalFormsService(db) },
         { provide: UstvaService, useValue: new UstvaService(db) },
         { provide: AuthService, useValue: authService },
         AuthRateLimiter,

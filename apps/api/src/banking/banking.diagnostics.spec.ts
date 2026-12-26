@@ -1,6 +1,6 @@
 import { HttpException, Logger, type ArgumentsHost } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import type { AuthContext } from '../auth/auth.types';
 import { redactValue } from '../common/log-redaction';
 import { BankingErrorFilter } from './banking.http';
@@ -23,6 +23,8 @@ import {
   sanitizedError,
   type FintsDiagnosticReason,
 } from './fints/errors';
+import { credentialKey, sealCredentials } from './banking.credentials';
+import { fintsProvider } from './banking.providers';
 import type { InvoicesService } from '../invoices/invoices.service';
 
 const sensitive = 'SYNTHETIC-SECRET-NOT-A-REAL-CREDENTIAL';
@@ -72,6 +74,9 @@ describe('Banking diagnostic logging boundaries', () => {
         .fn()
         .mockResolvedValue('https://bank.invalid/fints'),
     };
+    const secret = randomBytes(32).toString('base64');
+    const key = credentialKey(secret);
+    if (!key.ok) throw new Error('fixture key rejected');
     const store = {
       authorize,
       connection: jest.fn().mockResolvedValue({
@@ -79,14 +84,25 @@ describe('Banking diagnostic logging boundaries', () => {
         status: 'draft',
         bank_id: '10010010',
         bank_url: 'https://bank.invalid/fints',
-        user_id: sensitive,
+        user_id: null,
       }),
+      sealedCredentials: jest.fn().mockResolvedValue(
+        sealCredentials(key, auth.tenantId, connectionId, {
+          user_id: sensitive,
+          pin: sensitive,
+        }),
+      ),
       links: jest.fn().mockResolvedValue([]),
+      knownIbans: jest.fn().mockResolvedValue([]),
     } as unknown as BankingStore;
+    const config = new ConfigService({
+      FINTS_PRODUCT_ID: 'SYNTHETICOFFLINEONLY',
+      FINTS_CREDENTIALS_KEY: secret,
+    });
     service = new BankingService(
       store,
-      new ConfigService({ FINTS_PRODUCT_ID: 'SYNTHETICOFFLINEONLY' }),
-      adapter,
+      config,
+      [fintsProvider(config, adapter)],
       {} as unknown as InvoicesService,
     );
   });
@@ -103,10 +119,7 @@ describe('Banking diagnostic logging boundaries', () => {
     throw new Error('Offline operation did not settle');
   }
   async function start() {
-    return service.start(auth, connectionId, {
-      action: 'connect',
-      pin: sensitive,
-    });
+    return service.start(auth, connectionId, { action: 'connect' });
   }
   function assertNoSensitiveLogs() {
     const output = JSON.stringify([warning.mock.calls, info.mock.calls]);

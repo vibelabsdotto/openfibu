@@ -41,7 +41,7 @@ export function scalePng(
   return { kind: 'too_large' };
 }
 
-type Rgba = { width: number; height: number; data: Buffer };
+export type Rgba = { width: number; height: number; data: Buffer };
 
 /** Full-size pixels live only inside this call, so they can be freed before
  * the encoding passes start. */
@@ -71,7 +71,7 @@ function decodeScaled(
 }
 
 /** Area-average downscale with premultiplied alpha (no dark fringes). */
-function resize(src: Rgba, w: number, h: number): Rgba {
+export function resize(src: Rgba, w: number, h: number): Rgba {
   const { width: sw, height: sh, data } = src;
   const out = Buffer.alloc(w * h * 4);
   const fx = sw / w;

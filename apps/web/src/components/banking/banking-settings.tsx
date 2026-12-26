@@ -45,6 +45,9 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { toast } from "@/components/ui/toast"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { bankConnectionsQuery } from "@/lib/queries"
+import { queryOptions } from "@/lib/resources"
 import { useSession } from "@/lib/use-session"
 import {
   bankingConfigurationDetail,
@@ -53,8 +56,6 @@ import {
   bankingInvalidationEvent,
   bankingRequest,
   currentBankingOwner,
-  endpointHost,
-  loadBankConnections,
   type BankConnection,
   type BankingOwner,
   type BankingStatus,
@@ -63,6 +64,7 @@ import { EMPTY, formatAmount, formatDateTime } from "@/lib/format"
 import { BankCredentialsDialog, type CredentialAction } from "./bank-credentials-dialog"
 import { BankingOperationDialog } from "./banking-operation-dialog"
 import { NewBankConnection } from "./new-bank-connection"
+import { SetupGuideLink } from "@/components/setup-guide-link"
 import { useBankingAccess } from "./use-banking-access"
 
 type ManageAction = "rename" | "reset" | "disconnect"
@@ -81,7 +83,7 @@ function accounts(count: number) {
 }
 
 /**
- * Bankzugänge (FinTS) als Tab unter Umsätze. Ohne `userId` liest die
+ * Bankzugänge als Tab unter Umsätze. Ohne `userId` liest die
  * Komponente den angemeldeten Benutzer selbst; jede Aktion prüft die Sitzung
  * danach weiterhin frisch gegen den Server.
  */
@@ -161,14 +163,16 @@ function BankingSettingsContent({ userId }: { userId: string }) {
 }
 
 function OwnerBankSettings({ userId, owner, status }: { userId: string; owner: BankingOwner; status: BankingStatus }) {
-  const [connections, setConnections] = useState<BankConnection[] | null>(null)
-  const [revision, setRevision] = useState(0)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-  const [createConfirmed, setCreateConfirmed] = useState("")
+  const client = useQueryClient()
+  const query = bankConnectionsQuery(owner)
+  const saved = useQuery({ ...queryOptions(query), enabled: !import.meta.env.SSR })
+  const connections = saved.data ?? null
+  // The list stays in view while it is read again; changes wait for the confirmed state.
+  const loading = saved.isFetching
+  const error = saved.error ? bankingError(saved.error) : null
   const [done, setDone] = useState<BankConnection | null>(null)
   function update(saved: BankConnection) {
-    setConnections((old) => [saved, ...(old ?? []).filter((item) => item.id !== saved.id)])
+    client.setQueryData<BankConnection[]>(query.queryKey, (old) => [saved, ...(old ?? []).filter((item) => item.id !== saved.id)])
   }
   const [create, setCreate] = useState(false)
   const [operation, setOperation] = useState<BankConnection | null>(null)
@@ -178,11 +182,8 @@ function OwnerBankSettings({ userId, owner, status }: { userId: string; owner: B
   const opener = useRef<HTMLElement | null>(null)
   const refocus = useRef(false)
   useEffect(() => {
-    const controller = new AbortController()
     const invalidate = () => {
-      controller.abort()
       setDone(null)
-      setConnections(null)
       setCreate(false)
       setOperation(null)
       setManage(null)
@@ -190,46 +191,23 @@ function OwnerBankSettings({ userId, owner, status }: { userId: string; owner: B
       setInvalidated(true)
     }
     window.addEventListener(bankingInvalidationEvent, invalidate)
-    async function load() {
-      setLoading(true)
-      try {
-        // Read only: each page settles with an owner check dispatched right after it.
-        const data = await loadBankConnections(controller.signal, () =>
-          currentBankingOwner(userId, owner, controller.signal),
-        )
-        controller.signal.throwIfAborted()
-        setConnections(data)
-        setError(null)
-      } catch (cause) {
-        if (!controller.signal.aborted) setError(bankingError(cause))
-      } finally {
-        if (!controller.signal.aborted) {
-          setLoading(false)
-          // The opener can be disabled while the list reloads; return focus once it is usable again.
-          if (refocus.current) {
-            refocus.current = false
-            requestAnimationFrame(() => {
-              if (document.activeElement === document.body || document.activeElement?.id === "bank-connections")
-                focusOpener()
-            })
-          }
-        }
-      }
-    }
-    void load()
-    return () => {
-      controller.abort()
-      window.removeEventListener(bankingInvalidationEvent, invalidate)
-    }
-  }, [userId, owner, revision])
+    return () => window.removeEventListener(bankingInvalidationEvent, invalidate)
+  }, [])
   function focusOpener() {
     const current = opener.current
     const target =
       current?.isConnected && !current.matches(":disabled") ? current : document.getElementById("bank-connections")
     target?.focus()
   }
+  useEffect(() => {
+    // The opener can be disabled while the list reloads; return focus once it is usable again.
+    if (loading || !refocus.current) return
+    refocus.current = false
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body || document.activeElement?.id === "bank-connections") focusOpener()
+    })
+  }, [loading])
   function close() {
-    setCreateConfirmed("")
     setCreate(false)
     setOperation(null)
     setManage(null)
@@ -239,6 +217,9 @@ function OwnerBankSettings({ userId, owner, status }: { userId: string; owner: B
   }
   if (invalidated) return null
   const locked = loading || !!error
+  // Without a server key no access data can be stored, so no bank can be connected.
+  const ready = status.configured && status.credential_storage.available
+  const reason = status.reason ?? status.credential_storage.reason
   return (
     <>
       {done && (
@@ -255,14 +236,14 @@ function OwnerBankSettings({ userId, owner, status }: { userId: string; owner: B
           <CardFooter>
             <Button
               nativeButton={false}
-              render={<Link href={`/transactions?tab=import&connection=${encodeURIComponent(done.id)}`} />}
+              render={<Link href="/transactions?tab=import" />}
             >
-              Umsätze abrufen
+              Weiter zu den Umsätzen
             </Button>
           </CardFooter>
         </Card>
       )}
-      {!status.configured && <NotConfigured reason={status.reason} />}
+      {!ready && <NotConfigured reason={reason} />}
       <section aria-labelledby="bank-connections" className="flex min-w-0 flex-col gap-4">
         <header className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="flex min-w-0 flex-col gap-1">
@@ -270,7 +251,7 @@ function OwnerBankSettings({ userId, owner, status }: { userId: string; owner: B
               Bankzugänge
             </h2>
             <p className="text-sm text-muted-foreground">
-              Per FinTS kannst du Konten verbinden und gebuchte Umsätze abrufen.
+              Alle Konten dieser Banken ruft OpenFibu gemeinsam ab.
             </p>
           </div>
           <div className="flex shrink-0 flex-wrap gap-2">
@@ -282,7 +263,7 @@ function OwnerBankSettings({ userId, owner, status }: { userId: string; owner: B
                     size="icon"
                     aria-label="Neu laden"
                     disabled={loading}
-                    onClick={() => setRevision((value) => value + 1)}
+                    onClick={() => void saved.refetch()}
                   />
                 }
               >
@@ -292,7 +273,7 @@ function OwnerBankSettings({ userId, owner, status }: { userId: string; owner: B
             </Tooltip>
             <Button
               className="h-auto whitespace-normal"
-              disabled={!status.configured || loading}
+              disabled={!ready || loading}
               onClick={(event) => {
                 opener.current = event.currentTarget
                 setDone(null)
@@ -300,7 +281,7 @@ function OwnerBankSettings({ userId, owner, status }: { userId: string; owner: B
               }}
             >
               <PlusIcon data-icon="inline-start" />
-              Bank hinzufügen
+              Bank verbinden
             </Button>
           </div>
         </header>
@@ -323,8 +304,7 @@ function OwnerBankSettings({ userId, owner, status }: { userId: string; owner: B
               </EmptyMedia>
               <EmptyTitle>Noch keine Bank verbunden</EmptyTitle>
               <EmptyDescription>
-                Verbinde dein Geschäftskonto, um Umsätze direkt von der Bank abzurufen. Du brauchst Bankleitzahl,
-                FinTS-Adresse und deine Onlinebanking-Kennung.
+                Verbinde dein Geschäftskonto, dann holt OpenFibu die Umsätze direkt von der Bank.
               </EmptyDescription>
             </EmptyHeader>
           </Empty>
@@ -333,12 +313,12 @@ function OwnerBankSettings({ userId, owner, status }: { userId: string; owner: B
             <BankConnectionCard
               key={connection.id}
               connection={connection}
-              configured={status.configured}
+              configured={ready}
               locked={locked}
-              credentialStorage={status.credential_storage?.available === true}
               onCheck={(trigger) => {
                 opener.current = trigger
-                setOperation(connection)
+                if (connection.credentials?.stored) setOperation(connection)
+                else setCredentials({ connection, action: "store" })
               }}
               onCredentials={(trigger, action) => {
                 opener.current = trigger
@@ -352,8 +332,9 @@ function OwnerBankSettings({ userId, owner, status }: { userId: string; owner: B
           ))
         )}
       </section>
-      {create && status.configured && (
+      {create && ready && (
         <NewBankConnection
+          banks={status.banks}
           connections={connections ?? []}
           userId={userId}
           owner={owner}
@@ -361,22 +342,22 @@ function OwnerBankSettings({ userId, owner, status }: { userId: string; owner: B
           onCreated={(saved) => {
             setCreate(false)
             setOperation(saved)
-            setCreateConfirmed(saved.id)
             update(saved)
           }}
         />
       )}
-      {operation && status.configured && (
+      {operation && ready && (
         <BankingOperationDialog
           key={operation.id}
           userId={userId}
           owner={owner}
           connection={operation}
-          confirmedHost={operation.status === "draft" && createConfirmed === operation.id}
-          action="connect"
           onClose={close}
-          onSuccess={({ connection }) => {
-            if (!connection) return
+          onCredentials={() => {
+            setOperation(null)
+            setCredentials({ connection: operation, action: "store" })
+          }}
+          onSuccess={(connection) => {
             update(connection)
             close()
             setDone(connection)
@@ -389,14 +370,17 @@ function OwnerBankSettings({ userId, owner, status }: { userId: string; owner: B
           userId={userId}
           owner={owner}
           connection={credentials.connection}
+          fields={status.banks.find((bank) => bank.id === credentials.connection.bank)?.credentials ?? []}
           action={credentials.action}
           onClose={close}
           onSaved={(saved) => {
             update(saved)
             const action = credentials.action
             close()
+            // The accounts of a bank that never finished connecting are still to be chosen.
+            if (action === "store" && saved.status !== "connected") return setOperation(saved)
             toast.add({
-              title: action === "delete" ? "Zugangsdaten gelöscht" : "Zugangsdaten verschlüsselt hinterlegt",
+              title: action === "delete" ? "Zugangsdaten gelöscht" : "Zugangsdaten gespeichert",
               type: "success",
               timeout: 5000,
             })
@@ -433,7 +417,6 @@ function BankConnectionCard({
   connection,
   configured,
   locked,
-  credentialStorage,
   onCheck,
   onManage,
   onCredentials,
@@ -441,14 +424,12 @@ function BankConnectionCard({
   connection: BankConnection
   configured: boolean
   locked: boolean
-  credentialStorage: boolean
   onCheck: (trigger: HTMLElement) => void
   onManage: (trigger: HTMLElement, action: ManageAction) => void
   onCredentials: (trigger: HTMLElement, action: CredentialAction) => void
 }) {
   const trigger = useRef<HTMLButtonElement>(null)
   const handoff = useRef(false)
-  const host = endpointHost(connection.bank_url)
   const active = connection.status !== "disconnected"
   function launch(action: (opener: HTMLElement) => void) {
     if (!trigger.current) return
@@ -456,16 +437,12 @@ function BankConnectionCard({
     action(trigger.current)
   }
   const details: { label: string; value: string }[] = [
-    { label: "Bankleitzahl", value: connection.bank_id },
-    { label: "FinTS-Server", value: host ?? "Nicht mehr hinterlegt" },
-    ...(connection.user_id_hint ? [{ label: "Kennung", value: connection.user_id_hint }] : []),
     { label: "Letzter Abruf", value: date(connection.last_sync_at) ?? "Noch keiner" },
-    // Gespeichert ist nur die Verfahrens-ID, kein Name. Eine nackte Nummer hilft niemandem.
-    ...(active && connection.selected_tan_method_id === null
-      ? [{ label: "TAN-Verfahren", value: "Noch nicht gewählt" }]
+    ...(connection.selected_tan_media_name
+      ? [{ label: "Gerät für die Freigabe", value: connection.selected_tan_media_name }]
       : []),
-    ...(connection.selected_tan_media_name ? [{ label: "TAN-Medium", value: connection.selected_tan_media_name }] : []),
   ]
+  const chosenTan = connection.selected_tan_method_id !== null || !!connection.selected_tan_media_name
   return (
     <Card className="min-w-0">
       <CardHeader>
@@ -506,13 +483,15 @@ function BankConnectionCard({
                   {connection.status === "connected" && (
                     <DropdownMenuItem disabled={!configured || locked} onClick={() => launch(onCheck)}>
                       <KeyRoundIcon />
-                      Verbindung und Konten mit neuer PIN prüfen
+                      Konten neu auswählen
                     </DropdownMenuItem>
                   )}
-                  <DropdownMenuItem disabled={locked} onClick={() => launch((opener) => onManage(opener, "reset"))}>
-                    <RotateCcwIcon />
-                    TAN-Auswahl zurücksetzen
-                  </DropdownMenuItem>
+                  {chosenTan && (
+                    <DropdownMenuItem disabled={locked} onClick={() => launch((opener) => onManage(opener, "reset"))}>
+                      <RotateCcwIcon />
+                      TAN-Auswahl zurücksetzen
+                    </DropdownMenuItem>
+                  )}
                   <DropdownMenuItem disabled={locked} onClick={() => launch((opener) => onManage(opener, "rename"))}>
                     <PencilIcon />
                     Umbenennen
@@ -546,7 +525,7 @@ function BankConnectionCard({
         {active && (
           <BankCredentialsSection
             connection={connection}
-            available={credentialStorage}
+            available={configured}
             locked={locked}
             onCredentials={onCredentials}
           />
@@ -555,8 +534,7 @@ function BankConnectionCard({
           <Alert role="status">
             <AlertTitle>Zugang getrennt, Daten erhalten</AlertTitle>
             <AlertDescription>
-              Konten und importierte Umsätze bleiben. Für neue Abrufe legst du einen neuen Bankzugang an und ordnest die
-              Konten dort wieder zu.
+              Konten und Umsätze bleiben. Für neue Umsätze verbindest du die Bank wieder.
             </AlertDescription>
           </Alert>
         )}
@@ -628,8 +606,8 @@ function BankConnectionCard({
       </CardContent>
       {connection.status === "connected" ? (
         <CardFooter className="flex flex-wrap gap-2">
-          <Link href="/transactions?tab=import" className={cn(buttonVariants(), "h-auto min-h-8 whitespace-normal")}>
-            Umsätze abrufen
+          <Link href="/transactions?tab=import" className={cn(buttonVariants({ variant: "outline" }), "h-auto min-h-8 whitespace-normal")}>
+            Zu den Umsätzen
           </Link>
         </CardFooter>
       ) : (
@@ -641,7 +619,7 @@ function BankConnectionCard({
               onClick={(event) => onCheck(event.currentTarget)}
             >
               <KeyRoundIcon data-icon="inline-start" />
-              Einrichtung mit neuer PIN fortsetzen
+              Verbindung fertigstellen
             </Button>
           </CardFooter>
         )
@@ -664,19 +642,19 @@ function BankCredentialsSection({
   const stored = !!connection.credentials?.stored
   return (
     <section
-      aria-label={`FinTS-Zugangsdaten für ${connection.name}`}
+      aria-label={`Zugangsdaten für ${connection.name}`}
       className="flex min-w-0 flex-col gap-3 rounded-lg border p-3"
     >
       <div className="flex min-w-0 items-start gap-3">
         <LockKeyholeIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
         <div className="flex min-w-0 flex-col gap-1">
-          <h3 className="text-sm font-medium">Zugangsdaten für Agent-Abrufe</h3>
+          <h3 className="text-sm font-medium">Zugangsdaten</h3>
           <p className="text-sm text-muted-foreground">
             {stored
-              ? `Anmeldename und PIN sind verschlüsselt hinterlegt (seit ${date(connection.credentials?.updated_at) ?? "unbekannt"}). Ein Agent startet den Abruf mit openfibu bank sync; die Freigabe bestätigst du in deiner Banking-App.`
+              ? `Verschlüsselt gespeichert seit ${date(connection.credentials?.updated_at) ?? "unbekannt"}.`
               : available
-                ? "Nicht hinterlegt. Ohne Zugangsdaten kann nur die Web-App mit PIN-Eingabe abrufen."
-                : "Auf diesem Server ist kein Schlüssel für Bankzugangsdaten eingerichtet (FINTS_CREDENTIALS_KEY)."}
+                ? "Fehlen. Ohne sie kann OpenFibu keine Umsätze abrufen."
+                : "Auf diesem Server lassen sich gerade keine Zugangsdaten speichern."}
           </p>
         </div>
       </div>
@@ -689,7 +667,7 @@ function BankCredentialsSection({
           onClick={(event) => onCredentials(event.currentTarget, "store")}
         >
           <KeyRoundIcon data-icon="inline-start" />
-          {stored ? "Zugangsdaten ersetzen" : "Zugangsdaten hinterlegen"}
+          {stored ? "Zugangsdaten ersetzen" : "Zugangsdaten eintragen"}
         </Button>
         {stored && (
           <Button
@@ -783,7 +761,7 @@ function ManageBankConnection({
       ? {
           title: "Bankzugang trennen?",
           description:
-            "Login-Kennung und TAN-Auswahl werden gelöscht. Konten, importierte Umsätze und Originale bleiben erhalten. Für neue Abrufe legst du danach einen neuen Bankzugang an.",
+            "Die Zugangsdaten werden gelöscht. Konten, Umsätze und Originale bleiben. Für neue Umsätze verbindest du die Bank später wieder.",
           confirm: "Verbindung endgültig trennen",
         }
       : target.action === "reset"
@@ -795,7 +773,7 @@ function ManageBankConnection({
           }
         : {
             title: "Bankzugang umbenennen",
-            description: "Bankadresse und Login-Kennung bleiben unverändert.",
+            description: "Der Name steht nur in OpenFibu. Am Zugang ändert sich nichts.",
             confirm: "Namen speichern",
           }
   return (
@@ -857,6 +835,7 @@ function NotConfigured({ reason }: { reason: string | null }) {
     <Alert role="status">
       <AlertTitle>{bankingConfigurationMessage(reason)}</AlertTitle>
       <AlertDescription>
+        <p><SetupGuideLink />. Kontoauszüge kannst du auch ohne Bankabruf als Datei hochladen.</p>
         <p>Bestehende Bankzugänge kannst du weiter umbenennen, zurücksetzen oder trennen.</p>
         {detail && (
           <Collapsible>

@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import Link from "@/lib/navigation"
+import { quiet } from "@/lib/resources"
 import { usePathname } from "@/lib/navigation"
 import { useQueryClient } from "@tanstack/react-query"
 import { useRouter } from "@tanstack/react-router"
@@ -11,13 +12,18 @@ import {
   ChartNoAxesCombinedIcon,
   ContactRoundIcon,
   FileTextIcon,
+  HeartHandshakeIcon,
+  LandmarkIcon,
+  LayersIcon,
   LayoutDashboardIcon,
   ReceiptTextIcon,
   SettingsIcon,
+  UsersIcon,
 } from "lucide-react"
 import { LegalLinks } from "@/components/legal-links"
 import { NavUser } from "@/components/nav-user"
 import { OpenFibuLogo } from "@/components/openfibu-logo"
+import { useCompanyForm } from "@/lib/company-form"
 import type { SessionUser } from "@/lib/server-auth"
 import { Kbd } from "@/components/ui/kbd"
 import {
@@ -56,32 +62,55 @@ function useIsApplePlatform() {
   )
 }
 
-/** Loads the code of the main pages once the open page has its data, so a click only waits for data. */
-function useIdlePages() {
+/**
+ * Gets the main pages ready, code and data, one after another while nothing
+ * else loads. A write makes some of the data outdated: once a series of
+ * writes is over it is read again, a single time. A hidden tab reads nothing.
+ */
+const seriesEnds = 5000
+function useIdlePages(hrefs: string) {
   const router = useRouter()
   const queryClient = useQueryClient()
   React.useEffect(() => {
-    const pages = navigation.map((item) => router.routesByPath[item.href])
-    let stopped = false
-    const next = async () => {
-      while (!stopped && pages.length) {
-        await new Promise((resolve) => setTimeout(resolve, 100))
-        // A chunk that fails here is requested again by the click.
-        if (!queryClient.isFetching()) await router.loadRouteChunk(pages.shift()!)?.catch(() => undefined)
-      }
+    let waiting: string[] = []
+    let timer: ReturnType<typeof setTimeout>
+    let round = 0
+    const step = async (mine: number) => {
+      // What fails here is requested again by the click.
+      if (quiet(queryClient)) await router.preloadRoute({ to: waiting.shift() as "/" }).catch(() => undefined)
+      if (mine === round && waiting.length) timer = setTimeout(step, 100, mine)
     }
-    if (document.readyState === "complete") void next()
-    else window.addEventListener("load", next, { once: true })
+    const start = (delay: number) => {
+      clearTimeout(timer)
+      waiting = hrefs.split(" ")
+      timer = setTimeout(step, delay, ++round)
+    }
+    const first = () => start(100)
+    const again = () => start(seriesEnds)
+    if (document.readyState === "complete") first()
+    else window.addEventListener("load", first, { once: true })
+    window.addEventListener("openfibu:change", again)
     return () => {
-      stopped = true
-      window.removeEventListener("load", next)
+      round = -1
+      clearTimeout(timer)
+      window.removeEventListener("load", first)
+      window.removeEventListener("openfibu:change", again)
     }
-  }, [router, queryClient])
+  }, [router, queryClient, hrefs])
 }
 
 export function AppSidebar({ user, ...props }: React.ComponentProps<typeof Sidebar> & { user: SessionUser }) {
   const pathname = usePathname()
-  useIdlePages()
+  const company = useCompanyForm(user.id)
+  const items = [
+    ...navigation,
+    ...(company?.charitable ? [{ href: "/nonprofit", label: "Gemeinnützigkeit", icon: HeartHandshakeIcon }] : []),
+    ...(company?.spheres && !company.charitable ? [{ href: "/nonprofit", label: "Bereiche", icon: LayersIcon }] : []),
+    ...(company?.donations ? [{ href: "/nonprofit", label: "Spenden", icon: HeartHandshakeIcon }] : []),
+    ...(company?.memberRole ? [{ href: "/members", label: company.memberRole.label_plural, icon: UsersIcon }] : []),
+    ...(company?.publicBody ? [{ href: "/public-business", label: "Betrieb", icon: LandmarkIcon }] : []),
+  ]
+  useIdlePages([...new Set(items.map((item) => item.href)), "/settings/company"].join(" "))
   const { state, isMobile, openMobile, setOpenMobile } = useSidebar()
   const apple = useIsApplePlatform()
   const collapsed = !isMobile && state === "collapsed"
@@ -134,7 +163,7 @@ export function AppSidebar({ user, ...props }: React.ComponentProps<typeof Sideb
           <SidebarGroup>
             <SidebarGroupContent>
               <SidebarMenu>
-                {navigation.map((item) => (
+                {items.map((item) => (
                   <SidebarMenuItem key={item.href}>
                     <SidebarMenuButton
                       isActive={isActive(item.href)}

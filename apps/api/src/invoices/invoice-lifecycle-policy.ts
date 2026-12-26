@@ -4,9 +4,10 @@ import {
   assertPdfScope,
   berlinDate,
   EU_REVERSE_CHARGE,
-  SMALL_INVOICE_GROSS,
   allowsMissingBuyer,
-  verifiedInvoicePdf,
+  isDomesticSmallBusinessSupply,
+  pdfTransitionApplies,
+  assertIssuedPdf,
   type PdfInvoiceSource,
 } from './pdf-invoice-policy';
 import { isDate } from './required-fields/errors';
@@ -69,7 +70,9 @@ export function assertCompletedPdfScope(
     source.pdf_business_case !== 'domestic-standard' ||
     source.pdf_recipient_consent !== true ||
     source.seller_snapshot.country !== 'DE' ||
-    (source.buyer_snapshot.country !== 'DE' && !allowsMissingBuyer(source)) ||
+    (source.buyer_snapshot.country !== 'DE' &&
+      !allowsMissingBuyer(source) &&
+      !isDomesticSmallBusinessSupply(source)) ||
     [source.seller_snapshot.currency, source.buyer_snapshot.currency].some(
       (c) => c !== undefined && c !== 'EUR',
     ) ||
@@ -80,7 +83,7 @@ export function assertCompletedPdfScope(
   )
     throw new BadRequestException({ error: 'unsupported_pdf_business_case' });
   if (
-    Number(source.gross_total) > SMALL_INVOICE_GROSS &&
+    pdfTransitionApplies(source) &&
     (source.issue_date < '2025-01-01' ||
       source.issue_date > '2026-12-31' ||
       items.some(
@@ -105,8 +108,8 @@ export function assertCompletedOriginal(
     assertInvoiceOriginal(source);
     return;
   }
-  verifiedInvoicePdf(source);
+  assertIssuedPdf(source);
   assertCompletedPdfScope(source, items, false);
-  if (source.finalized_xml !== null || source.xml_sha256 !== null)
+  if (source.xml_sha256 !== null)
     throw new ConflictException({ error: 'invoice_original_corrupt' });
 }

@@ -18,7 +18,7 @@ import type {
 } from "@/lib/invoices";
 
 /** A document-only copy. Editing the address never updates the contact. */
-function contactRecipient(
+export function contactRecipient(
   contact: InvoiceContact | undefined,
 ): InvoiceRecipient {
   const address =
@@ -41,6 +41,7 @@ export function InvoiceRecipientFields({
   issues,
   disabled,
   loading,
+  homeCountry,
 }: {
   form: DraftForm;
   onChange: (form: DraftForm) => void;
@@ -48,16 +49,21 @@ export function InvoiceRecipientFields({
   issues: FieldIssue[];
   disabled: boolean;
   loading: boolean;
+  /** Country of the own company, preset for an address typed in directly. */
+  homeCountry: string;
 }) {
   const selected = contacts.find((contact) => contact.id === form.contact_id);
   const recipient = form.recipient ?? contactRecipient(selected);
   const addressDisabled = disabled;
   const totals = previewTotals(form.items, form.document_settings);
   const smallInvoice = (form.document_settings.currency ?? "EUR") === "EUR"
-    && (form.document_settings.tax_regime ?? "domestic") === "domestic"
+    && ["domestic", "small_business"].includes(form.document_settings.tax_regime ?? "domestic")
     && totals !== null && totals.gross <= BigInt(250) * BigInt(10000);
   function update(key: keyof InvoiceRecipient, value: string) {
-    onChange({ ...form, recipient: { ...recipient, [key]: value } });
+    const started = form.recipient || selected
+      ? recipient
+      : { ...recipient, country: recipient.country || homeCountry };
+    onChange({ ...form, recipient: { ...started, [key]: value } });
   }
   return (
     <FieldSet disabled={disabled} className="@container/recipient min-w-0">
@@ -68,7 +74,12 @@ export function InvoiceRecipientFields({
         contacts={contacts}
         value={form.contact_id}
         onValue={(contact_id) =>
-          onChange({ ...form, contact_id, recipient: contact_id ? null : { ...recipient } })
+          onChange({
+            ...form,
+            contact_id,
+            recipient: contact_id ? null : { ...recipient },
+            document_settings: { ...form.document_settings, place_of_supply: undefined },
+          })
         }
         issues={issues}
         disabled={disabled || loading}
