@@ -85,7 +85,6 @@ const messages: Record<string, string> = {
   invalid_shareholder_clearing: "Die Gesellschafter-Verrechnung braucht eine manuelle EUR-Buchung im SKR04 ohne Umsatzsteuer: zwischen zwei Gesellschafterkonten (3510 bis 3518, 1307 bis 1309) oder zwischen einem davon und 3300 oder einem Kreditor. Bankzahlungen sind reine Zahlungen.",
   invalid_rounding_difference: "Eine Rundungsdifferenz ist höchstens 5,00 € groß und bucht 6300 oder 4830 gegen ein Bestandskonto, ohne Umsatzsteuer. Bank und Kasse sind ausgeschlossen, dort gilt der Kontoauszug.",
   rounding_difference_reversal_reference_required: "Eine negative Rundungsdifferenz braucht den belegten Stornobezug. Ein Nullbetrag ist keine Differenz.",
-  fraction_of_cent: "Der Betrag hat mehr als zwei Nachkommastellen. Stelle die Entwürfe auf ganze Cent.",
   shareholder_clearing_reversal_reference_required: "Eine negative Gesellschafter-Verrechnung braucht den belegten Stornobezug. Ein Nullbetrag ist keine Verrechnung.",
   invalid_other_non_exchange: "Ein sonstiger nicht steuerbarer Vorgang braucht eine manuelle EUR-Buchung im SKR04: Bank, Geldtransit, Verrechnung oder Personenkonto an 4830, 4835, 4837, 4839 oder 4970, beziehungsweise 6300 an eines dieser Konten, ohne Umsatzsteuer. Umsatzerlöskonten sind ausgeschlossen.",
   other_non_exchange_reason_required: "Bitte begründen, warum kein Leistungsaustausch vorliegt (mindestens 10 Zeichen), etwa Testüberweisung zur Kontoprüfung.",

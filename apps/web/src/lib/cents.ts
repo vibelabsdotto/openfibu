@@ -1,4 +1,5 @@
 import type { BookkeepingAccount } from "@/lib/bookkeeping-api"
+import { formatMinor } from "@/lib/format"
 
 /** `GET /v1/bookings/whole-cents`: drafts with fractions of a cent and what they become. Amounts in minor units. */
 export type WholeCentsPreview = {
@@ -24,4 +25,6 @@ export type RoundingDifference = {
 
 const plain = new Intl.NumberFormat("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 4 })
 /** Shows the fraction of a cent, which every other view rounds away. */
-export const formatExact = (minor: number) => `${plain.format(minor / 10000)} €`
+export const formatExact = (minor: number) => `${plain.format(minor / 10000)} €`.replace("-", "\u2212")
+/** Usual two decimals; the fraction shows where one is left. */
+export const exactMoney = (minor: number, currency: string) => currency === "EUR" && minor % 100 !== 0 ? formatExact(minor) : formatMinor(minor, currency)

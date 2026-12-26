@@ -17,6 +17,7 @@ import { toast } from "@/components/ui/toast"
 import { BookkeepingApiError, bookkeepingError, currentBookkeepingOwner, type BookkeepingOwner } from "@/lib/bookkeeping-api"
 import { clearLock, commitLock, confirmLock, lockPreview, pendingLock, persistLock, type LockIntent, type LockPreview, type LockResult } from "@/lib/period-lock"
 import { isPeriodValue } from "@/lib/periods"
+import { exactMoney } from "@/lib/cents"
 import { formatMinor } from "@/lib/format"
 import type { PeriodEvent } from "@/lib/periods"
 import { RoundingDifferenceDrawer, WholeCentsDrawer } from "./cents-drawer"
@@ -129,13 +130,13 @@ export function PeriodLockDialog({ owner, period, opener, onClosed, onSaved, his
             {preview && (preview.blocking_issues.length ? <Badge variant="destructive">{preview.blocking_issues.length} Blocker</Badge> : <Badge variant="secondary">Bereit zum Sperren</Badge>)}
           </div>
           <dl className="grid grid-cols-2 gap-4 rounded-xl border p-4 text-sm sm:grid-cols-4" aria-label={`Summen ${periodLabel(target)}`}>
-            <Figure label="Summe Soll = Haben" value={volume === null ? "Mehrere Währungen" : formatMinor(volume, items[0]?.currency ?? "EUR")} hint="dieser Entwürfe" />
+            <Figure label="Summe Soll = Haben" value={volume === null ? "Mehrere Währungen" : exactMoney(volume, items[0]?.currency ?? "EUR")} hint="dieser Entwürfe" />
             <Figure label="Umsatzsteuer" value={taxValue(tax?.output)} hint="im Monat laut UStVA" />
             <Figure label="Vorsteuer" value={taxValue(tax?.input)} hint="im Monat laut UStVA" />
             <Figure label="Zahllast" value={taxValue(tax?.due)} hint={tax ? `davon ${formatMinor(tax.draftDue)} aus diesen Entwürfen` : undefined} />
           </dl>
-          {reported("fraction_of_cent") && <Alert role="note"><AlertTitle>Entwürfe mit Bruchteilen eines Cents</AlertTitle><AlertDescription>Gebucht wird in ganzen Cent. Du siehst die neuen Beträge, bevor sie gespeichert werden.<Button variant="outline" size="sm" className="w-fit" disabled={busy} onClick={(event) => setCents({ kind: "drafts", opener: event.currentTarget })}>Auf ganze Cent stellen</Button></AlertDescription></Alert>}
-          {reported("posted_fraction_of_cent") && !preview?.period_state.locked && <Alert role="note"><AlertTitle>Rundungsdifferenz offen</AlertTitle><AlertDescription>Auf Konten stehen Reste unter einem Cent aus festgeschriebenen Buchungen.<Button variant="outline" size="sm" className="w-fit" disabled={busy} onClick={(event) => setCents({ kind: "posted", opener: event.currentTarget })}>Rundungsdifferenz buchen</Button></AlertDescription></Alert>}
+          {reported("fraction_of_cent") && <Alert role="note"><AlertTitle>Entwürfe mit Bruchteilen eines Cents</AlertTitle><AlertDescription className="flex flex-col items-start gap-2">Gebucht wird in ganzen Cent. Du siehst die neuen Beträge, bevor sie gespeichert werden.<Button variant="outline" size="sm" className="text-foreground" disabled={busy} onClick={(event) => setCents({ kind: "drafts", opener: event.currentTarget })}>Auf ganze Cent stellen</Button></AlertDescription></Alert>}
+          {reported("posted_fraction_of_cent") && !preview?.period_state.locked && <Alert role="note"><AlertTitle>Rundungsdifferenz offen</AlertTitle><AlertDescription className="flex flex-col items-start gap-2">Auf Konten stehen Reste unter einem Cent aus festgeschriebenen Buchungen.<Button variant="outline" size="sm" className="text-foreground" disabled={busy} onClick={(event) => setCents({ kind: "posted", opener: event.currentTarget })}>Rundungsdifferenz buchen</Button></AlertDescription></Alert>}
           {preview && <BookingIssues blocking={preview.blocking_issues} warnings={preview.warning_issues} items={preview.items} fallback={periodLabel(target)} owner={owner} onSaved={() => { if (!busy && !pending) reload() }} />}
           <Collapsible className="rounded-lg border">
             <CollapsibleTrigger render={<Button variant="ghost" className="w-full justify-between" />}>Was beim Sperren passiert<ChevronDownIcon data-icon="inline-end" /></CollapsibleTrigger>

@@ -68,11 +68,12 @@ export function JournalDrawer(props: Props) {
 function JournalDrawerContent({ owner, bookingId, opener, onClosed, onSaved }: Props) {
   const [revision, setRevision] = useState(0)
   const [removed, setRemoved] = useState(false)
+  const [deleting, setDeleting] = useState<JournalDetail | null>(null)
   const [reverse, setReverse] = useState<{ opener: HTMLElement; row: JournalDetail } | null>(null)
   const resource = useBookkeepingResource<JournalDetail>(owner, journalEntryPath(bookingId), revision)
   const periods = useBookkeepingResource<unknown[]>(owner, "/v1/periods", revision)
   const catalog = useTaxCaseCatalog(owner.userId, owner, revision)
-  const row = resource.data
+  const row = deleting ?? resource.data
   const archived = removed || !!row?.archived
   const removalPending = useRemovalPending("bookings", owner)
   const valid = validJournal(row) && row.id === bookingId && Array.isArray(row.history) && Array.isArray(row.issues)
@@ -98,10 +99,10 @@ function JournalDrawerContent({ owner, bookingId, opener, onClosed, onSaved }: P
     closed={removed}
     finalFocus={removed ? () => document.getElementById("bookkeeping-title") ?? document.getElementById("transactions-title") : undefined}
     footer={valid && !archived ? <>
-      {row.lifecycle === "draft" && row.can_delete && <div className="mr-auto"><RemovalDeleteAction resource="bookings" owner={owner} record={row} label={row.reversal_of ? "Storno-Entwurf" : row.document_number || "Buchungsentwurf"} disabled={removalPending} onDeleted={() => { setRemoved(true); onSaved() }} /></div>}
+      {row.lifecycle === "draft" && row.can_delete && <div className="mr-auto"><RemovalDeleteAction resource="bookings" owner={owner} record={row} label={row.reversal_of ? "Storno-Entwurf" : row.document_number || "Buchungsentwurf"} disabled={removalPending} onRunning={(running) => setDeleting(running ? row : null)} onDeleted={() => { setRemoved(true); onSaved() }} /></div>}
       {canReverse && !linkedInvoice && locked && <Button variant="outline" className="mr-auto" onClick={(event) => setReverse({ opener: event.currentTarget, row })}>Stornieren</Button>}
     </> : undefined}>
-    <ResourceState loading={resource.loading} error={resource.error ?? (!resource.loading && !valid ? "Diese Buchung ließ sich nicht vollständig laden. Lade sie neu oder öffne sie erneut aus der Liste." : null)} empty={false} onRetry={() => setRevision((value) => value + 1)} emptyTitle="Buchung nicht gefunden" emptyDescription="Die Buchung ist nicht verfügbar.">
+    <ResourceState loading={resource.loading} error={deleting ? null : resource.error ?? (!resource.loading && !valid ? "Diese Buchung ließ sich nicht vollständig laden. Lade sie neu oder öffne sie erneut aus der Liste." : null)} empty={false} onRetry={() => setRevision((value) => value + 1)} emptyTitle="Buchung nicht gefunden" emptyDescription="Die Buchung ist nicht verfügbar.">
       {valid && <>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex min-w-0 flex-col gap-2">

@@ -8,6 +8,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { TaxCaseSummary } from "@/components/taxes/tax-details"
 import { bookkeepingIssue, type BookkeepingAccount, type BookkeepingOwner, type JournalRow, type RelatedIssue } from "@/lib/bookkeeping-api"
 import { bookingText } from "@/lib/booking-labels"
+import { exactMoney } from "@/lib/cents"
 import { formatDate, formatMinor } from "@/lib/format"
 import type { TaxCaseCatalog } from "@/lib/tax-model"
 import { bookingRole } from "./booking-role"
@@ -43,7 +44,7 @@ export function BookingItemsTable({ items, issues = [], catalog, label, onOpen }
           <TableCell className="hidden tabular-nums sm:table-cell">{formatDate(item.booking_date)}</TableCell>
           <TableCell className="hidden whitespace-normal sm:table-cell"><Account account={item.debit_account} /></TableCell>
           <TableCell className="hidden whitespace-normal sm:table-cell"><Account account={item.credit_account} /></TableCell>
-          <TableCell className="text-right"><span className="flex flex-col items-end tabular-nums">{formatMinor(item.amount, item.currency)}{item.tax_amount !== 0 && <span className="text-xs text-muted-foreground">Steuer {formatMinor(item.tax_amount, item.currency)}</span>}</span></TableCell>
+          <TableCell className="text-right"><span className="flex flex-col items-end tabular-nums">{exactMoney(item.amount, item.currency)}{item.tax_amount !== 0 && <span className="text-xs text-muted-foreground">Steuer {formatMinor(item.tax_amount, item.currency)}</span>}</span></TableCell>
         </TableRow>
       })}</TableBody>
     </Table>
