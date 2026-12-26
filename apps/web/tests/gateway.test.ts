@@ -72,6 +72,7 @@ it("lets only the answer to a connecting app leave", async () => {
   // Everything else under these names belongs to the pages.
   expect(await location("/mcpx")).toBe(404)
   expect(await location("/.well-known/security.txt")).toBe(404)
+  expect(await location("/.well-known/oauth-other")).toBe(404)
   expect(seen).toHaveLength(5)
 })
 it("closes the API stream when the browser cancels", async () => {

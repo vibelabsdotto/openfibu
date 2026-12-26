@@ -66,7 +66,7 @@ Acht Werkzeuge statt eines je Endpunkt. So bleibt die Liste klein, und trotzdem 
 | `describe_function` | Angaben, Regeln und nötige Vorprüfung einer Funktion |
 | `read` | Lesen, ändert nichts |
 | `write` | Entwürfe und Stammdaten anlegen oder ändern |
-| `commit` | Verbindliches: festschreiben, ausstellen, senden, stornieren, löschen |
+| `commit` | Verbindliches: festschreiben, ausstellen, senden, Bankumsätze abrufen und übernehmen, stornieren, löschen |
 | `upload_file` | Beleg, Kontoauszug, Anhang oder Logo hochladen |
 | `download_file` | Rechnungs-PDF, XRechnung, Beleg, CSV oder ELSTER-Datei laden |
 

@@ -422,10 +422,10 @@ export const OPERATIONS: readonly Operation[] = [
     'banking.sync_status',
     'Stand des letzten Bankabrufs je Konto',
   ),
-  write(
+  commit(
     'POST /v1/banking/sync',
     'banking.sync',
-    'Umsätze aller verbundenen Banken abrufen',
+    'Umsätze aller verbundenen Banken abrufen und übernehmen',
     {
       fields: {
         from: day('Umsätze ab'),
@@ -434,7 +434,7 @@ export const OPERATIONS: readonly Operation[] = [
         preview: flag('Nur zeigen, nichts übernehmen'),
       },
       notes:
-        'Läuft im Hintergrund: Danach banking.sync_status lesen. Wartet eine Bank auf Freigabe, bestätigt der Benutzer sie in der Banking-App; dann banking.continue.',
+        'Übernimmt neue Umsätze und trägt eindeutige Zahlungen an Rechnungen ein. preview true zeigt nur. Läuft im Hintergrund: Danach banking.sync_status lesen. Wartet eine Bank auf Freigabe, bestätigt der Benutzer sie in der Banking-App; dann banking.continue.',
     },
   ),
   read(
@@ -453,7 +453,7 @@ export const OPERATIONS: readonly Operation[] = [
     'banking.operation',
     'Stand eines Bankauftrags lesen',
   ),
-  write(
+  commit(
     'POST /v1/banking/operations/:id/continue',
     'banking.continue',
     'Bankauftrag nach der Freigabe in der App fortsetzen',
@@ -463,7 +463,7 @@ export const OPERATIONS: readonly Operation[] = [
         tan_media_name: text('Gewähltes Gerät'),
       },
       notes:
-        'Eine TAN nimmt diese Schnittstelle nicht an. Verlangt die Bank eine, gibt der Benutzer sie in der Weboberfläche ein.',
+        'Übernimmt danach die Umsätze wie banking.sync. Eine TAN nimmt diese Schnittstelle nicht an. Verlangt die Bank eine, gibt der Benutzer sie in der Weboberfläche ein.',
     },
   ),
   write(
@@ -720,10 +720,11 @@ export const OPERATIONS: readonly Operation[] = [
     'bookings.evidence',
     'Nachweise einer Buchung',
   ),
-  write(
+  commit(
     'POST /v1/bookings/:id/evidence',
     'bookings.add_evidence',
     'Nachweis oder Begründung zu einer Buchung ergänzen',
+    { notes: 'Bleibt mit dem Namen des Benutzers dauerhaft an der Buchung.' },
   ),
   read(
     'GET /v1/bookings/controls',
@@ -1360,15 +1361,19 @@ export const OPERATIONS: readonly Operation[] = [
         'sent stellt das Angebot aus: Danach ist es unveränderlich. Verschickt wird nichts, dafür gibt es invoices.send.',
     },
   ),
-  write(
+  commit(
     'POST /v1/quotes/:id/convert',
     'quotes.convert',
-    'Angebot in einen Rechnungsentwurf umwandeln',
+    'Angebot annehmen und in einen Rechnungsentwurf umwandeln',
+    {
+      notes:
+        'Das Angebot gilt danach als angenommen. Ein Entwurf wird dabei ausgestellt und ist unveränderlich. Die Rechnung bleibt ein Entwurf.',
+    },
   ),
-  write(
+  commit(
     'POST /v1/invoices/:id/convert',
     'invoices.convert_quote',
-    'Angebot in einen Rechnungsentwurf umwandeln',
+    'Angebot annehmen und in einen Rechnungsentwurf umwandeln',
     { notes: 'Gleich wie quotes.convert.' },
   ),
   commit('DELETE /v1/quotes/:id', 'quotes.delete', 'Angebot löschen', {

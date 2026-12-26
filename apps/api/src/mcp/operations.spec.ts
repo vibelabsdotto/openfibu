@@ -88,6 +88,15 @@ describe('functions of /mcp', () => {
       }),
     ).toMatchObject({ unknown: ['status'] });
     expect(fn('invoices.cancel').effect).toBe('commit');
+    // Issues a draft quote, books payments, or stays for good.
+    for (const name of [
+      'quotes.convert',
+      'invoices.convert_quote',
+      'banking.sync',
+      'banking.continue',
+      'bookings.add_evidence',
+    ])
+      expect(fn(name).effect).toBe('commit');
   });
 
   it('sorts flat arguments into path, query and body', () => {

@@ -72,9 +72,13 @@ describe('MCP over OAuth', () => {
       },
       body: JSON.stringify(body),
     });
-    const { url } = (await response.json()) as { url?: string };
+    const { url, error } = (await response.json()) as {
+      url?: string;
+      error?: string;
+    };
     return {
       status: response.status,
+      error,
       url: url ? new URL(url, api.baseURL) : undefined,
       cookie: response.headers
         .getSetCookie()
@@ -122,6 +126,16 @@ describe('MCP over OAuth', () => {
     await expect(connect(api.baseURL, app)).rejects.toThrow();
     expect(app.sent).toBeInstanceOf(URL);
   };
+
+  it('names an expired request, so the sign-in page does not blame the password', async () => {
+    const { email } = await api.company();
+    const answer = await post('/sign-in/email', {
+      email,
+      password: PASSWORD,
+      oauth_query: 'client_id=a&exp=1&sig=a',
+    });
+    expect(answer).toMatchObject({ status: 400, error: 'invalid_signature' });
+  });
 
   it('connects an app with the rights its user chose', async () => {
     const owner = await api.company();

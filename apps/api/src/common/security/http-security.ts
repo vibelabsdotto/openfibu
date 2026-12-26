@@ -47,11 +47,14 @@ export function configureHttpSecurity(
     }
   };
   // Public descriptions of the login for /mcp. Clients try several addresses,
-  // so a miss does not count as a failed login.
+  // so a miss does not count as a failed login. Whole paths only: Better Auth
+  // resolves "/../" and would answer for another endpoint.
   app.use((req, res, next) => {
     if (
       req.method === 'GET' &&
-      /^\/\.well-known\/(?:oauth-|openid-)/i.test(req.path)
+      /^\/\.well-known\/oauth-(?:protected-resource|authorization-server)(?:\/mcp|\/api\/auth)?$/.test(
+        req.path,
+      )
     )
       handleAuth(req, res, next);
     else next();

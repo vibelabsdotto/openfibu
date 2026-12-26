@@ -112,7 +112,7 @@ export function gateway(origin = apiOrigin()) {
         .catch(fail)
       return
     }
-    if (/^\/(api\/auth|mcp)(\/|$)/.test(path) || path.startsWith("/.well-known/oauth-")) return proxy(req, res, origin)
+    if (/^\/(api\/auth|mcp)(\/|$)/.test(path) || /^\/\.well-known\/oauth-(protected-resource|authorization-server)(\/|$)/.test(path)) return proxy(req, res, origin)
     // Lists shrink to about a tenth. Files stay as they are, their type decides.
     if (/^\/v1(\/|$)/.test(path)) return compress(req, res, () => proxy(req, res, origin))
     compress(req, res, next)

@@ -57,7 +57,9 @@ export function LoginForm({
           ? "Zu viele Anmeldeversuche. Bitte warte einen Moment."
           : result.error.status >= 500
             ? "Anmeldung ist gerade nicht möglich. Bitte versuche es erneut."
-            : "E-Mail oder Passwort ist nicht korrekt.")
+            : (result.error as { error?: string }).error === "invalid_signature"
+              ? "Die Anfrage der App ist abgelaufen. Starte die Verbindung in der App neu."
+              : "E-Mail oder Passwort ist nicht korrekt.")
         return
       }
       // An app waits for access: the API answers with its consent page.
