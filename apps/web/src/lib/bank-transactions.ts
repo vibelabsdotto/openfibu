@@ -1,4 +1,4 @@
-import { type JournalGeneration } from "@/lib/bookkeeping-api"
+import { type JournalGeneration, type RelatedIssue } from "@/lib/bookkeeping-api"
 import { documentAmountMinor } from "@/lib/documents"
 import { sameTaxFields, validTaxFields, type TaxFields } from "@/lib/tax-model"
 import { type Sphere } from "@/lib/nonprofit"
@@ -252,7 +252,7 @@ export type KontierungPreview = {
   positions: { coa_id: string; counter_coa_id: string; amount: number; amount_eur: string }[]
   can_save: boolean
   blocking_issues: { code: string; message: string }[]
-  warning_issues: { code: string; message: string }[]
+  warning_issues: RelatedIssue[]
   tax: Omit<TaxFields, "posting_kind">
 }
 

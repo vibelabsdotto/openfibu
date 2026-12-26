@@ -4,6 +4,7 @@ import { useEffect, useState } from "react"
 import { ChevronDownIcon, LightbulbIcon, RefreshCwIcon } from "lucide-react"
 import { AccountField } from "@/components/bookkeeping/account-field"
 import { BookkeepingDrawer, BookkeepingSelect } from "@/components/bookkeeping/bookkeeping-shared"
+import { RelatedHints } from "@/components/bookkeeping/related-hints"
 import { useBookkeepingResource } from "@/components/bookkeeping/use-bookkeeping-resource"
 import { SphereSelect } from "@/components/nonprofit/sphere-field"
 import { TaxCaseSummary, TaxCatalogState } from "@/components/taxes/tax-details"
@@ -241,6 +242,8 @@ export function KontierungForm({ owner, row, suggestion, opener, onSaved, onClos
   const suggestedAccount = suggestion?.coa_id ? accountById(suggestion.coa_id) : undefined
   const canSave = !!current?.preview.can_save && !!current.preview.draft && !previewLoading
   const preview = (current ?? shown)?.preview ?? null
+  const related = preview?.warning_issues.filter((issue) => issue.related)
+  const plainWarnings = preview?.warning_issues.filter((issue) => !issue.related) ?? []
   const previewError = fresh && "error" in fresh ? fresh.error : null
   return <BookkeepingDrawer aside={aside} title={pending ? "Offenen Auftrag prüfen" : "Umsatz kontieren"} description={`${row.counterparty_name || "Umsatz"} · ${formatDate(row.booking_date)} · ${formatMoney(row.amount, row.currency)}`} opener={opener} onClosed={onClosed} busy={busy} dirty={!!pending}
     footer={pending ? <><Button variant="outline" className="h-auto min-h-8 whitespace-normal" disabled={busy} onClick={() => recover(false)}>Gespeicherten Stand prüfen</Button><Button className="h-auto min-h-8 whitespace-normal" disabled={busy || !replayAllowed} onClick={() => recover(true)}>Denselben Auftrag fortsetzen</Button></>
@@ -316,8 +319,9 @@ export function KontierungForm({ owner, row, suggestion, opener, onSaved, onClos
           {preview.blocking_issues.length > 0 && <Alert variant="destructive"><AlertTitle>Vor dem Speichern beheben</AlertTitle><AlertDescription>
             <ul className="flex list-disc flex-col gap-1 pl-4">{preview.blocking_issues.map((issue, index) => <li key={`block:${index}`}>{issueOverrides[issue.code] ?? issueText(issue.message)}</li>)}</ul>
           </AlertDescription></Alert>}
-          {preview.warning_issues.length > 0 && <Alert role="status"><AlertTitle>Hinweise</AlertTitle><AlertDescription>
-            <ul className="flex list-disc flex-col gap-1 pl-4">{preview.warning_issues.map((issue, index) => <li key={`warning:${index}`}>{issueOverrides[issue.code] ?? issueText(issue.message)}</li>)}</ul>
+          <RelatedHints owner={owner} issues={related} />
+          {plainWarnings.length > 0 && <Alert role="status"><AlertTitle>Hinweise</AlertTitle><AlertDescription>
+            <ul className="flex list-disc flex-col gap-1 pl-4">{plainWarnings.map((issue, index) => <li key={`warning:${index}`}>{issueOverrides[issue.code] ?? issueText(issue.message)}</li>)}</ul>
           </AlertDescription></Alert>}
         </>
         : <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Spinner aria-hidden />Vorschau wird geladen …</p>)}

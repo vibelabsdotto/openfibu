@@ -1,3 +1,4 @@
+import type { RelatedIssue } from "@/lib/bookkeeping-api"
 import type { TaxFields } from "@/lib/tax-model"
 import { bookingText } from "@/lib/booking-labels"
 import { EMPTY, formatAmount, formatDate, formatMinor } from "@/lib/format"
@@ -36,6 +37,8 @@ export type DocumentRecord = {
   total_amount_eur: string | null
   /** ISO-4217, z. B. "EUR". */
   currency: string | null
+  /** Other receipts that look like the same one. Only from single reads and writes. */
+  duplicates?: RelatedIssue[]
 }
 
 /** Strukturierte Angaben, die beim Hochladen und im Drawer optional gesetzt werden. */
