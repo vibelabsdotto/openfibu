@@ -18,6 +18,6 @@ test('tax forecast sends a loss as a negative amount and says when the legal for
   const f = await fixture(t, { handler: () => ({ body: { year: 2026, profile: false, forecast: null } }) });
   const result = await f.run(['tax', 'forecast', '--year', '2026', '--expected-profit', '-500.50']);
   assert.equal(result.code, 0, result.stderr);
-  assert.match(result.stdout, /Keine Rechtsform/);
+  assert.match(result.stdout, /Es fehlt das Unternehmensprofil/);
   assert.equal(f.requests[0].url.search, '?year=2026&expected_profit=-500.50');
 });

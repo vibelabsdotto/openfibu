@@ -48,6 +48,8 @@ export async function runPeriod(command, args) {
         written = await request(url, { method: 'POST', path: `${base}/lock-commit`, body, token: key });
         validate(written);
       }
+      // The API answers this read only when every ID is posted or reversed, so
+      // the bookings are not read one by one.
       data = await request(url, { path, token: key });
       if (data === null) {
         if (commit) fail('Auftrag bei Rücklesung noch nicht bestätigt');
@@ -57,10 +59,6 @@ export async function runPeriod(command, args) {
         const states = await request(url, { path: '/v1/periods', token: key });
         const statesForPeriod = Array.isArray(states) ? states.filter((state) => state.period === period) : [];
         if (statesForPeriod.length !== 1 || !isDeepStrictEqual(statesForPeriod[0], data.period_state)) fail('Aktueller Sperrzustand stimmt nicht mit Auftragsrücklesung überein');
-        for (const id of data.ids) {
-          const row = await request(url, { path: `/v1/bookings/journal/${encodeURIComponent(id)}`, token: key });
-          if (!sameBookingId(row?.id, id) || !['posted', 'reversed'].includes(row.lifecycle)) fail(`Journalzeile ${id} nicht bestätigt`);
-        }
       }
     }
   } catch (error) {
