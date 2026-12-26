@@ -16,7 +16,7 @@ import { INVOICE_REQUIRED_FIELDS_HELP } from './invoice-inputs.mjs';
 import { MONTHLY_SERVICE_HELP, MONTHLY_PAYMENT_FLAGS } from './invoice-monthly-commands.mjs';
 import { WORKFLOW_REMOVAL_HELP } from './workflow-removal.mjs';
 import { ADMIN_HELP } from './admin-commands.mjs';
-import { COMPANY_HELP, COMPANY_ROUTES } from './company-commands.mjs';
+import { COMPANY_HELP, COMPANY_ROUTES, PROFILE_EXAMPLE } from './company-commands.mjs';
 import { BANK_HELP, BANK_ROUTES } from './bank-commands.mjs';
 import { APPROPRIATION_HELP, STATEMENTS_HELP } from './appropriation-commands.mjs';
 import { NONPROFIT_HELP, NONPROFIT_ROUTES } from './nonprofit-commands.mjs';
@@ -314,7 +314,7 @@ function option(name, command, spec, required) {
     ['id', 'draft-id', 'supplement-id', 'idempotency-key'].includes(name) ? { format: 'uuid' } :
     name === 'reason' ? { minLength: 10, maxLength: 2000 } :
     name === 'expected-version' ? { minimum: 1, maximum: Number.MAX_SAFE_INTEGER } : {};
-  return { name, type, ...taxSupplementConstraints, ...(versionHash ? { pattern: '^[0-9a-f]{32}$' } : {}), ...(name === 'expected-snapshot-hash' ? { pattern: '^[0-9a-f]{64}$' } : {}), ...(name === 'cancel-reason' ? { maxLength: 2000 } : {}), ...(nullable ? { nullable: true, nullLiteral: 'null' } : {}), ...(spec.valuesFrom?.[name] ? { valuesFrom: spec.valuesFrom[name] } : {}), ...(['tax-category', 'tax-subcase'].includes(name) ? { valuesFrom: 'booking tax-cases --json' } : {}), ...(name === 'input-tax-deduction-percent' ? { minimum: 0, maximum: 100 } : {}), required: required.includes(name), repeatable: name === 'item' || (['cc', 'bcc'].includes(name) && ['invoice send', 'invoice correction send', 'invoice tax-supplement send'].includes(command)) || (command.startsWith('contact ') && ['type', 'role'].includes(name)), ...(choices ? { enum: choices } : {}), ...(name === 'timeout-ms' || name === 'page' || name === 'limit' ? { minimum: 1, ...(name === 'limit' ? { maximum: 100 } : {}) } : {}), ...(['token', 'token-file', 'token-stdin', 'password-file'].includes(name) ? { sensitive: true } : {}) };
+  return { name, type, ...taxSupplementConstraints, ...(versionHash ? { pattern: '^[0-9a-f]{32}$' } : {}), ...(name === 'expected-snapshot-hash' ? { pattern: '^[0-9a-f]{64}$' } : {}), ...(name === 'cancel-reason' ? { maxLength: 2000 } : {}), ...(nullable ? { nullable: true, nullLiteral: 'null' } : {}), ...(spec.valuesFrom?.[name] ? { valuesFrom: spec.valuesFrom[name] } : {}), ...(['tax-category', 'tax-subcase'].includes(name) ? { valuesFrom: 'booking tax-cases --json' } : {}), ...(name === 'input-tax-deduction-percent' ? { minimum: 0, maximum: 100 } : {}), required: required.includes(name), repeatable: name === 'item' || (['cc', 'bcc'].includes(name) && ['invoice send', 'invoice correction send', 'invoice tax-supplement send'].includes(command)) || (command.startsWith('contact ') && ['type', 'role'].includes(name)) || name === 'manager', ...(choices ? { enum: choices } : {}), ...(name === 'timeout-ms' || name === 'page' || name === 'limit' ? { minimum: 1, ...(name === 'limit' ? { maximum: 100 } : {}) } : {}), ...(['token', 'token-file', 'token-stdin', 'password-file'].includes(name) ? { sensitive: true } : {}) };
 }
 function sample(o, command) {
   if (o.enum) return o.enum[0];
@@ -382,6 +382,7 @@ export function buildCatalog(handlers, aliases) {
     if (canonical.endsWith(' update') && spec.contract !== 'tax-supplement-draft-update') exampleOptions.push(options.find((o) => conditionalRequirements.find((r) => r.atLeastOne)?.atLeastOne.includes(o.name)));
     let example = `openfibu ${name}${positionals.filter((p) => p.required).map((p) => p.name === 'name' ? ' dev' : p.name === 'key' ? ' instance' : ' http://localhost:3020').join('')}${exampleOptions.map((o) => ` --${o.name}${o.type === 'boolean' ? '' : ` ${sample(o, canonical)}`}`).join('')}`;
     if (canonical === 'invoice add') example += ' --item "Beratung | 1 | 19.99 | 19 | Std | 2026-01-01 | 2026-01-15"';
+    if (canonical === 'company profile set') example = PROFILE_EXAMPLE;
     if (canonical === 'quote add') example += ' --item "Beratung | 1 | 19.99 | 19"';
     if (canonical === 'auth login') example += ' --token-stdin';
     if (canonical === 'invoice refund add') example += " --correction-id '<uuid>'";

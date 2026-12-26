@@ -1,11 +1,12 @@
 import fs from 'node:fs';
-import { ApiError, connect, request, UsageError } from './client.mjs';
+import { connect, request, UsageError } from './client.mjs';
 import { booleanFlag, integerFlag, jsonFlag } from './fields.mjs';
 import { table } from './commands.mjs';
 
 // Unternehmensform, Profil und Beteiligte: dieselben Routen wie Einrichtung
 // und Einstellungen > Unternehmen im Web. Regeln und Vorschläge kommen aus
 // dem Katalog der API, nie aus der CLI.
+export const PROFILE_EXAMPLE = `openfibu company profile set --valid-from 2026-03-01 --legal-form ug --activity commercial --founded-on 2026-03-01 --vat-status regular --vat-method soll --vat-period monthly --trade-tax-rate 410 --municipality "Musterstadt" --federal-state BE --tax-office "Finanzamt Musterstadt" --register-type HRB --register-court "Amtsgericht Musterstadt" --register-number "12345" --registered-office "Musterstadt" --manager "Erika Beispiel, Geschäftsführerin" --share-capital 1000 --dry-run`;
 export const COMPANY_HELP = `openfibu legal-forms | company profile [set|remove] | company partners | company partner add|update|remove | company setup
 
 Unternehmensform festlegen und pflegen. Welche Formen und Tätigkeiten es gibt, sagt legal-forms --json.
@@ -13,7 +14,13 @@ Unternehmensform festlegen und pflegen. Welche Formen und Tätigkeiten es gibt, 
 Ablauf:
   1. company profile --json lesen. current null heißt: keine Form festgelegt. suggestion ist nur ein Vorschlag aus dem Firmennamen.
   2. company profile set … --dry-run zeigt vollständigen Stand, Änderungen, neue Konten und Hinweise, ohne zu schreiben.
+     Vollständiges Beispiel, erfundene Angaben ersetzen:
+     ${PROFILE_EXAMPLE}
   3. Nach Prüfung denselben Befehl ohne --dry-run senden, bei vorhandenem Stand mit --expected-updated-at aus company profile.
+  4. Eine einzelne Angabe ändern: nur diese Option senden, zum Beispiel company profile set --trade-tax-rate 415. Ohne --valid-from und --legal-form ändert der Befehl den heute geltenden Stand.
+
+--manager "Name, Funktion" nennt Geschäftsführung, Vorstand oder Inhaber und darf mehrfach vorkommen; die Liste ersetzt die bisherige. --management '[{"name":"…","role":"…","chair":true}]' kann dasselbe mit Vorsitz.
+Ist etwas falsch, nennt die Antwort jedes falsche Feld in fields und schreibt nichts.
 
 company profile set schreibt den Stand ab --valid-from. Weggelassene Felder behalten den bis dahin geltenden Wert, beim ersten Stand gilt der Vorschlag der Form. Ein Wechsel, etwa von der UG zur GmbH, ist ein neuer Stand mit neuem --valid-from; frühere Stände und Buchungen bleiben.
 company setup --file <json> richtet ein leeres Unternehmen in einem Schritt ein: {"profile":{…},"company":{"name":…},"partners":[…]}. Gibt es schon ein Profil, antwortet die API mit 409 already_set_up.
@@ -27,7 +34,7 @@ const PROFILE = {
   'vat-status': text, 'vat-method': text, 'vat-period': text, 'vat-extension': bool, 'trade-tax-rate': number, municipality: text, 'federal-state': text,
   'tax-office': text, 'tax-advisor': bool, charitable: bool, 'charitable-notice-kind': text, 'charitable-notice-date': date, 'charitable-purposes': text,
   'corporate-tax-option': bool, 'in-formation': bool, 'in-liquidation': bool, 'register-type': text, 'register-court': text, 'register-number': text,
-  'registered-office': text, management: json, 'supervisory-board-chair': text, 'share-capital': number, 'reserve-rate': number, 'reserve-minimum': number,
+  'registered-office': text, manager: text, management: json, 'supervisory-board-chair': text, 'share-capital': number, 'reserve-rate': number, 'reserve-minimum': number,
   'reserve-cap-rate': number, 'size-class': text, extras: json, 'expected-updated-at': 'datetime',
 };
 const PARTNER = {
@@ -53,7 +60,7 @@ export const COMPANY_ROUTES = {
   'company profile': { path: '/v1/company-profile', query: ['date'] },
   'company profile set': {
     method: 'PUT', path: '/v1/company-profile', fields: Object.keys(PROFILE), types: PROFILE, choices: PROFILE_CHOICES, nullable: PROFILE_NULLABLE,
-    valuesFrom: { 'legal-form': 'legal-forms --json', activity: 'legal-forms --json' }, required: ['valid-from', 'legal-form'], extraFlags: ['dry-run'], permissions: write,
+    valuesFrom: { 'legal-form': 'legal-forms --json', activity: 'legal-forms --json' }, extraFlags: ['dry-run'], permissions: write,
   },
   'company profile remove': { method: 'DELETE', path: '/v1/company-profile/:id', permissions: write },
   'company partners': { path: '/v1/company-partners' },
@@ -106,15 +113,25 @@ export async function runCompany(command, args, ctx) {
     if (args['dry-run']) body.dry_run = true;
     if (!Object.keys(body).length) throw new UsageError(`${command} benötigt mindestens ein Feld`);
   }
+  if (body?.manager !== undefined) {
+    if (body.management !== undefined) throw new UsageError('company profile set nimmt --manager oder --management, nicht beides');
+    body.management = [].concat(body.manager).map((entry) => {
+      const [name, ...role] = entry.split(',');
+      if (!name.trim()) throw new UsageError('--manager erwartet "Name" oder "Name, Funktion"');
+      return { name: name.trim(), ...(role.length ? { role: role.join(',').trim() } : {}) };
+    });
+    delete body.manager;
+  }
   if (command === 'company setup') body = setupBody(args.file ?? args._positional?.[0]);
   const { url, key } = connect(args.instance);
-  let data;
-  try {
-    data = await request(url, { method: spec.method ?? 'GET', path, ...(body ? { body } : {}), ...(args.date ? { query: { date: args.date } } : {}), token: key });
-  } catch (error) {
-    if (error instanceof ApiError && Array.isArray(error.body?.fields)) for (const field of error.body.fields) error.message += `\n  ${field.field}: ${field.message}`;
-    throw error;
+  if (command === 'company profile set' && (body.valid_from === undefined || body.legal_form === undefined)) {
+    // Single facts change the state that applies today.
+    const { current } = await request(url, { path, token: key });
+    if (!current) throw new UsageError(`Es gibt noch kein Unternehmensprofil. Der erste Stand braucht --valid-from und --legal-form, zum Beispiel:\n  ${PROFILE_EXAMPLE}`);
+    if (body.valid_from !== undefined || body.legal_form !== undefined) throw new UsageError('Für einen neuen Stand --valid-from und --legal-form zusammen angeben. Ohne beide ändert der Befehl den heute geltenden Stand.');
+    body = { valid_from: current.valid_from, legal_form: current.legal_form, expected_updated_at: current.updated_at, ...body };
   }
+  const data = await request(url, { method: spec.method ?? 'GET', path, ...(body ? { body } : {}), ...(args.date ? { query: { date: args.date } } : {}), token: key });
   switch (command) {
     case 'legal-forms':
       return print(ctx, data, table(data.forms.map((f) => ({ key: f.key, group: f.group, label: f.label })), ['key', 'group', 'label']));

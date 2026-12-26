@@ -8,6 +8,7 @@ import { validateDocumentStorageConfig } from './documents/document-storage';
 import { AuthProviderToken } from './auth/auth.constants';
 import type { Auth } from './auth/auth';
 import { FlatErrorFilter } from './common/flat-error.filter';
+import { validationException } from './common/validation-errors';
 import { configureHttpSecurity } from './common/security/http-security';
 import { AuthRateLimiter } from './common/security/auth-rate-limit';
 
@@ -58,6 +59,8 @@ async function bootstrap(): Promise<void> {
       transform: true,
       whitelist: true,
       forbidNonWhitelisted: true,
+      // Every wrong field is named, never its value.
+      exceptionFactory: validationException,
     }),
   );
   app.useGlobalFilters(new FlatErrorFilter());

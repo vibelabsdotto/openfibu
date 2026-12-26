@@ -1,6 +1,6 @@
 import { UsageError } from './client.mjs';
 
-export const BOOLEAN_FLAGS = new Set(['json', 'help', 'h', 'cash', 'no-cash', 'commit', 'preview', 'skip-categories', 'skip-bank', 'skip-range', 'unlink', 'debug', 'version', 'full', 'token-stdin', 'no-expiry', 'force', 'pending-tax', 'confirm-application', 'confirm-incomplete', 'confirm-completed-single-period', 'confirm-send', 'allow-drafts', 'corrected', 'include-kz83', 'include-drafts', 'resend', 'dry-run']);
+export const BOOLEAN_FLAGS = new Set(['json', 'help', 'h', 'cash', 'no-cash', 'commit', 'preview', 'skip-categories', 'skip-bank', 'skip-range', 'unlink', 'debug', 'version', 'full', 'token-stdin', 'no-expiry', 'force', 'pending-tax', 'confirm-application', 'confirm-incomplete', 'confirm-completed-single-period', 'confirm-send', 'allow-drafts', 'corrected', 'include-kz83', 'include-drafts', 'resend', 'dry-run', 'all-positions']);
 
 /** Parse flags independently of command position; booleans never eat operands. */
 export function parseArgs(argv) {
@@ -35,7 +35,7 @@ export function parseArgs(argv) {
 }
 
 export function validateFlags(command, flags, allowed) {
-  const repeatable = command.startsWith('contact ') ? ['type', 'role'] : ['item', 'cc', 'bcc'];
+  const repeatable = command.startsWith('contact ') ? ['type', 'role'] : command === 'company profile set' ? ['manager'] : ['item', 'cc', 'bcc'];
   for (const [name, value] of Object.entries(flags)) {
     if (name === '_positional') continue;
     if (!allowed.includes(name)) throw new UsageError(`Unbekannte Option --${name} für "${command}". Erlaubt: ${allowed.map((v) => `--${v}`).join(' ')}`);

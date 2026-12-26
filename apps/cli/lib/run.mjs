@@ -310,6 +310,15 @@ export function reportError(error, json) {
     if (typeof body.stage === 'string') result.stage = body.stage;
     if (Array.isArray(body.fields)) result.fields = body.fields;
   }
+  // Every wrong field with the text of the API.
+  const fieldLines = [];
+  if (result.fields === undefined && Array.isArray(body.fields)) {
+    const known = body.fields.filter((item) => item && typeof item.field === 'string' && typeof item.message === 'string');
+    if (known.length) {
+      result.fields = known.map(({ field, code: reason, message }) => ({ field, ...(typeof reason === 'string' ? { code: reason } : {}), message }));
+      fieldLines.push(...known.map((item) => `  ${item.field}: ${item.message}`));
+    }
+  }
   const timingError = body.error === 'missing_service_timing' || (body.error === 'invoice_required_fields' && Array.isArray(body.fields) && body.fields.some((field) =>
     typeof field?.path === 'string' && /^(document_settings\.service_timing(?:\.|$)|delivery_date$|service_period_(?:start|end)$|items\[\d+\]\.service_period_(?:start|end)$)/.test(field.path)));
   const timingLines = timingError ? [
@@ -321,7 +330,7 @@ export function reportError(error, json) {
   ] : [];
   // Other API errors may carry a German message. Show it once, also in JSON.
   if (typeof body.message === 'string' && body.message && result.message === undefined) result.message = body.message;
-  const serverMessage = typeof body.message === 'string' && body.message && !ustvaCodes.includes(body.error) && !timingError && !result.detail.includes(body.message) ? body.message : undefined;
+  const serverMessage = typeof body.message === 'string' && body.message && !ustvaCodes.includes(body.error) && !timingError && !(body.error === 'bad_request' && fieldLines.length) && !result.detail.includes(body.message) ? body.message : undefined;
   if (body.error === 'idempotency_key_used' && typeof body.id === 'string') result.id = body.id;
   const issueLines = (title, issues) => ['period_lock_blocked', 'period_lock_changed'].includes(body.error)
     ? [title, ...issues.map((item) => `  ${item.id}: ${item.code}: ${item.message}`)]
@@ -332,7 +341,7 @@ export function reportError(error, json) {
     ...(Array.isArray(body.supported) ? [`Unterstützt: ${body.supported.join(', ')}`] : []),
   ] : [];
   const output = json ? `${JSON.stringify(result, null, 2)}\n` : [
-    `✗ ${result.detail}`, ...(serverMessage ? [serverMessage] : []), ...ustvaLines, ...requiredFieldLines(result.fields), ...timingLines,
+    `✗ ${result.detail}`, ...(serverMessage ? [serverMessage] : []), ...ustvaLines, ...(fieldLines.length ? fieldLines : requiredFieldLines(result.fields)), ...timingLines,
     ...(result.blocking_issues ? issueLines('Blocker [blocking_issues]', result.blocking_issues) : []),
     ...(result.warning_issues ? issueLines('Interne Hinweise [warning_issues, nicht blockierend]', result.warning_issues) : []),
   ].join('\n') + '\n';

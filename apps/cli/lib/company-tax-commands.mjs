@@ -20,7 +20,7 @@ export const COMPANY_TAX_ROUTES = {
   'tax forecast': { path: '/v1/company-tax/forecast', query: ['year', 'expected-profit', 'corporate-loss-carryforward', 'trade-loss-carryforward', 'not-deductible'], permissions: read },
 };
 
-const NO_PROFILE = 'Keine Rechtsform im Firmenprofil. Zuerst in den Einstellungen wählen.';
+const NO_PROFILE = 'Es fehlt das Unternehmensprofil. Zuerst eintragen: openfibu company profile set --valid-from <gründung> --legal-form <form> --dry-run (Beispiel: company profile set --help).';
 const eur = (value) => value === null || value === undefined ? 'offen' : `${value.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} EUR`;
 
 function text(command, data) {
