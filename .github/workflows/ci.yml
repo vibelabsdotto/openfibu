@@ -60,6 +60,8 @@ jobs:
     steps:
       - *checkout
       - *node
+      # The API image ships xmllint for CAMT files, the runner does not.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libxml2-utils
       # NODE_ENV=test must not change what gets installed.
       - run: npm ci --include=dev
       - run: npm test

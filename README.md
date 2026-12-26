@@ -181,6 +181,8 @@ node --test deploy/*.test.mjs deploy/selfhost/*.test.mjs
 
 Die Datenbanktests schreiben nur in eigene, zufällig benannte Schemas der lokalen Entwicklungsdatenbank.
 
+Die Tests für Bankdateien brauchen `xmllint`. Unter Debian und Ubuntu steckt es im Paket `libxml2-utils`.
+
 Einige technische Namen (`vibeaccounting_*`, `va_`) stammen aus einem früheren Projektnamen und bleiben für bestehende Installationen gleich.
 
 ## Mitmachen
