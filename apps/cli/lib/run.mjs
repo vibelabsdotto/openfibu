@@ -207,6 +207,7 @@ export async function run(argv, mainHelp) {
     return print(ctx, { help }, help);
   }
   if (!invoked && C.COMMAND_FLAGS[group]) validateFlags(group, flags, C.COMMAND_FLAGS[group]);
+  if (!invoked && group.startsWith('bank vivid')) throw new UsageError('bank vivid gibt es nicht mehr. Der Inhaber trägt den Vivid-Schlüssel einmal in der Web-App unter Einstellungen, Bankzugänge ein, danach holt openfibu bank sync auch die Vivid-Umsätze.');
   if (!invoked) throw new UsageError(`Unbekannter Befehl: ${positional.join(' ')}. --help verwenden.`);
   const command = ALIASES[invoked] ?? invoked;
   const metadata = CATALOG.commands.find((c) => c.name === invoked);

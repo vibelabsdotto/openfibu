@@ -57,3 +57,11 @@ test('bank continue sends the chosen method to the only bank that waits', async 
   assert.deepEqual(chosen, { tan_method_id: 920 });
   assert.equal(f.requests.find((r) => r.method === 'POST').url.pathname, `/v1/banking/operations/${operation}/continue`);
 });
+
+test('the former bank vivid says where Vivid is now', async (t) => {
+  const f = await fixture(t);
+  const result = await f.run(['bank', 'vivid', '--json']);
+  assert.notEqual(result.code, 0);
+  assert.match(result.stdout + result.stderr, /bank sync/);
+  assert.equal(f.requests.length, 0);
+});
