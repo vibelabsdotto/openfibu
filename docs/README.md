@@ -5,6 +5,7 @@
 - [Selbst hosten](SELF-HOSTING.md): Installation, eigene Domain, E-Mail, Aktualisieren, Sichern
 - [Verwenden und betreiben](USAGE.md): Alltag, bewusste Grenzen, Betrieb auf einem Server
 - [Bankabruf über FinTS](BANKING-FINTS.md)
+- [Agents über MCP verbinden](MCP.md): ChatGPT, Claude, Claude Code und andere
 - [CLI für Agents](../apps/cli/README.md) und die [Kurzfassung für Agents](../apps/cli/llms.txt)
 - [Begriffe](GLOSSARY.md)
 

@@ -24,7 +24,7 @@
 
 OpenFibu ist eine Buchhaltung für Selbstständige und kleine Unternehmen in Deutschland, die auf deinem eigenen Rechner oder Server läuft. Dein Agent sammelt Belege, ordnet Umsätze zu und bereitet Buchungen vor. Was verbindlich wird, entscheidest du.
 
-Er arbeitet über die CLI oder die API. Es geht also mit Claude Code, Codex und jedem anderen Agent, der Befehle ausführen kann. Ohne Agent bedienst du alles im Browser.
+Er arbeitet über MCP, die CLI oder die API. Es geht also mit ChatGPT, Claude, Claude Code, Codex und jedem anderen Agent, der MCP spricht oder Befehle ausführen kann. Ohne Agent bedienst du alles im Browser.
 
 <sub>**English:** OpenFibu is self-hosted, open-source bookkeeping for freelancers and small companies in Germany, built for people and their agents. The app and docs are in German.</sub>
 
@@ -36,6 +36,7 @@ Er arbeitet über die CLI oder die API. Es geht also mit Claude Code, Codex und 
 - **Richtige Buchführung.** Journal nach SKR04, Anlagen mit Abschreibung, Monatssperre. Korrigiert wird per Storno, nicht durch Überschreiben.
 - **Steuern.** EÜR, Umsatzsteuer-Voranmeldung als ELSTER-XML zum Import und Zusammenfassende Meldung.
 - **Jahresabschluss.** Schritt für Schritt nach deiner Rechtsform, mit Bilanz und GuV oder EÜR, Unterlagen als PDF und der Datei für die E-Bilanz.
+- **MCP-Server.** Eingebaut unter `/mcp`. Lesen, Entwürfe und Verbindliches sind getrennte Werkzeuge, damit dein Agent vor dem Festschreiben fragt.
 - **Agent-CLI.** Jeder Befehl kann JSON ausgeben. Tokens lassen sich auf Lesen beschränken und laufen ab.
 - **Offen.** MIT-Lizenz, deine Daten liegen bei dir, und der Z3-Export gibt sie komplett wieder heraus.
 
@@ -70,7 +71,15 @@ Eigene Domain, E-Mail, Aktualisieren und Sichern stehen in [docs/SELF-HOSTING.md
 
 ### Agent verbinden
 
-Lege in OpenFibu unter Einstellungen einen API-Token an. Aus dem geklonten Ordner meldest du die CLI damit an:
+**Über MCP:** Lege in OpenFibu unter Einstellungen → Benutzer und Zugriff einen API-Token an und trage ihn in deinem Agent ein, hier in Claude Code:
+
+```sh
+claude mcp add --transport http openfibu http://localhost:3080/mcp --header "Authorization: Bearer <dein-token>"
+```
+
+Mit eigener Domain verbindest du auch ChatGPT und Claude im Browser, ohne Token: [Agents über MCP verbinden](docs/MCP.md).
+
+**Über die CLI:** Aus dem geklonten Ordner meldest du sie mit einem API-Token an:
 
 ```sh
 node apps/cli/bin/openfibu.js auth login --instance http://localhost:3080 --token <dein-token>
@@ -105,6 +114,7 @@ OpenFibu ersetzt keine Steuerberatung, und von allein reicht es nichts ein. Eine
 - [Selbst hosten](docs/SELF-HOSTING.md)
 - [Verwenden und betreiben](docs/USAGE.md)
 - [Bankabruf über FinTS](docs/BANKING-FINTS.md)
+- [Agents über MCP verbinden](docs/MCP.md)
 - [CLI für Agents](apps/cli/README.md)
 - [Begriffe](docs/GLOSSARY.md)
 

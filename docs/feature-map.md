@@ -114,7 +114,7 @@ Seitenleiste: Übersicht, Rechnungen, Belege, Umsätze, Buchhaltung, Steuern, Ko
 | Darstellung hell, dunkel oder wie das Gerät | Benutzermenü, `nav-user.tsx`, `lib/theme.ts` | Login, gilt je Browser | Auswahl wirkt sofort und bleibt nach Neuladen |
 | Benutzer und Zugriff: Benutzer, Einladungen | `/settings/users`, `components/settings/users-settings.tsx`, `invitations-list.tsx` | Login, Inhaber | Einladung erscheint als offen; Rolle owner oder member sichtbar |
 | Bankzugänge mit write-only Zugangsdaten | `/settings/banking`, `banking-settings.tsx`, `bank-credentials-dialog.tsx` | Login, Inhaber; nie per Token | Nach dem Speichern zeigt die Karte "Verschlüsselt gespeichert seit …"; weder Seite noch `GET /v1/banking/connections` enthalten Anmeldename, PIN oder API-Schlüssel; nach dem Löschen steht dort, dass sie fehlen |
-| API-Tokens | `/settings/tokens`, `components/token-settings.tsx` | Login | Token mit Scope und Ablauf anlegen; Klartext nur einmal sichtbar; Widerruf setzt `revokedAt` |
+| Agents und API-Tokens | `/settings/users`, `components/token-settings.tsx` | Login | MCP-Adresse kopierbar; Token mit Scope und Ablauf anlegen; Klartext nur einmal sichtbar; Widerruf setzt `revokedAt`; verbundene Apps stehen in derselben Liste, „Trennen“ sperrt ihren nächsten Aufruf mit 401 |
 | Profil | `/settings/profile`, `components/settings/profile-settings.tsx` | Login | Name und Passwort ändern, Meldung erscheint |
 
 ### Auth und Betrieb
@@ -126,6 +126,7 @@ Seitenleiste: Übersicht, Rechnungen, Belege, Umsätze, Buchhaltung, Steuern, Ko
 | Einrichtung: Unternehmensform, Firmenprofil, Steuern, Beteiligte, Buchführung | `/onboarding`, `components/onboarding/onboarding.tsx` | Login, Inhaber | Öffnet sich im leeren Mandanten nach der Anmeldung von selbst, nach „Später“ oder „Fertig“ nicht mehr. Entwurf übersteht Neuladen. „Fertig“ zeigt den gespeicherten Stand. Mandanten mit Daten bekommen nur einen Hinweis auf der Übersicht |
 | Eigenes Unternehmen registrieren, E-Mail bestätigen | `/sign-up`, `/confirm-email` | offen, nur mit `HOSTED_SIGN_UP=true` | Ohne Mailversand direkt angemeldet auf `/onboarding`; mit Mailversand erst nach dem Link und dem Passwort |
 | Registrierung, Einladung annehmen, Passwort zurücksetzen | `/sign-up`, `/accept-invitation`, `/reset-password` | offen mit Token | Ungültiger Token zeigt klare Fehlermeldung statt leerer Seite. Nach der Annahme ist man angemeldet; ein leerer Mandant landet in `/onboarding` |
+| App über OAuth verbinden | `/connect`, `components/connect-form.tsx` | Login, nur aus einer Anfrage an `/api/auth/oauth2/authorize` | Seite nennt App und Ziel der Weiterleitung; ohne Sitzung zuerst `/sign-in`, danach zurück; Zustimmen führt zur App, Ablehnen mit `access_denied` |
 | Gesundheitsprüfung | `/health` (Web), `GET :3120/health` (API) | offen | Web 200, `/v1/health` bestätigt API und Datenbank, API `ok:true, db:true` |
 | Fehlerseite und unbekannte URL | `components/error-page.tsx`, `routes/__root.tsx` | automatisch | Erzwungener Fehler bietet Wiederholen an. Eine unbekannte URL liefert HTTP 404. |
 
@@ -161,6 +162,18 @@ Gleicher Fachvertrag wie Web und CLI, definiert in `docs/CONTRACT.md`. Abnahme: 
 | Steuern und Berichte | `ustva`, `zm`, `euer`, `reports`, `filings`, `export`, `dashboard`, `stats` | Token read |
 | Ergebnisverwendung | `appropriations` | Token read, Prüfen und Buchen Owner-Token write und admin |
 | Zugriff | `users`, `tokens`, Auth (Better Auth), `GET /health`, `GET /v1` | Session bzw. Token |
+
+## MCP (`apps/api/src/mcp`, Adresse `/mcp`)
+
+Einrichtung in [MCP.md](MCP.md). Zugang: API-Token oder verbundene App.
+
+| Feature | Ort | Abnahmekriterium |
+| --- | --- | --- |
+| Acht Werkzeuge | `mcp.controller.ts`, `tools.ts` | Ein MCP-Client listet `overview`, `search_functions`, `describe_function`, `read`, `write`, `commit`, `upload_file`, `download_file`; ohne Anmeldung 401 mit `WWW-Authenticate` |
+| Funktionskatalog | `operations.ts`, `catalogue.ts` | `operations.spec.ts` schlägt fehl, wenn eine API-Route weder angeboten noch gesperrt ist |
+| Beleg bis Festschreibung, Rechnung bis PDF | `mcp.pg.spec.ts` | Beides läuft mit einem echten MCP-Client durch; Zahlen gleich der API |
+| Wiederholung | `requests.ts` | Gleiche `request_id` liefert das erste Ergebnis mit `replayed`, kein zweiter Datensatz |
+| Anmeldung über OAuth | `oauth.ts`, `oauth.pg.spec.ts` | Registrierung, Zustimmung, Token, Aufruf; nach dem Trennen 401 |
 
 ## CLI (`apps/cli`, Befehl `openfibu`)
 

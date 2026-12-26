@@ -41,7 +41,7 @@ class ToolError extends Error {
 
 const HINTS: Record<string, string> = {
   insufficient_scope:
-    'Diese Verbindung darf das nicht. Der Benutzer kann sie unter Einstellungen → API-Tokens mit mehr Rechten neu anlegen.',
+    'Diese Verbindung darf das nicht. Der Benutzer kann sie unter Einstellungen → Benutzer und Zugriff mit mehr Rechten neu anlegen.',
   owner_only: 'Das darf nur ein Inhaber.',
   unauthorized: 'Der Zugang ist abgelaufen oder widerrufen.',
   not_found: 'Diesen Eintrag gibt es nicht. ID mit der Listenfunktion prüfen.',
