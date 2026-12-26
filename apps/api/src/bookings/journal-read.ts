@@ -1,5 +1,6 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { sql, type SQL } from 'drizzle-orm';
+import { isAcquisitionSql } from '../assets/acquisition-sql';
 import type { DbExecutor } from '../common/audit';
 import { ordinaryAdvanceEvidence } from '../common/invoice-source-evidence';
 import {
@@ -338,7 +339,7 @@ const originProjection = sql`case
     or exists(select 1 from invoice_service_events e where e.tenant_id=bookings.tenant_id
       and e.id=bookings.monthly_service_event_id and e.command->>'type' in ('receipt','refund')) then 'payment'
   when bookings.posting_kind like 'asset-%'
-    or exists(select 1 from assets a where a.tenant_id=bookings.tenant_id and a.booking_id=bookings.id)
+    or exists(select 1 from assets a where a.tenant_id=bookings.tenant_id and ${isAcquisitionSql('a', sql`bookings.id`)})
     or exists(select 1 from asset_depreciations d where d.tenant_id=bookings.tenant_id and d.booking_id=bookings.id)
     or exists(select 1 from asset_disposals d where d.tenant_id=bookings.tenant_id
       and bookings.id in (d.depreciation_booking_id,d.residual_booking_id,d.sale_revenue_booking_id)) then 'asset'
@@ -401,9 +402,13 @@ function sourceCtes(tenant: string, ids: string[]): SQL {
     union all
     select 'booking',a.booking_id,'asset',a.id from assets a where a.tenant_id=${tenant} and a.booking_id is not null
     union all
+    select 'booking',x.id::uuid,'asset',a.id from assets a cross join lateral jsonb_array_elements_text(a.plan_snapshot->0->'extra_booking_ids') x(id) where a.tenant_id=${tenant}
+    union all
     select 'booking',d.booking_id,'asset',d.asset_id from asset_depreciations d where d.tenant_id=${tenant} and d.booking_id is not null
     union all
     select 'asset',a.id,'booking',a.booking_id from assets a where a.tenant_id=${tenant} and a.booking_id is not null
+    union all
+    select 'asset',a.id,'booking',x.id::uuid from assets a cross join lateral jsonb_array_elements_text(a.plan_snapshot->0->'extra_booking_ids') x(id) where a.tenant_id=${tenant}
     union all
     select 'booking',v.id,'asset_disposal',d.id from asset_disposals d
     cross join lateral (values (d.depreciation_booking_id),(d.residual_booking_id),(d.sale_revenue_booking_id)) v(id)
@@ -503,6 +508,33 @@ export async function journalDocumentIds(
     (result.rows as Array<{ booking_id: string; documents: string[] }>).map(
       (row) => [row.booking_id, row.documents],
     ),
+  );
+}
+
+/** Documents and invoices behind entries, reached upstream through payment,
+ * bank line, reversed entry, tax source or asset. Attachments of an invoice
+ * are no bookkeeping evidence. */
+export async function journalOriginals(
+  tx: Pick<DbExecutor, 'execute'>,
+  tenant: string,
+  ids: string[],
+): Promise<Map<string, { documents: string[]; invoices: string[] }>> {
+  if (!ids.length) return new Map();
+  const result = await tx.execute(sql`with recursive ${sourceCtes(tenant, ids)}
+    select n.booking_id,
+      coalesce(array_agg(distinct d.id::text) filter (where d.id is not null),'{}') as documents,
+      coalesce(array_agg(distinct n.id::text) filter (where n.kind in ('invoice','invoice_correction')),'{}') as invoices
+    from source_nodes n left join documents d on n.kind='document' and d.id=n.id and d.tenant_id=${tenant}
+      and d.kind<>'invoice_attachment'
+    group by n.booking_id`);
+  return new Map(
+    (
+      result.rows as Array<{
+        booking_id: string;
+        documents: string[];
+        invoices: string[];
+      }>
+    ).map(({ booking_id, ...originals }) => [booking_id, originals]),
   );
 }
 

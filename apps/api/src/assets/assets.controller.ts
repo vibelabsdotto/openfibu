@@ -10,6 +10,7 @@ import {
   Query,
 } from '@nestjs/common';
 import {
+  IsArray,
   IsBoolean,
   IsDefined,
   IsInt,
@@ -77,6 +78,11 @@ export class CreateAssetDto {
   @IsOptional()
   @IsString()
   booking_id?: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  extra_booking_ids?: string[];
 
   @IsOptional()
   @IsString()

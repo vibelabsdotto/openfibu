@@ -8,6 +8,7 @@ import {
 } from './migration-lineage';
 import { sql } from 'drizzle-orm';
 import { existsSync, readFileSync } from 'node:fs';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { Pool, PoolClient } from 'pg';
@@ -45,6 +46,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
   readonly pool: Pool;
   readonly db: NodePgDatabase<typeof databaseSchema>;
   isReady = false;
+  private readonly outer = new AsyncLocalStorage<DbExecutor>();
 
   constructor(readonly databaseUrl = process.env.DATABASE_URL ?? '') {
     if (!databaseUrl) {
@@ -298,6 +300,12 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /** Every `transaction` opened inside `fn` joins `tx`: several services, one
+   * commit. An error must leave `fn`, or half of the work would stay. */
+  joining<T>(tx: DbExecutor, fn: () => Promise<T>): Promise<T> {
+    return this.outer.run(tx, fn);
+  }
+
   /**
    * Echte Transaktion auf EINER ausgecheckten Connection (P1-01).
    * Alle Statements in `fn` teilen sich einen Client: BEGIN … COMMIT,
@@ -310,6 +318,8 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     }) => Promise<T>,
     audit?: { actor?: string; reason?: string },
   ): Promise<T> {
+    const outer = this.outer.getStore();
+    if (outer) return fn(outer);
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');

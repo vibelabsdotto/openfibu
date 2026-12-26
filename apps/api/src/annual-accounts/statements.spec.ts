@@ -1,5 +1,11 @@
 import { toMinor } from '../money';
 import {
+  linesVersion,
+  partnerShares,
+  splitByPartner,
+  type PartnerEntry,
+} from './partner-balances';
+import {
   annualStatements,
   balanceLayout,
   incomeLayout,
@@ -220,6 +226,59 @@ describe('annual statements of a corporation', () => {
       m6: 70,
       m8: 30,
     });
+  });
+});
+
+describe('receivables and debts per business partner', () => {
+  const entry = (
+    number: string,
+    amount: number,
+    contact: string | null,
+    document: string,
+    date = '2026-06-01',
+  ): PartnerEntry => ({
+    account: number,
+    date,
+    amount: eur(amount),
+    contact,
+    documents: [document],
+    source: `${document}-${amount}`,
+  });
+  const split = (balances: AccountBalance[], entries: PartnerEntry[]) => {
+    const shares = partnerShares(entries, '2026-12-31');
+    return {
+      ...shares,
+      balances: splitByPartner(balances, new Map(), shares.opposite),
+    };
+  };
+
+  it('shows an overpaid customer as a debt and keeps the account', () => {
+    const { balances, unassigned } = split(
+      [account('1800', 1000), account('1200', 300), account('2900', -1300)],
+      [
+        entry('1200', 500, 'a', 're-1'),
+        entry('1200', 100, 'b', 're-2'),
+        // The payment has no contact, its document belongs to b.
+        entry('1200', -300, null, 're-2'),
+        entry('1200', -900, 'a', 're-1', '2027-01-05'),
+      ],
+    );
+    expect(unassigned.size).toBe(0);
+    const s = annualStatements(balances);
+    expect(amounts(s.assets)).toMatchObject({ 'a.B.II.1': 500 });
+    expect(amounts(s.liabilities)).toMatchObject({ 'l.C.8': 200 });
+    expect(s.totals.assets).toBe(eur(1500));
+    expect(balances.filter((b) => b.number === '1200')).toHaveLength(2);
+    expect(linesVersion(balances)).not.toBe(linesVersion(FOUNDING));
+  });
+
+  it('names a credit without a partner and leaves it netted', () => {
+    const { balances, unassigned } = split(
+      [account('1800', 900), account('3300', -100), account('2900', -800)],
+      [entry('3300', -400, 'a', 'er-1'), entry('3300', 300, null, 'er-2')],
+    );
+    expect(unassigned.get('3300')).toBe(eur(300));
+    expect(balances).toHaveLength(3);
   });
 });
 

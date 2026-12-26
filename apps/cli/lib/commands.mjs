@@ -225,7 +225,7 @@ for (const key of ["asset add", "asset update"]) COMMAND_FLAGS[key].push("parent
 COMMAND_FLAGS.assets.push("parent-id");
 for (const key of ["bookings", "documents", "accounts", "skr", "contacts", "articles", "invoices", "quotes", "assets", "categories", "category list", "reminders", "number-ranges", "number-ranges list"]) COMMAND_FLAGS[key].push("archived");
 COMMAND_FLAGS.setup.push("invoice-prefix", "invoice-letter", "quote-prefix", "quote-letter", "skr-account");
-COMMAND_FLAGS["asset add"].push("movable-asset", "independently-usable", "fixed-asset-coa-id", "depreciation-coa-id", "declining-rate");
+COMMAND_FLAGS["asset add"].push("extra-booking-ids", "movable-asset", "independently-usable", "fixed-asset-coa-id", "depreciation-coa-id", "declining-rate");
 COMMAND_FLAGS["asset update"].push("declining-rate");
 
 /**
@@ -1482,7 +1482,15 @@ Usage:
   openfibu asset add --name <v> --acquired-at <iso> --cost <eur>
                             --method linear|declining|gwg --movable-asset true|false
                             --fixed-asset-coa-id <id> --depreciation-coa-id <id>
+                            --booking-id <uuid> [--extra-booking-ids <uuid>,<uuid>]
                             [--category-id <id>] [--useful-life <years>] [--notes <v>]
+      Der Kauf steht festgeschrieben auf einem Anlagenkonto: 500 (Büro, Geräte),
+      470 (degressiv) oder 670 (gwg, bis 800 EUR netto). Auch ohne ausgewiesene
+      Umsatzsteuer, zum Beispiel bei Differenzbesteuerung. Nebenkosten wie
+      Versand (§ 255 Abs. 1 HGB) auf dasselbe Konto buchen und mit
+      --extra-booking-ids dazunehmen. --cost ist die Summe aller Buchungen, netto
+      plus nicht abziehbare Umsatzsteuer. asset_acquisition_mismatch nennt beide
+      Beträge und den Unterschied. Der letzte Monat des Geschäftsjahres muss offen sein.
   Kategorien: openfibu asset-categories
   openfibu asset depreciate --id <id> --year <yyyy>
   openfibu asset dispose <id> --disposed-at YYYY-MM-DD
@@ -1520,6 +1528,8 @@ export async function cmdAssetAdd(args, ctx) {
     method: need(args, "method", "openfibu asset add needs --method linear|declining|gwg")
   };
   copyOpts(args, body, [...ASSET_FIELDS, ["movable-asset", "movable_asset"], ["independently-usable", "independently_usable"], ["fixed-asset-coa-id", "fixed_asset_coa_id"], ["depreciation-coa-id", "depreciation_coa_id"]]);
+  const extras = flag(args, "extra-booking-ids");
+  if (extras !== undefined) body.extra_booking_ids = String(extras).split(",").map((id) => id.trim()).filter(Boolean);
   const data = await request(url, { method: "POST", path: "/v1/assets", body, token: key });
   const a = data?.asset ?? data;
   emit(ctx, `Anlage angelegt ${a.inventory_number ?? a.id ?? ""} („${a.name ?? body.name}")`, data);

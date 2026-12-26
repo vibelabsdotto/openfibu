@@ -1,6 +1,6 @@
 "use client"
 
-import { useId, useState } from "react"
+import { useCallback, useId, useState } from "react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -34,6 +34,9 @@ function AssetCreateContent({ owner, opener, documentId, onClosed, onSaved }: Pr
   const [revision, setRevision] = useState(0)
   const categories = useBookkeepingResource<{ categories: AssetCategory[] }>(owner, "/v1/asset-categories", revision)
   const [acquisition, setAcquisition] = useState<AssetAcquisition | null>(null)
+  const [extras, setExtras] = useState<AssetAcquisition[]>([])
+  const [adding, setAdding] = useState(false)
+  const cost = [...(acquisition ? [acquisition] : []), ...extras].reduce((sum, item) => sum + item.amount, 0)
   const [name, setName] = useState("")
   const [notes, setNotes] = useState("")
   const [category, setCategory] = useState("")
@@ -55,8 +58,11 @@ function AssetCreateContent({ owner, opener, documentId, onClosed, onSaved }: Pr
   const valid = acquisition && name.trim().length > 0 && name.trim().length <= 255 && (!category || selectedCategory) && method && lifeValid && rateValid && movable && (method !== "gwg" || independent)
   function changed() { setPreview(null); setReviewed(false); write.setError(null) }
   function chooseAcquisition(item: AssetAcquisition) {
-    setAcquisition(item); setName(""); setNotes(""); setCategory(""); setMethod(""); setLife(""); setRate(""); setMovable(false); setIndependent(false); changed()
+    setAcquisition(item); setExtras([]); setAdding(false); setName(""); setNotes(""); setCategory(""); setMethod(""); setLife(""); setRate(""); setMovable(false); setIndependent(false); changed()
   }
+  const fits = useCallback((item: AssetAcquisition) =>
+    !!acquisition && item.id !== acquisition.id && !extras.some((extra) => extra.id === item.id) &&
+    item.fixed_asset_account.id === acquisition.fixed_asset_account.id, [acquisition, extras])
   function input(): AssetCreateInput | null {
     if (!valid || !acquisition || !method) return null
     const usefulLife = needsLife ? life : selectedCategory?.useful_life_years
@@ -66,7 +72,7 @@ function AssetCreateContent({ owner, opener, documentId, onClosed, onSaved }: Pr
       ...(method === "declining" ? { declining_rate_pct: rate } : {}),
       booking_id: acquisition.id, acquired_at: acquisition.booking_date,
       // Reuse exact SCALE=4 serialization, not the rounded display amount_eur.
-      cost_eur: minorInput(acquisition.amount), fixed_asset_coa_id: acquisition.fixed_asset_account.id,
+      cost_eur: minorInput(cost), ...(extras.length ? { extra_booking_ids: extras.map((item) => item.id) } : {}), fixed_asset_coa_id: acquisition.fixed_asset_account.id,
       depreciation_coa_id: acquisition.depreciation_account.id,
       movable_asset: movable, independently_usable: independent,
     }
@@ -89,7 +95,7 @@ function AssetCreateContent({ owner, opener, documentId, onClosed, onSaved }: Pr
     if (!current || !preview || !reviewed || !acquisition || locked || JSON.stringify(current) !== JSON.stringify(preview.request)) return
     const intent: Extract<PendingAssetWrite, { kind: "create" }> = {
       kind: "create", request: { ...preview.request, expected_fingerprint: preview.data.fingerprint },
-      cost: acquisition.amount, schedule: preview.data.schedule,
+      cost, schedule: preview.data.schedule,
     }
     void write.perform(async (signal) => {
       const response = await write.send<Asset>(intent, "/v1/assets", "POST", intent.request, signal).catch((cause) => {
@@ -121,12 +127,22 @@ function AssetCreateContent({ owner, opener, documentId, onClosed, onSaved }: Pr
           {!acquisition ? <AssetAcquisitionPicker owner={owner} documentId={documentId} disabled={locked} onSelect={chooseAcquisition} /> : <>
             <dl className="grid min-w-0 grid-cols-1 gap-3 text-sm sm:grid-cols-2">
               <div><dt className="text-muted-foreground">Anschaffung</dt><dd>{acquisition.document_number || "Ohne Belegnummer"} vom {formatDate(acquisition.booking_date)}</dd></div>
-              <div><dt className="text-muted-foreground">Anschaffungswert</dt><dd className="tabular-nums">{formatMoney(acquisition.amount)}</dd></div>
+              <div><dt className="text-muted-foreground">Anschaffungswert</dt><dd className="tabular-nums">{formatMoney(cost)}</dd></div>
               <div><dt className="text-muted-foreground">Anlagenkonto</dt><dd className="break-words">{accountLabel(acquisition.fixed_asset_account)}</dd></div>
               <div><dt className="text-muted-foreground">AfA-Konto</dt><dd className="break-words">{accountLabel(acquisition.depreciation_account)}</dd></div>
             </dl>
             <SourceLinks owner={owner} sources={[{ kind: "booking", id: acquisition.id, label: "Anschaffungsbuchung öffnen" }]} documents={acquisition.documents} />
-            <BookkeepingDrawerActions><Button variant="outline" disabled={locked} className="h-auto min-h-8 whitespace-normal" onClick={() => { setAcquisition(null); changed() }}>Andere Anschaffung wählen</Button></BookkeepingDrawerActions>
+            {extras.length > 0 && <ul className="flex min-w-0 flex-col gap-2 text-sm" aria-label="Nebenkosten">
+              {extras.map((item) => <li key={item.id} className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+                <span className="min-w-0 break-words">Dazu {item.document_number || "ohne Belegnummer"} vom {formatDate(item.booking_date)}: <span className="tabular-nums">{formatMoney(item.amount)}</span></span>
+                <Button variant="ghost" size="sm" disabled={locked} onClick={() => { setExtras((list) => list.filter((extra) => extra.id !== item.id)); changed() }}>Entfernen</Button>
+              </li>)}
+            </ul>}
+            {adding && <div className="flex min-w-0 flex-col gap-2">
+              <p className="text-sm text-muted-foreground">Versand, Zoll und Montage gehören zu den Anschaffungskosten (§ 255 Abs. 1 HGB). Wählbar ist, was auf demselben Anlagenkonto gebucht ist.</p>
+              <AssetAcquisitionPicker owner={owner} disabled={locked} fits={fits} onSelect={(item) => { setExtras((list) => [...list, item]); setAdding(false); changed() }} />
+            </div>}
+            <BookkeepingDrawerActions><Button variant="outline" disabled={locked} className="h-auto min-h-8 whitespace-normal" onClick={() => setAdding((value) => !value)}>{adding ? "Auswahl schließen" : "Nebenkosten hinzufügen"}</Button><Button variant="outline" disabled={locked} className="h-auto min-h-8 whitespace-normal" onClick={() => { setAcquisition(null); setExtras([]); setAdding(false); changed() }}>Andere Anschaffung wählen</Button></BookkeepingDrawerActions>
           </>}
         </section>
         {acquisition && <>

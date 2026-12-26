@@ -9,7 +9,7 @@ import {
 import { sql } from 'drizzle-orm';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Asset } from '../db/assets_time';
-import { toEur, toMinor } from '../money';
+import { formatDe, toEur, toMinor } from '../money';
 import {
   computeSchedule,
   currentPlan,
@@ -39,15 +39,19 @@ import {
 } from '../common/tax-cases';
 import { BilanzService } from '../bilanz/bilanz.service';
 import { validatedFrozenPlan } from './frozen-plan';
+import { isAcquisitionSql } from './acquisition-sql';
 import {
   accountMappingMatches,
   accountRef,
   acquisitionDocuments,
+  acquisitionEntries,
   acquisitionCost,
-  acquisitionMatches,
+  acquisitionProblem,
+  extraAcquisitions,
   protectedJournalDraft,
   assetAccounts,
   documentRef,
+  withExtraAcquisitions,
   type AccountRef,
   type DocumentRef,
 } from './asset-relations';
@@ -115,6 +119,7 @@ export interface CreateAssetInput {
   declining_rate_pct?: unknown;
   parent_id?: unknown;
   booking_id?: unknown;
+  extra_booking_ids?: unknown;
   fixed_asset_coa_id?: unknown;
   depreciation_coa_id?: unknown;
   movable_asset?: unknown;
@@ -145,6 +150,8 @@ export interface AssetDto {
   useful_life_years: number | null;
   parent_id: string | null;
   booking_id: string | null;
+  /** Further bookings of the same acquisition, e.g. shipping. */
+  extra_booking_ids: string[];
   notes: string;
   fixed_asset_coa_id: string | null;
   depreciation_coa_id: string | null;
@@ -218,6 +225,7 @@ export function mapAsset(row: AssetRow): AssetDto {
       row.usefulLifeYears == null ? null : Number(row.usefulLifeYears),
     parent_id: row.parentId,
     booking_id: row.bookingId,
+    extra_booking_ids: extraAcquisitions(row.planSnapshot),
     notes: row.notes,
     fixed_asset_coa_id: row.fixedAssetCoaId ?? null,
     depreciation_coa_id: row.depreciationCoaId ?? null,
@@ -257,6 +265,18 @@ function uuid(value: unknown): string | null {
   if (typeof value !== 'string' || !UUID_RE.test(value)) bad();
   return value;
 }
+function bookingIds(value: unknown): string[] {
+  if (value == null) return [];
+  if (!Array.isArray(value) || value.length > 50) bad();
+  const ids = value.map((id) => uuid(id)?.toLowerCase() ?? bad());
+  if (new Set(ids).size !== ids.length) bad();
+  return ids;
+}
+/** Last day of the fiscal year a day belongs to. */
+const yearEnd = (
+  facts: Awaited<ReturnType<typeof readYearFacts>>,
+  day: string,
+): string => fiscalYearAt(facts, day)?.to ?? `${day.slice(0, 4)}-12-31`;
 function money(value: unknown): number {
   if (typeof value !== 'string' && typeof value !== 'number') bad();
   try {
@@ -596,8 +616,12 @@ export class AssetsService {
     rows: AssetRow[],
     exec: DbExecutor,
   ): Promise<Map<string, AssetReferences>> {
+    const bookingsOf = (row: AssetRow) => [
+      ...(row.bookingId ? [row.bookingId] : []),
+      ...extraAcquisitions(row.planSnapshot),
+    ];
     const documents = await acquisitionDocuments(exec, [
-      ...new Set(rows.flatMap((row) => (row.bookingId ? [row.bookingId] : []))),
+      ...new Set(rows.flatMap(bookingsOf)),
     ]);
     const accounts = await assetAccounts(exec, [
       ...new Set(
@@ -612,9 +636,13 @@ export class AssetsService {
       rows.map((row) => [
         row.id,
         {
-          documents: (documents.get(row.bookingId ?? '') ?? []).map(
-            documentRef,
-          ),
+          documents: [
+            ...new Map(
+              bookingsOf(row)
+                .flatMap((id) => documents.get(id) ?? [])
+                .map((d) => [d.id, documentRef(d)]),
+            ).values(),
+          ],
           fixed_asset_account: accountRef(
             accounts.get(row.fixedAssetCoaId ?? ''),
           ),
@@ -636,32 +664,42 @@ export class AssetsService {
       await tx.execute(
         sql`set transaction isolation level repeatable read, read only`,
       );
-      const found =
-        await tx.execute(sql`select b.*,b.booking_date::text as booking_date,booking_tax_components_valid(b) as tax_components_valid from bookings b
+      const found = await tx.execute(sql`select b.id from bookings b
+        join chart_of_accounts c on c.tenant_id=b.tenant_id and c.id=b.coa_id and c.number in ('470','500','670')
         where b.tenant_id=${tenantId()} and b.type='entry' and (b.status='posted' or (b.status='draft' and b.journal_draft_version='period-lock-v1' and b.journal_group_id is not null and b.posted_at is null)) and b.amount>0
           and ${workflowRecordFilter('booking', sql`b.id`)}
-          and not exists(select 1 from assets a where a.tenant_id=b.tenant_id and a.booking_id=b.id)
-          and not exists(select 1 from accounting_periods p where p.tenant_id=b.tenant_id
-            and p.period=to_char(b.booking_date,'YYYY-MM') and p.locked)
+          and not exists(select 1 from assets a where a.tenant_id=b.tenant_id and ${isAcquisitionSql('a', sql`b.id`)})
         order by b.booking_date desc,b.id`);
-      const rows = found.rows as Array<
+      const rows = (await acquisitionEntries(
+        tx,
+        (found.rows as Array<{ id: string }>).map((r) => r.id),
+      )) as Array<
         Record<string, unknown> & {
           id: string;
           booking_date: string;
           coa_id: string;
         }
       >;
+      const facts = await readYearFacts(tx);
+      const closed = await tx.execute(
+        sql`select period from accounting_periods where tenant_id=${tenantId()} and locked`,
+      );
+      const locked = new Set(
+        (closed.rows as Array<{ period: string }>).map((r) => r.period),
+      );
       const accounts = await assetAccounts(tx, undefined, true);
       const candidates = rows.filter((row) => {
         const fixed = accounts.get(row.coa_id);
         return (
           !!fixed &&
-          acquisitionMatches(
-            row,
-            fixed.id,
-            acquisitionCost(row) ?? -1,
-            row.booking_date,
-          ) &&
+          !locked.has(yearEnd(facts, row.booking_date).slice(0, 7)) &&
+          acquisitionProblem([row], {
+            ids: [row.id],
+            fixed,
+            cost: acquisitionCost(row) ?? -1,
+            acquired_at: row.booking_date,
+            same_year: () => true,
+          }) === null &&
           ['linear', 'gwg'].some((method) =>
             [...accounts.values()].some((expense) =>
               accountMappingMatches(fixed, expense, method),
@@ -679,11 +717,7 @@ export class AssetsService {
         const cost = acquisitionCost(row);
         if (cost === null) continue;
         const fixed = accounts.get(row.coa_id);
-        if (
-          !fixed ||
-          !acquisitionMatches(row, fixed.id, cost, row.booking_date)
-        )
-          continue;
+        if (!fixed) continue;
         const refs = documents.get(row.id) ?? [];
         if (
           !refs.some((d) => d.has_original) ||
@@ -784,20 +818,31 @@ export class AssetsService {
   }
   private async checkAcquisition(
     exec: DbExecutor,
-    bookingId: string,
-    fixed: string,
+    ids: string[],
+    fixed: AccountRef,
     cost: number,
     acquiredAt: string,
+    facts: Awaited<ReturnType<typeof readYearFacts>>,
     lock = true,
-  ): Promise<Record<string, unknown>> {
-    if (lock) await assertWorkflowRecordActive(exec, 'booking', bookingId);
-    const result = await exec.execute(
-      sql`select b.*,b.booking_date::text as booking_date,booking_tax_components_valid(b) as tax_components_valid from bookings b where b.id=${bookingId} and b.tenant_id=${tenantId()} and ${workflowRecordFilter('booking', sql`b.id`)} ${lock ? sql`for update` : sql``}`,
-    );
-    const entry = result.rows[0] as Record<string, unknown> | undefined;
-    if (!acquisitionMatches(entry, fixed, cost, acquiredAt))
-      bad('asset_acquisition_mismatch');
-    return entry!;
+  ) {
+    if (lock)
+      for (const id of ids)
+        await assertWorkflowRecordActive(exec, 'booking', id);
+    const entries = await acquisitionEntries(exec, ids, lock);
+    const end = yearEnd(facts, acquiredAt);
+    const problem = acquisitionProblem(entries, {
+      ids,
+      fixed,
+      cost,
+      acquired_at: acquiredAt,
+      same_year: (day) => yearEnd(facts, day) === end,
+    });
+    if (problem)
+      throw new BadRequestException({
+        error: 'asset_acquisition_mismatch',
+        ...problem,
+      });
+    return entries;
   }
   private async prepareCreate(
     exec: DbExecutor,
@@ -816,8 +861,14 @@ export class AssetsService {
     const expense = uuid(data.depreciation_coa_id);
     let life = lifeOf(data.useful_life_years);
     if (!name || name.length > 255 || !METHODS.has(method) || !acquired) bad();
-    if (method === 'gwg' && cost > 8_000_000) bad();
+    if (method === 'gwg' && cost > 8_000_000)
+      throw new BadRequestException({
+        error: 'asset_gwg_limit',
+        message: `${formatDe(cost)} € sind mehr als 800 € netto. Damit ist es kein geringwertiges Wirtschaftsgut (§ 6 Abs. 2 EStG). Buche den Kauf auf 500 und schreibe ihn über die Nutzungsdauer ab.`,
+      });
     if (!bookingId) bad('asset_acquisition_required');
+    const extras = bookingIds(data.extra_booking_ids);
+    if (extras.includes(bookingId)) bad('asset_acquisition_already_linked');
     if (
       data.movable_asset !== true ||
       (method === 'gwg' && (data.independently_usable !== true || parent))
@@ -838,7 +889,11 @@ export class AssetsService {
     )
       bad();
     const tid = tenantId();
-    await assertPeriodOpen(exec, acquiredAt);
+    const facts = await readYearFacts(exec);
+    // The entry changes nothing in the month of the purchase. It must not be
+    // added once the last month of the year is locked: depreciation goes there.
+    const lastDay = yearEnd(facts, acquiredAt);
+    await assertPeriodOpen(exec, lastDay);
     if (lock) {
       // Inventory and duplicate checks remain serialized by the writer.
       await exec.execute(
@@ -869,23 +924,27 @@ export class AssetsService {
       method,
       lock,
     );
+    const all = [bookingId, ...extras];
     const acquisition = await this.checkAcquisition(
       exec,
-      bookingId,
-      fixed!,
+      all,
+      accounts.fixed,
       cost,
       acquiredAt,
+      facts,
       lock,
     );
     const duplicate = await exec.execute(
-      sql`select id from assets where booking_id=${bookingId} and tenant_id=${tid}`,
+      sql`select a.id from assets a where a.tenant_id=${tid} and (${sql.join(
+        all.map((id) => isAcquisitionSql('a', sql`${id}::uuid`)),
+        sql` or `,
+      )})`,
     );
     if (duplicate.rows.length) conflict('asset_acquisition_already_linked');
-    const documents =
-      (await acquisitionDocuments(exec, [bookingId], true)).get(bookingId) ??
-      [];
-    if (!documents.some((document) => document.has_original))
+    const evidence = await acquisitionDocuments(exec, all, true);
+    if (all.some((id) => !(evidence.get(id) ?? []).some((d) => d.has_original)))
       bad('asset_acquisition_evidence_required');
+    const documents = all.flatMap((id) => evidence.get(id) ?? []);
     if (lock)
       for (const document of documents)
         await assertWorkflowRecordActive(exec, 'document', document.id);
@@ -898,16 +957,18 @@ export class AssetsService {
             life,
           )
         : null;
-    const facts = await readYearFacts(exec);
-    const plan = computeSchedule(
-      {
-        costMinor: cost,
-        acquiredAt,
-        usefulLifeYears: life,
-        method,
-        decliningRatePct: rate,
-      },
-      (year) => fiscalYears(facts, year),
+    const plan = withExtraAcquisitions(
+      computeSchedule(
+        {
+          costMinor: cost,
+          acquiredAt,
+          usefulLifeYears: life,
+          method,
+          decliningRatePct: rate,
+        },
+        (year) => fiscalYears(facts, year),
+      ),
+      extras,
     );
     if ((method === 'declining' && rate === null) || !plan.length)
       bad('asset_depreciation_unsupported');
@@ -929,14 +990,14 @@ export class AssetsService {
     const fingerprint = createHash('sha256')
       .update(
         JSON.stringify({
-          version: 'asset-preview-v1',
+          version: 'asset-preview-v2',
           tenant: tid,
           input: normalized,
           accounts,
           acquisition,
           documents,
           parent: parentRow,
-          period: { date: acquiredAt, locked: false },
+          period: { date: lastDay, locked: false },
           plan,
         }),
       )
@@ -1121,7 +1182,7 @@ export class AssetsService {
       await tx.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
       const row = await this.findById(id, tx, true);
       if (await readDisposal(tx, id)) conflict('asset_already_disposed');
-      const { plan, stored } = await this.plan(row, tx);
+      const { plan, stored, facts } = await this.plan(row, tx);
       const posted = await this.postedRows(id, tx);
       this.reconcile(row, plan, posted);
       const isPosted = (item: ScheduleRow) =>
@@ -1156,7 +1217,7 @@ export class AssetsService {
         conflict('asset_prior_depreciation_missing');
       const date = rowEnd(target);
       await assertPeriodOpen(tx, date);
-      await this.checkAccounts(
+      const accounts = await this.checkAccounts(
         tx,
         row.fixedAssetCoaId ?? null,
         row.depreciationCoaId ?? null,
@@ -1166,10 +1227,11 @@ export class AssetsService {
         conflict('asset_acquisition_required');
       await this.checkAcquisition(
         tx,
-        row.bookingId,
-        row.fixedAssetCoaId,
+        [row.bookingId, ...extraAcquisitions(row.planSnapshot)],
+        accounts.fixed,
         Number(row.cost),
         row.acquiredAt,
+        facts,
       );
       const bookingId = randomUUID();
       const journalGroupId = randomUUID();
@@ -1181,7 +1243,7 @@ export class AssetsService {
       if (plan !== stored) {
         // The fiscal year moved: posted years stay, the open ones follow it.
         await tx.execute(
-          sql`update assets set plan_snapshot=${JSON.stringify(plan)}::jsonb,
+          sql`update assets set plan_snapshot=${JSON.stringify(withExtraAcquisitions(plan, extraAcquisitions(stored)))}::jsonb,
             basis_year=${plan[0].year}, plan_version=plan_version+1
             where tenant_id=${tenantId()} and id=${id}`,
         );
@@ -1276,7 +1338,7 @@ export class AssetsService {
             )
           )
             conflict('asset_prior_depreciation_missing');
-          await this.checkAccounts(
+          const accounts = await this.checkAccounts(
             tx,
             row.fixedAssetCoaId,
             row.depreciationCoaId,
@@ -1284,10 +1346,11 @@ export class AssetsService {
           );
           await this.checkAcquisition(
             tx,
-            row.bookingId!,
-            row.fixedAssetCoaId!,
+            [row.bookingId!, ...extraAcquisitions(row.planSnapshot)],
+            accounts.fixed,
             Number(row.cost),
             row.acquiredAt,
+            facts,
           );
           const evidence = await disposalEvidence(tx, document);
           await assertWorkflowRecordActive(tx, 'skr', residualCoa);

@@ -15,6 +15,8 @@ export type Asset = {
   id: string; inventory_number: string; name: string; category_id: string | null;
   acquired_at: string; cost: number; cost_eur: string; method: AssetMethod;
   useful_life_years: number | null; parent_id: string | null; booking_id: string | null;
+  /** Further bookings of the same purchase, e.g. shipping. */
+  extra_booking_ids?: string[];
   notes: string; fixed_asset_coa_id: string | null; depreciation_coa_id: string | null;
   declining_rate_pct: number | null; plan_version: number; schedule_status: "frozen" | "review_required";
 }
@@ -60,6 +62,8 @@ export type AssetCreateInput = {
   method: AssetMethod; useful_life_years?: string; declining_rate_pct?: string;
   booking_id: string; fixed_asset_coa_id: string; depreciation_coa_id: string;
   movable_asset: boolean; independently_usable: boolean; notes: string;
+  /** Further bookings of the same purchase, e.g. shipping. */
+  extra_booking_ids?: string[];
 }
 export type AssetPreview = { fingerprint: string; schedule: AssetScheduleRow[] }
 export type PendingAssetWrite =
@@ -78,6 +82,8 @@ export function accountLabel(account: BookkeepingAccount | null) {
 export function assetOwnerKey(owner: BookkeepingOwner) {
   return JSON.stringify([owner.userId, owner.tenantId, owner.sessionId])
 }
+// The API names the entry and both amounts, which no fixed text can.
+const explained = new Set(["asset_acquisition_mismatch", "asset_gwg_limit"])
 // This class contains only locally authored messages, never server text.
 export class AssetUiError extends Error {}
 const assetErrors: Record<string, string> = {
@@ -86,6 +92,7 @@ const assetErrors: Record<string, string> = {
   asset_acquisition_required: "Eine passende bestätigte Anschaffungsbuchung oder ein geschützter Anschaffungsentwurf ist erforderlich.",
   asset_acquisition_evidence_required: "Zur Anschaffung fehlt ein bestätigtes Original. Bitte den Beleg und seine Herkunft prüfen.",
   asset_acquisition_mismatch: "Die Anschaffung passt nicht mehr zu Datum, Wert oder Anlagenkonto. Bitte neu auswählen.",
+  asset_gwg_limit: "Mehr als 800 € netto sind kein geringwertiges Wirtschaftsgut (§ 6 Abs. 2 EStG). Buche den Kauf auf 500 und schreibe ihn über die Nutzungsdauer ab.",
   asset_accounts_invalid: "Die Konten passen nicht zur gewählten Abschreibungsmethode.",
   asset_category_invalid: "Diese Kategorie ist nicht mehr verfügbar. Bitte neu auswählen.",
   asset_eligibility_required: "Bitte die bewegliche Anlage und bei GWG die selbstständige Nutzbarkeit ausdrücklich bestätigen.",
@@ -100,6 +107,7 @@ const assetErrors: Record<string, string> = {
 }
 export function assetError(error: unknown) {
   if (error instanceof AssetUiError) return error.message
+  if (error instanceof BookkeepingApiError && error.detail && explained.has(error.code)) return error.detail
   return error instanceof BookkeepingApiError ? assetErrors[error.code] ?? bookkeepingError(error) : bookkeepingError(error)
 }
 export function assetIssue(code: string) {
@@ -153,7 +161,7 @@ export async function verifyAssetCreate(owner: BookkeepingOwner, intent: Extract
   if (!id) throw new AssetUiError("Die Anlage konnte nicht eindeutig zugeordnet werden.")
   const asset = await readAsset(owner, id, signal)
   const request = intent.request
-  if (asset.booking_id !== request.booking_id || asset.name !== request.name.trim() || asset.notes !== request.notes ||
+  if (asset.booking_id !== request.booking_id || JSON.stringify([...(asset.extra_booking_ids ?? [])].sort()) !== JSON.stringify([...(request.extra_booking_ids ?? [])].sort()) || asset.name !== request.name.trim() || asset.notes !== request.notes ||
       asset.category_id !== (request.category_id ?? null) || asset.acquired_at !== request.acquired_at || asset.cost !== intent.cost ||
       asset.method !== request.method || asset.useful_life_years !== (request.useful_life_years === undefined ? null : Number(request.useful_life_years)) ||
       asset.fixed_asset_coa_id !== request.fixed_asset_coa_id || asset.depreciation_coa_id !== request.depreciation_coa_id ||

@@ -29,6 +29,9 @@ export interface ScheduleRow {
   to?: string;
   /** Only when more than one fiscal year ends in `year`. */
   part?: number;
+  /** Only on the first row: bookings that belong to the cost beside the
+   * acquisition itself, e.g. shipping (§ 255 Abs. 1 HGB). */
+  extra_booking_ids?: string[];
 }
 /** Last day of the fiscal year of a planned amount. */
 export const rowEnd = (row: { year: number; to?: string }): string =>

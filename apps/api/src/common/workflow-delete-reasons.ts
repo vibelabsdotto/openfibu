@@ -1,4 +1,5 @@
 import { sql, type SQL } from 'drizzle-orm';
+import { isAcquisitionSql } from '../assets/acquisition-sql';
 import { auditMentions } from '../db/audit-mentions';
 
 const MENTIONS = auditMentions(sql`r.before`, sql`r.after`);
@@ -210,7 +211,7 @@ function bookingDeleteReasons(t: SQL, ids: SQL): SQL {
       or exists(select 1 from invoice_service_events r where r.tenant_id=${t} and r.source_bank_id=x.id)
       or exists(select 1 from asset_disposals r where r.tenant_id=${t}
         and (r.sale_revenue_booking_id=x.id or r.depreciation_booking_id=x.id or r.residual_booking_id=x.id))
-      or exists(select 1 from assets r where r.tenant_id=${t} and r.booking_id=x.id)
+      or exists(select 1 from assets r where r.tenant_id=${t} and ${isAcquisitionSql('r', sql`x.id`)})
       or exists(select 1 from booking_documents bd join invoice_service_events se
         on se.tenant_id=bd.tenant_id and se.document_id=bd.document_id
         where bd.tenant_id=${t} and bd.booking_id=x.id)

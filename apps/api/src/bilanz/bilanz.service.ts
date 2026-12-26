@@ -9,6 +9,16 @@ import { workflowRecordFilter } from '../common/workflow-removal';
 import { classifyAccount, type AccountKind } from '../common/account-class';
 import { toEur } from '../money';
 import type { DbExecutor } from '../common/audit';
+import {
+  isPartnerAccount,
+  partnerShares,
+  type PartnerEntry,
+} from '../annual-accounts/partner-balances';
+import {
+  acquisitionCost,
+  acquisitionEntries,
+  extraAcquisitions,
+} from '../assets/asset-relations';
 import { currentPlan, rowEnd, yearKey } from '../assets/depreciation';
 import { validatedFrozenPlan } from '../assets/frozen-plan';
 import {
@@ -23,12 +33,7 @@ import {
   readTaxSource,
   taxSourceColumns,
 } from '../ustva/tax-source';
-import {
-  deductibleTaxAmount,
-  isPairedReverseCharge,
-  taxCaseIssues,
-  type TaxFields,
-} from '../common/tax-cases';
+import { taxCaseIssues, type TaxFields } from '../common/tax-cases';
 
 /** Journal-based accounting preparation, not an approved HGB or tax filing.
  * Official reports use only persisted debit/credit pairs. The opt-in dashboard
@@ -62,6 +67,9 @@ interface DraftIssue {
   booking_id: string;
   reason: string;
 }
+
+const uuidList = (ids: readonly string[]) =>
+  sql`${`{${ids.join(',')}}`}::uuid[]`;
 
 const POSTED = new Set(['posted', 'reversed']);
 
@@ -134,15 +142,33 @@ export class BilanzService {
     return this.databaseService.db;
   }
 
+  /** The same reports inside a transaction that is already open. */
+  within(exec: DbExecutor): BilanzService {
+    return new BilanzService(
+      new Proxy(this.databaseService, {
+        get(_target, key) {
+          if (key === 'db') return exec;
+          throw new Error('report_requires_transaction_adapter');
+        },
+      }),
+    );
+  }
+
   // -- Ladestrategie -------------------------------------------------------
 
   private async legs(
     from?: string,
     to?: string,
     includeDrafts = false,
+    coaIds?: string[],
   ): Promise<LegRow[]> {
     const tid = tenantId();
     const conds = [
+      ...(coaIds
+        ? [
+            sql`(b.coa_id = any(${uuidList(coaIds)}) or b.counter_coa_id = any(${uuidList(coaIds)}))`,
+          ]
+        : []),
       sql`b.tenant_id = ${tid}`,
       sql`b.type = 'entry'`,
       includeDrafts
@@ -566,7 +592,30 @@ export class BilanzService {
     const aktiva = new Map<string, GroupTotal>();
     const passiva = new Map<string, GroupTotal>();
     let ergebnis = 0;
-    for (const a of accounts) {
+    // § 246 Abs. 2 HGB: customers who paid too much are a debt of their own.
+    const { opposite } = partnerShares(await this.partnerEntries(asOf), asOf);
+    for (const account of accounts) {
+      const share = opposite.get(account.number) ?? 0;
+      const split = share !== 0 && share !== account.balance;
+      const a = split
+        ? { ...account, balance: num(account.balance - share) }
+        : account;
+      if (split && a.kind === 'aktiva')
+        pushGroup(
+          passiva,
+          'fremdkapital',
+          labelGruppe('fremdkapital'),
+          a.number,
+          -share,
+        );
+      if (split && a.kind === 'passiva')
+        pushGroup(
+          aktiva,
+          'forderungen-steuern',
+          labelGruppe('forderungen-steuern'),
+          a.number,
+          share,
+        );
       if (a.kind === 'aktiva') {
         pushGroup(aktiva, a.gruppe, labelGruppe(a.gruppe), a.number, a.balance);
       } else if (a.kind === 'passiva') {
@@ -709,6 +758,7 @@ export class BilanzService {
     from?: string,
     to?: string,
     includeDrafts = false,
+    only?: (number: string) => boolean,
   ): Promise<{
     sums: Map<string, Posting[]>;
     names: Map<string, string>;
@@ -716,10 +766,11 @@ export class BilanzService {
     draftIds: Set<string>;
     draftIssues: DraftIssue[];
   }> {
-    const [loadedRows, coaRows] = await Promise.all([
-      this.legs(from, to, includeDrafts),
-      this.coa(),
-    ]);
+    const coaRows = await this.coa();
+    const coaIds =
+      only &&
+      coaRows.filter((c) => only(str(c.number))).map((c) => String(c.id));
+    const loadedRows = await this.legs(from, to, includeDrafts, coaIds);
     const { rows, issues: draftIssues } = includeDrafts
       ? await this.withDraftTaxLegs(loadedRows)
       : { rows: loadedRows, issues: [] };
@@ -803,16 +854,8 @@ export class BilanzService {
     draft_issues: DraftIssue[];
   }> {
     const { exec, includeDrafts = false } = options;
-    if (exec) {
-      // Same snapshot as the caller, e.g. before writing its bookings.
-      const adapter = new Proxy(this.databaseService, {
-        get(_target, key) {
-          if (key === 'db') return exec;
-          throw new Error('account_postings_requires_transaction_adapter');
-        },
-      });
-      return new BilanzService(adapter).accountPostings(to, { includeDrafts });
-    }
+    // Same snapshot as the caller, e.g. before writing its bookings.
+    if (exec) return this.within(exec).accountPostings(to, { includeDrafts });
     const { sums, names, skippedForeign, draftIssues } =
       await this.sideSumsWithPostings(undefined, to, includeDrafts);
     return {
@@ -821,6 +864,56 @@ export class BilanzService {
       skipped_foreign: skippedForeign,
       draft_issues: draftIssues,
     };
+  }
+
+  /** Every entry on trade receivables and payables with the partner it belongs
+   * to: its own contact, the one of its bank line or the one of its invoice. */
+  async partnerEntries(
+    to: string,
+    read?: ReadonlyMap<string, Posting[]>,
+  ): Promise<PartnerEntry[]> {
+    const { sums } = read
+      ? { sums: read }
+      : await this.sideSumsWithPostings(undefined, to, false, isPartnerAccount);
+    const postings = [...sums].flatMap(([account, list]) =>
+      isPartnerAccount(account) ? list : [],
+    );
+    const ids = [...new Set(postings.map((p) => p.booking_id))];
+    if (!ids.length) return [];
+    const tid = tenantId();
+    const { rows } = await this.db.execute<{
+      id: string;
+      source: string;
+      contact: string | null;
+      documents: string[] | null;
+    }>(sql`select b.id, s.id as source,
+        coalesce(b.contact_id, s.contact_id, parent.contact_id, i.contact_id) as contact,
+        (select array_agg(distinct bd.document_id::text) from booking_documents bd
+          join documents d on d.tenant_id=bd.tenant_id and d.id=bd.document_id and d.kind='document'
+          where bd.tenant_id=${tid} and bd.booking_id in (b.id, s.id)) as documents
+      from bookings b
+      left join bookings o on o.tenant_id=b.tenant_id and o.id=b.reversal_of
+      join bookings s on s.tenant_id=b.tenant_id
+        and s.id=coalesce(o.tax_source_booking_id, o.id, b.tax_source_booking_id, b.id)
+      left join bookings parent on parent.tenant_id=s.tenant_id and parent.id=s.parent_booking_id
+      left join invoice_payments p on p.tenant_id=s.tenant_id and p.id=s.invoice_payment_id
+      left join invoice_corrections c on c.tenant_id=s.tenant_id and c.id=s.invoice_correction_id
+      left join invoice_refunds r on r.tenant_id=s.tenant_id and r.id=s.invoice_refund_id
+      left join invoices i on i.tenant_id=s.tenant_id
+        and i.id=coalesce(s.invoice_id, p.invoice_id, c.original_invoice_id, r.invoice_id)
+      where b.tenant_id=${tid} and b.id = any(${uuidList(ids)})`);
+    const owners = new Map(rows.map((r) => [String(r.id), r]));
+    return postings.map((p) => {
+      const owner = owners.get(p.booking_id);
+      return {
+        account: p.account,
+        date: p.date,
+        amount: p.soll - p.haben,
+        contact: owner?.contact ?? null,
+        documents: owner?.documents ?? [],
+        source: owner?.source ?? p.booking_id,
+      };
+    });
   }
 
   async pnlMovements(
@@ -1069,13 +1162,7 @@ export class BilanzService {
     const assetsRes = await this.db.execute(
       sql`select a.*, c.name as category_name, f.number as fixed_account,
         to_jsonb(b) as acquisition_tax_source,
-        booking_tax_components_valid(b) as acquisition_tax_components_valid,
-        (b.id is not null and b.type='entry' and (b.status='posted' or
-          (b.status='reversed' and exists(select 1 from bookings r where r.tenant_id=b.tenant_id
-            and r.id=b.reversed_by and r.reversal_of=b.id and r.status in ('posted','reversed') and r.booking_date>${asOf}))) and b.currency='EUR'
-          and b.coa_id=a.fixed_asset_coa_id and b.booking_date=a.acquired_at
-          and b.counter_coa_id is not null and b.counter_coa_id<>b.coa_id
-          and b.reversal_of is null and b.posting_kind='manual') as acquisition_verified
+        booking_tax_components_valid(b) as acquisition_tax_components_valid
         from assets a
         left join asset_categories c on c.id=a.category_id
         left join chart_of_accounts f on f.tenant_id=a.tenant_id and f.id=a.fixed_asset_coa_id
@@ -1123,49 +1210,69 @@ export class BilanzService {
     >;
     const blocking: Array<{ code: string; action: string; ids?: string[] }> =
       [];
+    const sources = new Map(
+      (
+        await acquisitionEntries(
+          this.db,
+          raw.flatMap((a) =>
+            typeof a.booking_id === 'string'
+              ? [a.booking_id, ...extraAcquisitions(a.plan_snapshot)]
+              : [],
+          ),
+        )
+      ).map((entry) => [entry.id, entry]),
+    );
+    const later = new Set(
+      (
+        await this.db.execute<{ id: string }>(sql`select r.reversal_of as id
+          from bookings r where r.tenant_id=${tid} and r.status in ('posted','reversed')
+            and r.booking_date>${asOf} and r.reversal_of=any(${uuidList([...sources.keys()])})`)
+      ).rows.map((r) => r.id),
+    );
     for (const asset of raw) {
-      const source = asset.acquisition_tax_source as Record<
-        string,
-        unknown
-      > | null;
-      if (!source) {
-        asset.acquisition_verified = false;
-        continue;
-      }
-      const row = readTaxSource(source);
-      const issues = taxCaseIssues(row, 'posting');
-      const purchase =
-        row.tax_category === 'domestic-purchase' ||
-        isPairedReverseCharge(row.tax_category);
-      if (
-        issues.length ||
-        !purchase ||
-        row.posting_kind !== 'manual' ||
-        asset.acquisition_tax_components_valid !== true
-      ) {
-        asset.acquisition_verified = false;
+      asset.acquisition_verified = false;
+      if (!asset.acquisition_tax_source) continue;
+      const ids = [
+        String(asset.booking_id),
+        ...extraAcquisitions(asset.plan_snapshot),
+      ];
+      const entries = ids.map((id) => sources.get(id));
+      const costs = entries.map(acquisitionCost);
+      if (costs.some((c) => c === null)) {
         blocking.push({
           code: 'asset_tax_cost_allocation_unsupported',
           action:
             'Anlagenkosten benötigen einen geprüften Eingangsfall mit bestätigtem Vorsteueranteil und vollständigen Steuerkomponenten.',
-          ids: [String(asset.id), row.id],
+          ids: [String(asset.id), ...ids],
         });
         continue;
       }
-      // Source amount is net. Only non-deductible VAT increases acquisition
+      // Source amounts are net. Only non-deductible VAT increases acquisition
       // cost; the corresponding fixed-asset component must actually be posted.
-      const cost = num(
-        row.amount + row.tax_amount - deductibleTaxAmount(row.tax_amount, row),
-      );
+      const cost = costs.reduce<number>((sum, c) => num(sum + c!), 0);
       asset.acquisition_verified =
-        asset.acquisition_verified === true && cost === num(asset.cost);
+        cost === num(asset.cost) &&
+        entries.every(
+          (e, i) =>
+            !!e &&
+            e.type === 'entry' &&
+            // Reversed only after the balance sheet date still counts here.
+            (e.status === 'posted' ||
+              (e.status === 'reversed' && later.has(e.id))) &&
+            e.currency === 'EUR' &&
+            e.coa_id === asset.fixed_asset_coa_id &&
+            !!e.counter_coa_id &&
+            e.counter_coa_id !== e.coa_id &&
+            !e.reversal_of &&
+            (i > 0 || e.booking_date === isoDay(asset.acquired_at)),
+        );
       asset.verified_tax_cost = cost;
       if (cost !== num(asset.cost))
         blocking.push({
           code: 'asset_tax_cost_mismatch',
           action:
             'Anschaffungskosten anhand Netto zuzüglich nicht abziehbarer Vorsteuer berichtigen.',
-          ids: [String(asset.id), row.id],
+          ids: [String(asset.id), ...ids],
         });
     }
     const assets = raw

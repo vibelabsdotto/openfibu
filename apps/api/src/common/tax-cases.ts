@@ -1666,11 +1666,12 @@ export function isNoVatPurchaseFields(fields: Partial<TaxFields>): boolean {
     fields.input_tax_deduction === 'not-deductible'
   );
 }
-/** Ordinary expense only, not assets, tax accounts or pure exchange differences. */
+/** Ordinary expense or a fixed asset, never tax accounts or pure exchange
+ * differences. */
 function noVatExpensePair(row: TaxCaseRow): boolean {
   return (
     sameFramework(row, '04') &&
-    /^[5-7]\d{3}$/.test(row.coa_number ?? '') &&
+    /^(?:[5-7]\d{3}|0\d{3}|470|500|670)$/.test(row.coa_number ?? '') &&
     !['6880', '6881'].includes(row.coa_number ?? '') &&
     /^(?:[0-3]\d{3}|[1-9]\d{4})$/.test(row.counter_coa_number ?? '') &&
     !['1401', '1406', '1407', '3801', '3806', '3837'].includes(
@@ -2717,7 +2718,7 @@ export function taxCaseIssues(row: TaxCaseRow, step: TaxStep): TaxIssue[] {
     if (!noVatExpensePair(row))
       add(
         'tax_case_account_effect_mismatch',
-        'Eingangsaufwand ohne Umsatzsteuer benötigt Soll Aufwand an Haben Bestandskonto im SKR04. Reine Kursdifferenzen sind kein Eingangsaufwand.',
+        'Ein Einkauf ohne Umsatzsteuer benötigt Soll Aufwand oder Anlagenkonto (470, 500, 670) an Haben Bestandskonto im SKR04. Reine Kursdifferenzen sind kein Eingangsaufwand.',
       );
     if (row.amount === 0 || (row.amount < 0 && !text(row.reversal_of)))
       add(

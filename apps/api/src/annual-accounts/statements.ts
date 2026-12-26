@@ -5,9 +5,9 @@ import {
   type BalanceSide,
   type IncomeKey,
 } from './lines';
+import { linesVersion } from './partner-balances';
 import {
   lineTarget,
-  SKR04_LINES_VERSION,
   type AppropriationKind,
   type LineTarget,
   type ZeroReason,
@@ -418,7 +418,7 @@ export function annualStatements(
     revenue: value('1').amount,
   };
   const result: AnnualStatements = {
-    lines_version: SKR04_LINES_VERSION,
+    lines_version: linesVersion(balances),
     assets,
     liabilities,
     income,
