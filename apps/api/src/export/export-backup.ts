@@ -116,6 +116,28 @@ export const BACKUP_TABLE_ORDER: readonly string[] = [
   'workflow_removals',
 ];
 
+/** Rows that name an issued file, with the copy an older row still carries. */
+const ISSUED_FILES = [
+  ['invoices', 'pdf_sha256', 'finalized_pdf_b64'],
+  ['invoices', 'xml_sha256', 'finalized_xml'],
+  ['invoice_corrections', 'pdf_sha256', 'finalized_pdf_b64'],
+  ['invoice_corrections', 'xml_sha256', 'finalized_xml'],
+  ['invoice_tax_supplements', 'pdf_sha256', 'finalized_pdf_b64'],
+  ['donation_receipts', 'pdf_sha256', 'pdf_b64'],
+] as const;
+
+/** Issued files that neither their row nor the document storage holds. */
+export function missingIssuedFiles(
+  data: Record<string, Record<string, unknown>[] | undefined>,
+): string[] {
+  const stored = new Set((data.stored_files ?? []).map((row) => row.sha256));
+  return ISSUED_FILES.flatMap(([table, hash, copy]) =>
+    (data[table] ?? [])
+      .filter((row) => row[hash] && !row[copy] && !stored.has(row[hash]))
+      .map((row) => `${table} ${String(row.id)}`),
+  );
+}
+
 /**
  * Fachliche Bedeutung einzelner Felder für die Z3-Feldbeschreibung. Alle
  * anderen Felder beschreibt der Datentyp. Die Felder werden unverändert

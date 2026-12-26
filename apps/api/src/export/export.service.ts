@@ -30,6 +30,7 @@ import {
   EXCLUDED_TABLES,
   FIELD_MEANINGS,
   GLOBAL_CATALOG_TABLES,
+  missingIssuedFiles,
   type BackupFilePart,
   type BackupStoredFile,
   readMigrationFiles,
@@ -474,6 +475,11 @@ export class ExportService {
       }));
 
     const belege = await this.originalDocuments(daten.documents ?? []);
+    const missing = missingIssuedFiles(daten);
+    if (missing.length)
+      throw new ConflictException(
+        `Ausgestellte Datei fehlt: ${missing.join(', ')}`,
+      );
     const dateien = await this.issuedFiles(daten.stored_files ?? []);
 
     const journal = daten['bookings'] ?? [];
