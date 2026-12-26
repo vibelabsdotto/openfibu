@@ -25,8 +25,9 @@ services:
       dockerfile: apps/api/Dockerfile
     image: ${DB_UPGRADE_IMAGE:-qbusvlruwvw95dpgewerks9p:pr}
     profiles: [tools]
+    # No empty "command": Coolify rewrites it to an invalid value. An own
+    # entrypoint already leaves out the command of the image.
     entrypoint: ["node", "apps/api/dist/scripts/files-move.js"]
-    command: []
     environment:
       NODE_ENV: production
       MIGRATION_DATABASE_URL: postgresql://va_accounting_owner@127.0.0.1:5432/vibeaccounting
