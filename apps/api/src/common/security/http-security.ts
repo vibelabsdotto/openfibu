@@ -77,16 +77,20 @@ export function configureHttpSecurity(
       res.status(404).json({ error: 'not_found' });
       return;
     }
-    const ipKey = authRateLimitIpKey(req);
     let complete: (success: boolean) => void;
     try {
-      complete = limiter.reserve(`auth:${ipKey}`, ipKey);
+      // A budget of its own: requests of the app that end with a sign-out must
+      // not lock the person out of signing in again.
+      complete = limiter.reserve(`auth:${authRateLimitIpKey(req)}`);
     } catch {
       res.setHeader('Retry-After', '60');
       res.status(429).json({ error: 'rate_limited' });
       return;
     }
-    res.once('finish', () => complete(res.statusCode < 400));
+    // An attempt the client breaks off counts as failed.
+    res.once('close', () =>
+      complete(res.writableFinished && res.statusCode < 400),
+    );
     if (isAuth && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
       const length = req.headers['content-length'];
       if (length === undefined || !/^\d+$/.test(length)) {

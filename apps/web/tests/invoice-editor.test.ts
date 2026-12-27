@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { createHash } from "node:crypto"
-import { changeTaxRegime, draftForm, draftPayload, duePreview, InvoiceFieldError, matchesDraft, previewTotals, type DraftPayload, type Invoice } from "@/lib/invoices"
+import { changeTaxRegime, draftForm, draftPayload, duePreview, InvoiceFieldError, matchesDraft, previewTotals, sellerProfileGaps, type DraftPayload, type Invoice, type InvoiceContact } from "@/lib/invoices"
 import { invoiceCountries } from "@/lib/invoice-countries"
 import { downloadInvoiceAttachment, invoiceAttachmentIssue, InvoiceAttachmentUploadError, listInvoiceAttachments, MAX_INVOICE_ATTACHMENT_BYTES, readAttempt, readConfirmedDraft, readInvoiceAttachment, uploadInvoiceAttachment, type InvoiceAttachment } from "@/lib/invoice-api"
 
@@ -25,6 +25,25 @@ function saved(body: DraftPayload): Invoice {
   }
 }
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
+
+describe("company profile before the first invoice", () => {
+  // What the setup leaves behind when nothing else was entered.
+  const seller: InvoiceContact = {
+    id: "seller", display_name: "Musterfirma", entity_type: "company", types: ["own"], email: "", phone: "",
+    addresses: [{ kind: "billing", street: "Musterweg 1", zip: "01067", city: "Dresden", country: "DE" }],
+    company_details: { legal_name: "", tax_number: "201/123/45678", iban: "" },
+  }
+  it("names everything an e-invoice paid by transfer needs", () => {
+    expect(sellerProfileGaps(seller, 1)).toEqual(["E-Mail-Adresse", "Telefon", "IBAN für Überweisungen"])
+    expect(sellerProfileGaps(seller, 1, "cash")).toEqual(["E-Mail-Adresse", "Telefon"])
+  })
+  it("is quiet once the profile is complete", () => {
+    expect(sellerProfileGaps({
+      ...seller, email: "info@example.com", phone: "0351 123456",
+      company_details: { ...seller.company_details, iban: "DE89370400440532013000" },
+    }, 1)).toEqual([])
+  })
+})
 
 describe("Invoice entry simplification", () => {
   it("offers unique ISO countries with German display names", () => {

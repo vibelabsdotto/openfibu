@@ -14,6 +14,7 @@ import { internalCaller } from './internal-call';
 import type { AuthenticatedRequest } from './auth.types';
 import {
   AuthRateLimiter,
+  PARALLEL_LOOKUPS,
   authRateLimitIpKey,
   authRateLimitKey,
 } from '../common/security/auth-rate-limit';
@@ -85,7 +86,10 @@ export class AuthGuard implements CanActivate {
       bearer,
       cookieHeader: String(request.headers?.['cookie'] ?? ''),
     });
-    const complete = this.limiter.reserve(key, authRateLimitIpKey(request));
+    const complete = this.limiter.reserve(key, {
+      ipKey: authRateLimitIpKey(request),
+      parallel: PARALLEL_LOOKUPS,
+    });
     const auth = await this.auth.authenticate(request);
     complete(Boolean(auth));
     return auth;

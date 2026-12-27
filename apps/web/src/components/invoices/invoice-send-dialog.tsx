@@ -204,9 +204,15 @@ function sendErrorMessage(error: unknown): string {
       case "missing_buyer_reference":
         return "Für XRechnung fehlt die Referenz oder Leitweg-ID. Trag sie im Entwurf unter „Weitere Optionen“ ein."
       case "missing_seller_email":
+        return "Im Firmenprofil fehlt die E-Mail-Adresse. Sie ist bei E-Rechnungen Pflicht."
       case "missing_seller_phone":
+        return "Im Firmenprofil fehlt die Telefonnummer. Sie ist bei E-Rechnungen Pflicht."
       case "missing_seller_address":
-        return "Im Firmenprofil fehlen Adresse, E-Mail oder Telefonnummer. Ergänze sie im Firmenprofil."
+        return "Im Firmenprofil fehlt die Anschrift. Ergänze sie im Firmenprofil."
+      case "missing_seller_iban":
+        return "Im Firmenprofil fehlt die IBAN, auf die dein Kunde überweist. Trag sie unter „Konto auf Rechnungen“ ein oder wähle im Entwurf eine andere Zahlungsart."
+      case "bad_seller_iban":
+        return "Die IBAN im Firmenprofil ist ungültig. Bitte unter „Konto auf Rechnungen“ korrigieren."
       case "missing_buyer_address":
         return "Beim Kunden fehlt die Anschrift. Bitte im Entwurf ergänzen."
       case "invalid_invoice_email":

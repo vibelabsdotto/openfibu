@@ -192,6 +192,7 @@ export type InvoiceContact = {
   entity_type: string
   types: string[]
   email?: string
+  phone?: string
   addresses?: Array<{
     id?: string
     kind?: string
@@ -205,6 +206,32 @@ export type InvoiceContact = {
     legal_name?: string
     [key: string]: unknown
   } | null
+}
+/**
+ * What the company profile lacks for an e-invoice, the default format. Same
+ * list as the API checks on issuing (apps/api/src/invoices/zugferd-format.ts).
+ */
+export function sellerProfileGaps(
+  seller: InvoiceContact | undefined,
+  count: number,
+  payment: DocumentSettings["payment_method"] = "bank_transfer",
+): string[] {
+  if (!count) return ["Firmenprofil mit Name, Anschrift und Steuernummer"]
+  if (!seller) return []
+  const details = seller.company_details ?? {}
+  const address = seller.addresses?.find((entry) => entry.kind === "billing") ?? seller.addresses?.[0]
+  const text = (value: unknown) => typeof value === "string" && value.trim() !== ""
+  return [
+    !text(details.legal_name) && !text(seller.display_name) ? "Name" : null,
+    !text(address?.street) ? "Straße" : null,
+    !text(address?.zip) ? "PLZ" : null,
+    !text(address?.city) ? "Ort" : null,
+    !text(address?.country) ? "Land" : null,
+    !text(details.tax_number) && !text(details.tax_id) ? "Steuernummer oder USt-IdNr." : null,
+    !text(seller.email) ? "E-Mail-Adresse" : null,
+    !text(seller.phone) ? "Telefon" : null,
+    payment === "bank_transfer" && !text(details.iban) ? "IBAN für Überweisungen" : null,
+  ].filter((gap): gap is string => !!gap)
 }
 export const statusLabels: Record<InvoiceStatus, string> = {
   draft: "Entwurf",

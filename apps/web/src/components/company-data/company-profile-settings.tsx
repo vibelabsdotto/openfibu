@@ -58,7 +58,9 @@ function readiness(form: ContactForm, address: ContactAddress | undefined, logo:
       label: "Steuernummer oder USt-IdNr.", ok: (!!tax || !!vat) && taxValid,
       detail: !tax && !vat ? "Eine der beiden Nummern reicht." : !taxValid ? "Das Format stimmt nicht." : undefined,
     },
-    { label: "Konto auf Rechnungen", ok: !!details.iban.trim(), optional: true },
+    { label: "E-Mail-Adresse", ok: !!form.email.trim(), detail: "Bei E-Rechnungen Pflicht." },
+    { label: "Telefon", ok: !!form.phone.trim(), detail: "Bei E-Rechnungen Pflicht." },
+    { label: "Konto auf Rechnungen", ok: !!details.iban.trim(), detail: "Die IBAN, auf die deine Kunden überweisen." },
     logoCheck(logo),
   ]
 }

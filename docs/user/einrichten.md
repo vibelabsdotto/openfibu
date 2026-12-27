@@ -54,7 +54,7 @@ OpenFibu zeigt nur, was zu deiner Rechtsform passt, und markiert den üblichen W
 
 Damit du Rechnungen ausstellen kannst, öffne **Einstellungen → Unternehmen**. Die Karte „Bereit zum Ausstellen“ zeigt, was noch fehlt.
 
-1. Ergänze im Firmenprofil Anschrift, Steuernummer oder USt-IdNr. und deine E-Mail-Adresse.
+1. Ergänze im Firmenprofil Anschrift, Steuernummer oder USt-IdNr., E-Mail-Adresse und Telefon. E-Mail und Telefon sind bei E-Rechnungen Pflicht.
 2. Trage unter „Konto auf Rechnungen“ die IBAN ein, auf die Kunden zahlen. Ist die Bank schon verbunden, hilft „Aus Bankkonto übernehmen“.
 3. Klicke auf „Firmenprofil speichern“.
 4. Lade dein Logo hoch, wenn du eins hast. Es muss ein PNG oder JPEG sein.
