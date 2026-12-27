@@ -33,6 +33,13 @@ trap cleanup EXIT
 # The settings name the installed version even without an updater.
 docker run --rm $REPO/openfibu-api:candidate printenv OPENFIBU_VERSION | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+'
 
+# A stop has to work while the web app still starts, too.
+web=$(docker run -d $REPO/openfibu-web:candidate)
+docker stop "$web"
+code=$(docker inspect --format '{{.State.ExitCode}}' "$web")
+docker rm "$web"
+if [ "$code" = 137 ]; then echo 'The starting web app had to be killed' >&2; exit 1; fi
+
 # Three releases of the same code. The third changes the data and then fails.
 for version in 0.0.1 0.0.2 0.0.3; do
   docker build -q -f "$ROOT/deploy/selfhost/Dockerfile" --build-arg VERSION=$version -t $REPO/openfibu-updater:$version "$ROOT"

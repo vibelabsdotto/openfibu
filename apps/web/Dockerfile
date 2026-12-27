@@ -30,10 +30,13 @@ RUN npm run build --workspace apps/web
 FROM node:22-alpine AS runner
 WORKDIR /app/apps/web
 ARG API_URL=http://localhost:3120
-RUN apk add --no-cache curl
+RUN apk add --no-cache curl tini
 ENV NODE_ENV=production API_URL=$API_URL PORT=3000 HOST=0.0.0.0 HOSTNAME=0.0.0.0
 COPY --from=build /app/apps/web/dist ./dist
 USER node
 EXPOSE 3000
 HEALTHCHECK CMD curl -fsS http://127.0.0.1:3000/sign-in >/dev/null || exit 1
+# The first process of a container ignores SIGTERM unless it handles it, and the
+# server cannot while it still starts. Docker would wait and then kill it.
+ENTRYPOINT ["tini", "--"]
 CMD ["node", "dist/http.mjs"]
