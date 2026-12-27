@@ -28,6 +28,7 @@ import { Route as AppSettingsBankingRouteImport } from './routes/_app.settings.b
 import { Route as AppSettingsCompanyRouteImport } from './routes/_app.settings.company'
 import { Route as AppSettingsProfileRouteImport } from './routes/_app.settings.profile'
 import { Route as AppSettingsTokensRouteImport } from './routes/_app.settings.tokens'
+import { Route as AppSettingsUpdatesRouteImport } from './routes/_app.settings.updates'
 import { Route as AppSettingsUsersRouteImport } from './routes/_app.settings.users'
 
 const AppRoute = AppRouteImport.update({
@@ -154,6 +155,11 @@ const AppSettingsTokensRoute = AppSettingsTokensRouteImport.update({
   path: '/tokens',
   getParentRoute: () => AppSettingsRoute,
 } as any)
+const AppSettingsUpdatesRoute = AppSettingsUpdatesRouteImport.update({
+  id: '/updates',
+  path: '/updates',
+  getParentRoute: () => AppSettingsRoute,
+} as any)
 const AppSettingsUsersRoute = AppSettingsUsersRouteImport.update({
   id: '/users',
   path: '/users',
@@ -184,6 +190,7 @@ export interface FileRoutesByFullPath {
   '/settings/company': typeof AppSettingsCompanyRoute
   '/settings/profile': typeof AppSettingsProfileRoute
   '/settings/tokens': typeof AppSettingsTokensRoute
+  '/settings/updates': typeof AppSettingsUpdatesRoute
   '/settings/users': typeof AppSettingsUsersRoute
   '/settings/': typeof AppSettingsIndexRoute
 }
@@ -210,6 +217,7 @@ export interface FileRoutesByTo {
   '/settings/company': typeof AppSettingsCompanyRoute
   '/settings/profile': typeof AppSettingsProfileRoute
   '/settings/tokens': typeof AppSettingsTokensRoute
+  '/settings/updates': typeof AppSettingsUpdatesRoute
   '/settings/users': typeof AppSettingsUsersRoute
   '/settings': typeof AppSettingsIndexRoute
 }
@@ -239,6 +247,7 @@ export interface FileRoutesById {
   '/_app/settings/company': typeof AppSettingsCompanyRoute
   '/_app/settings/profile': typeof AppSettingsProfileRoute
   '/_app/settings/tokens': typeof AppSettingsTokensRoute
+  '/_app/settings/updates': typeof AppSettingsUpdatesRoute
   '/_app/settings/users': typeof AppSettingsUsersRoute
   '/_app/settings/': typeof AppSettingsIndexRoute
 }
@@ -268,6 +277,7 @@ export interface FileRouteTypes {
     | '/settings/company'
     | '/settings/profile'
     | '/settings/tokens'
+    | '/settings/updates'
     | '/settings/users'
     | '/settings/'
   fileRoutesByTo: FileRoutesByTo
@@ -294,6 +304,7 @@ export interface FileRouteTypes {
     | '/settings/company'
     | '/settings/profile'
     | '/settings/tokens'
+    | '/settings/updates'
     | '/settings/users'
     | '/settings'
   id:
@@ -322,6 +333,7 @@ export interface FileRouteTypes {
     | '/_app/settings/company'
     | '/_app/settings/profile'
     | '/_app/settings/tokens'
+    | '/_app/settings/updates'
     | '/_app/settings/users'
     | '/_app/settings/'
   fileRoutesById: FileRoutesById
@@ -515,6 +527,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsTokensRouteImport
       parentRoute: typeof AppSettingsRoute
     }
+    '/_app/settings/updates': {
+      id: '/_app/settings/updates'
+      path: '/updates'
+      fullPath: '/settings/updates'
+      preLoaderRoute: typeof AppSettingsUpdatesRouteImport
+      parentRoute: typeof AppSettingsRoute
+    }
     '/_app/settings/users': {
       id: '/_app/settings/users'
       path: '/users'
@@ -530,6 +549,7 @@ interface AppSettingsRouteChildren {
   AppSettingsCompanyRoute: typeof AppSettingsCompanyRoute
   AppSettingsProfileRoute: typeof AppSettingsProfileRoute
   AppSettingsTokensRoute: typeof AppSettingsTokensRoute
+  AppSettingsUpdatesRoute: typeof AppSettingsUpdatesRoute
   AppSettingsUsersRoute: typeof AppSettingsUsersRoute
   AppSettingsIndexRoute: typeof AppSettingsIndexRoute
 }
@@ -539,6 +559,7 @@ const AppSettingsRouteChildren: AppSettingsRouteChildren = {
   AppSettingsCompanyRoute: AppSettingsCompanyRoute,
   AppSettingsProfileRoute: AppSettingsProfileRoute,
   AppSettingsTokensRoute: AppSettingsTokensRoute,
+  AppSettingsUpdatesRoute: AppSettingsUpdatesRoute,
   AppSettingsUsersRoute: AppSettingsUsersRoute,
   AppSettingsIndexRoute: AppSettingsIndexRoute,
 }

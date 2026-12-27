@@ -22,3 +22,7 @@ skills-lock.json
 
 # Betriebsregeln der eigenen Installation, nicht veröffentlichen.
 AGENTS.local.md
+
+# Eigene Installation: Sicherungen vor Updates und deren Protokoll.
+/backups/
+/.update/

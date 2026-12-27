@@ -22,9 +22,10 @@ const reach: Record<string, string[]> = {
   articles: ["articles", "invoices"],
   contacts: ["contacts", "invoices", "bookings", "documents", "company-partners", "dashboard"],
   banking: ["banking", "bank-accounts", "skr", "dashboard"],
+  updates: ["updates"],
 }
-/** Accounts and sign-ins are never touched by the books. */
-const apart = ["tokens", "users", "invitations"]
+/** Accounts, sign-ins and the version of the app are never touched by the books. */
+const apart = ["tokens", "users", "invitations", "updates"]
 
 /** Whether a write to one address can change what a read of another one answers. */
 export function affects(written: string, read: string) {

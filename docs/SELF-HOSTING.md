@@ -2,26 +2,30 @@
 
 OpenFibu läuft komplett auf deinem eigenen Rechner oder Server: Datenbank, API und Web-App in Docker. Alle Befehle hier sind auf Linux, macOS und Windows gleich.
 
-## Was du brauchst
-
-- [Docker Desktop](https://docs.docker.com/get-started/get-docker/) auf Windows oder macOS, Docker Engine mit Compose auf Linux. Nimm eine aktuelle Version, geprüft ist Compose 5.8.
-- [Git](https://git-scm.com/downloads).
-- Einen PC mit Intel- oder AMD-Prozessor oder ein ARM-Gerät mit 64 Bit, zum Beispiel einen Mac mit Apple-Chip.
-
-Unter Windows die Befehle in der PowerShell ausführen. Docker Desktop muss laufen.
-
 ## Starten
 
+Auf einem Linux-Server oder Mac genügt ein Befehl:
+
 ```sh
-git clone https://github.com/vibelabsdotto/openfibu.git
+curl -fsSL https://openfibu.io/install.sh | sh
+```
+
+Er installiert auf Linux Docker, falls es fehlt, legt den Ordner `~/openfibu` an, startet OpenFibu und fragt nach deiner E-Mail-Adresse und deinem Namen. Einen anderen Ordner gibst du so an: `… | sh -s -- /srv/openfibu`. Auf dem Mac installierst und startest du vorher [Docker Desktop](https://docs.docker.com/get-started/get-docker/). Das [Skript](../deploy/selfhost/install.sh) kannst du vorher lesen.
+
+Unter Windows, oder wenn du lieber jeden Schritt selbst machst, brauchst du Docker mit Compose ab 2.24. Diese Befehle sind in der PowerShell und auf Linux und macOS gleich:
+
+```sh
+mkdir openfibu
 cd openfibu
-docker compose -f deploy/selfhost/setup.yaml run --rm setup
-docker compose up -d --build --wait
+docker run --rm -v "${PWD}:/openfibu" ghcr.io/vibelabsdotto/openfibu-updater setup
+docker compose up -d --wait
 docker compose run --rm invite
 ```
 
-1. `setup` erzeugt zufällige Passwörter und Schlüssel und schreibt sie in die Datei `.env`. Ein zweiter Lauf ergänzt nur, was fehlt, und ändert nie einen vorhandenen Wert.
-2. `up` baut OpenFibu, richtet die Datenbank ein und startet alles. Beim ersten Mal dauert das einige Minuten.
+OpenFibu läuft auf Intel, AMD und ARM mit 64 Bit, zum Beispiel auf einem Mac mit Apple-Chip.
+
+1. `setup` erzeugt zufällige Passwörter und Schlüssel und schreibt sie in die Datei `.env`. Daneben legt es `compose.selfhost.yaml` ab. Ein zweiter Lauf ergänzt nur, was fehlt, und ändert nie einen vorhandenen Wert.
+2. `up` lädt OpenFibu, richtet die Datenbank ein und startet alles. Beim ersten Mal dauert das ein paar Minuten.
 3. `invite` fragt nach deiner E-Mail-Adresse und deinem Namen und zeigt einen Link. Öffne ihn, lege dein Passwort fest, danach beginnt die Einrichtung deines Unternehmens. Der Link gilt 15 Minuten und nur einmal. Ist er abgelaufen, führe den Befehl noch einmal aus.
 
 OpenFibu läuft dann auf <http://localhost:3080>. Nutze genau diese Adresse, mit `127.0.0.1` klappt die Anmeldung nicht. Von außen ist nichts erreichbar.
@@ -32,7 +36,7 @@ Läuft OpenFibu auf einem Server ohne Bildschirm, öffne auf deinem eigenen Rech
 ssh -L 3080:localhost:3080 name@dein-server
 ```
 
-Die Datei `.env` enthält alle Geheimnisse deiner Installation. Gib sie nicht weiter und lösche sie nicht. Git ignoriert sie.
+Die Datei `.env` enthält alle Geheimnisse deiner Installation. Gib sie nicht weiter und lösche sie nicht. Alle Befehle auf dieser Seite führst du in diesem Ordner aus.
 
 ## Eigene Domain mit HTTPS
 
@@ -61,7 +65,7 @@ Mit HTTPS kannst du ChatGPT und Claude direkt verbinden: [Agents über MCP verbi
 
 ## Was ohne Zusatzdienste geht
 
-Alles außer den Funktionen in dieser Tabelle. Trage die Werte in `.env` ein und führe `docker compose up -d --build --wait` aus.
+Alles außer den Funktionen in dieser Tabelle. Trage die Werte in `.env` ein und führe `docker compose up -d --wait` aus.
 
 | Funktion | Werte in `.env` | Ohne diese Werte |
 | --- | --- | --- |
@@ -80,18 +84,44 @@ Entscheide dich vor dem ersten Beleg für den Speicherort. Vorhandene Belege zie
 
 ## Aktualisieren
 
-Sichere zuerst deine Daten. Dann im Ordner `openfibu`:
+Gibt es eine neue Version, steht in OpenFibu neben „Einstellungen“ das Wort „Update“. Ein Inhaber öffnet Einstellungen, Updates und klickt auf „Jetzt aktualisieren“. Im Terminal geht dasselbe so:
 
 ```sh
-git pull
-docker compose build --pull
+docker compose exec updater update
+```
+
+1. Die neue Version wird geladen, während OpenFibu weiterläuft.
+2. OpenFibu hält an, und die Datenbank wird in den Ordner `backups` gesichert, zusammen mit `.env` und `compose.selfhost.yaml`.
+3. Die neue Version bringt die Datenbank auf ihren Stand und startet. Das dauert meist ein bis zwei Minuten.
+
+Startet sie nicht, kommen die vorherige Version und die gesicherte Datenbank von selbst zurück. Den Grund findest du in `.update/update.log`. Hat die neue Version schon einmal geöffnet, wird nichts zurückgenommen, damit keine Eingabe verloren geht.
+
+Die Sicherungen in `backups` löscht OpenFibu nicht. Sie enthalten keine Belege und ersetzen deine eigene [Sicherung](#sichern) nicht.
+
+**Zugriff auf Docker:** Das Update erledigt der Dienst `updater`. Er hat Zugriff auf Docker, und das entspricht Administratorrechten auf diesem Rechner. Deshalb erreicht ihn nur die API, und er nimmt nur einen Auftrag an: das neueste Release von GitHub installieren. Zweimal am Tag fragt er dort nach, ob es eines gibt. Ohne ihn geht es auch: Trage `OPENFIBU_UPDATER=0` in `.env` ein und führe `docker compose up -d --wait` aus.
+
+**Ohne den Updater aktualisieren:** Sichere zuerst deine Daten. Trage dann in `compose.selfhost.yaml` bei allen Zeilen mit `ghcr.io/vibelabsdotto/` die neue Version ein, zum Beispiel `:1.2.3`, und starte neu:
+
+```sh
+docker compose pull
 docker compose stop web api
 docker compose up -d --wait
 ```
 
-Die Datenbank wird aktualisiert, bevor die API startet. Schlägt das fehl, bleibt die API aus und deine Daten bleiben auf dem letzten gültigen Stand. Den Grund zeigt `docker compose logs db-upgrade`. Ein älterer Stand von OpenFibu startet mit einer neueren Datenbank nicht mehr. Der Weg zurück ist die Sicherung.
+Schlägt die Aktualisierung der Datenbank fehl, bleibt die API aus. Den Grund zeigt `docker compose logs db-upgrade`. Ein älterer Stand von OpenFibu startet mit einer neueren Datenbank nicht mehr. Der Weg zurück ist die Sicherung.
 
-**Einmalig nach diesem Update:** Ältere Versionen haben Rechnungen und Belegkopien in der Datenbank gespeichert. Dieser Befehl legt sie zu den Belegen und leert die Kopien in der Datenbank. Mit `--dry-run` am Ende zeigt er nur, was er tun würde.
+**Eigene Änderungen an Compose:** Ein Update ersetzt `compose.selfhost.yaml`. Schreibe deine Änderungen in eine zweite Datei und nenne beide in `.env`: `COMPOSE_FILE=compose.selfhost.yaml:compose.own.yaml`, unter Windows zusätzlich `COMPOSE_PATH_SEPARATOR=:`.
+
+**Installation aus einem Git-Ordner umstellen:** Wer OpenFibu bisher mit `git clone` und `--build` betreibt, sichert die Daten und führt im selben Ordner einmal das hier aus. Datenbank, Belege und `.env` bleiben. Danach kommen Updates wie oben, `git pull` brauchst du nicht mehr.
+
+```sh
+git pull
+docker compose pull
+docker compose stop web api
+docker compose up -d --wait
+```
+
+**Einmalig bei älteren Daten:** Versionen vor dem ersten Release haben Rechnungen und Belegkopien in der Datenbank gespeichert. Dieser Befehl legt sie zu den Belegen und leert die Kopien in der Datenbank. Mit `--dry-run` am Ende zeigt er nur, was er tun würde.
 
 ```sh
 docker compose run --rm files-move
@@ -117,11 +147,9 @@ Bewahre die Sicherung geschützt und auf einem anderen Gerät auf. Sie enthält 
 
 ## Wiederherstellen
 
-Das ersetzt den heutigen Stand der Datenbank vollständig. Nötig ist derselbe oder ein neuerer Stand von OpenFibu als bei der Sicherung. Auf einem neuen Rechner zuerst Docker und Git installieren und das Repository klonen, aber `setup` nicht ausführen.
+Das ersetzt den heutigen Stand der Datenbank vollständig. Nötig ist derselbe oder ein neuerer Stand von OpenFibu als bei der Sicherung. Auf einem neuen Rechner zuerst Docker installieren, einen leeren Ordner anlegen, `openfibu.env` als `.env` hineinkopieren und darin den Befehl mit `setup` von oben ausführen. Er lässt deine Werte stehen.
 
 ```sh
-cp ../sicherung/openfibu.env .env
-docker compose build
 docker compose stop web api
 docker compose up -d --wait postgres
 docker compose exec postgres dropdb -U postgres --if-exists openfibu
@@ -135,13 +163,14 @@ docker compose up -d --wait
 
 Öffne danach ein paar Belege und vergleiche die letzten Buchungen. Eine Sicherung, die du nie zurückgespielt hast, ist nicht geprüft.
 
-Stellst du auf demselben Rechner mit derselben `.env` wieder her, lass die erste Zeile weg.
+Eine Sicherung aus `backups` spielst du genauso zurück, nur ohne die Zeile mit den Belegen.
 
 ## Wenn etwas nicht klappt
 
 | Problem | Lösung |
 | --- | --- |
-| „Zuerst einrichten“ | `docker compose -f deploy/selfhost/setup.yaml run --rm setup` ausführen |
+| „Die Datei .env fehlt“ | Bist du im Ordner von OpenFibu? Sonst den Befehl mit `setup` von oben ausführen |
+| Nach einem abgebrochenen Update ist OpenFibu aus | `docker compose up -d --wait`. Was passiert ist, steht in `.update/update.log` |
 | Port 3080 ist belegt | In `.env` `OPENFIBU_PORT` und den Port in `OPENFIBU_URL` ändern, dann `docker compose up -d --wait` |
 | Etwas startet nicht | `docker compose ps -a` zeigt, was steht. `docker compose logs db-upgrade api` zeigt den Grund |
 | `invite` sagt, OpenFibu ist schon eingerichtet | Melde dich mit deinem Konto an. Es wurde nichts geändert |
@@ -159,5 +188,19 @@ Stellst du auf demselben Rechner mit derselben `.env` wieder her, lass die erste
 3. `db-upgrade`: bringt die Datenbank auf den Stand des Programms und beendet sich.
 4. `api`: bekommt nur den Zugang mit weniger Rechten.
 5. `web`: der einzige Dienst mit einem Port auf deinem Rechner, gebunden an `127.0.0.1`.
+6. `updater`: installiert neue Versionen, siehe [Aktualisieren](#aktualisieren).
 
 `https` läuft nur mit eigener Domain, `invite` und `files-move` nur auf deinen Befehl. Die Rechte der beiden Zugänge stehen im [Rollenvertrag](../apps/api/src/database/runtime-role-contract.md).
+
+## Selbst bauen
+
+Willst du OpenFibu verändern oder aus dem Quellcode bauen, brauchst du zusätzlich [Git](https://git-scm.com/downloads):
+
+```sh
+git clone https://github.com/vibelabsdotto/openfibu.git
+cd openfibu
+docker compose -f deploy/selfhost/setup.yaml run --rm setup
+docker compose -f compose.selfhost.yaml -f compose.build.yaml up -d --build --wait
+```
+
+Damit alle anderen Befehle auf dieser Seite dazu passen, trage in `.env` `COMPOSE_FILE=compose.selfhost.yaml:compose.build.yaml` ein. Aktualisiert wird mit Git: Daten sichern, `git pull`, `docker compose build --pull`, `docker compose stop web api`, `docker compose up -d --wait`.

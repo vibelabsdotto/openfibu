@@ -18,3 +18,5 @@ data
 **/*.tsbuildinfo
 **/.DS_Store
 npm-debug.log*
+backups
+.update

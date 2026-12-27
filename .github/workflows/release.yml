@@ -1,0 +1,77 @@
+# A tag like v1.2.3 becomes a release: images for Intel/AMD and ARM, then the
+# release itself. Installations look for the release, so it always comes last.
+name: Release
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions:
+  contents: read
+
+concurrency: release
+
+env:
+  REPO: ghcr.io/vibelabsdotto
+
+jobs:
+  images:
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        run: |
+          docker build -f apps/api/Dockerfile -t "$REPO/openfibu-api:candidate" . &
+          api=$!
+          docker build -f apps/web/Dockerfile -t "$REPO/openfibu-web:candidate" .
+          wait "$api"
+          docker build -f deploy/selfhost/Dockerfile --build-arg "VERSION=${GITHUB_REF_NAME#v}" -t "$REPO/openfibu-updater:candidate" .
+      - name: Install, update and roll back
+        run: sh deploy/selfhost/smoke.sh
+      - name: Push
+        env:
+          TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}-${{ matrix.arch }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          for name in api web updater; do
+            docker tag "$REPO/openfibu-$name:candidate" "$REPO/openfibu-$name:${TAG#v}"
+            docker push "$REPO/openfibu-$name:${TAG#v}"
+          done
+
+  release:
+    needs: images
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Join both architectures
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          version=${GITHUB_REF_NAME#v}
+          for name in api web updater; do
+            image=$REPO/openfibu-$name
+            docker buildx imagetools create -t "$image:$version" -t "$image:latest" "$image:$version-amd64" "$image:$version-arm64"
+          done
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes deploy/selfhost/install.sh

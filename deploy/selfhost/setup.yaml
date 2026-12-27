@@ -1,4 +1,4 @@
-# First step of docs/SELF-HOSTING.md, the same command on Linux, macOS and Windows:
+# First step when you build OpenFibu yourself, see docs/SELF-HOSTING.md:
 # docker compose -f deploy/selfhost/setup.yaml run --rm setup
 name: openfibu-setup
 

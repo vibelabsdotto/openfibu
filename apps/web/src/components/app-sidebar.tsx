@@ -25,6 +25,7 @@ import { NavUser } from "@/components/nav-user"
 import { OpenFibuLogo } from "@/components/openfibu-logo"
 import { useCompanyForm } from "@/lib/company-form"
 import type { SessionUser } from "@/lib/server-auth"
+import { useUpdateAvailable } from "@/lib/updates"
 import { Kbd } from "@/components/ui/kbd"
 import {
   Sidebar,
@@ -34,6 +35,7 @@ import {
   SidebarGroup,
   SidebarGroupContent,
   SidebarMenu,
+  SidebarMenuBadge,
   SidebarMenuItem,
   SidebarMenuButton,
   SidebarRail,
@@ -102,6 +104,7 @@ function useIdlePages(hrefs: string) {
 export function AppSidebar({ user, ...props }: React.ComponentProps<typeof Sidebar> & { user: SessionUser }) {
   const pathname = usePathname()
   const company = useCompanyForm(user.id)
+  const updateAvailable = useUpdateAvailable()
   const items = [
     ...navigation,
     ...(company?.charitable ? [{ href: "/nonprofit", label: "Gemeinnützigkeit", icon: HeartHandshakeIcon }] : []),
@@ -193,7 +196,7 @@ export function AppSidebar({ user, ...props }: React.ComponentProps<typeof Sideb
                 tooltip="Einstellungen"
                 render={
                   <Link
-                    href="/settings/company"
+                    href={updateAvailable ? "/settings/updates" : "/settings/company"}
                     aria-current={isActive("/settings") ? "page" : undefined}
                     onClick={() => setOpenMobile(false)}
                   />
@@ -202,6 +205,7 @@ export function AppSidebar({ user, ...props }: React.ComponentProps<typeof Sideb
                 <SettingsIcon />
                 <span>Einstellungen</span>
               </SidebarMenuButton>
+              {updateAvailable && <SidebarMenuBadge>Update</SidebarMenuBadge>}
             </SidebarMenuItem>
           </SidebarMenu>
           <NavUser user={user} />

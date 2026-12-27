@@ -1,6 +1,7 @@
 const redirects = new Map([
   ["/datenschutz", "https://vibelabs.to/de/privacy#openfibu"],
   ["/privacy", "https://vibelabs.to/privacy#openfibu"],
+  ["/install.sh", "https://github.com/vibelabsdotto/openfibu/releases/latest/download/install.sh"],
 ]);
 
 export function contentSecurityPolicy(clientId) {

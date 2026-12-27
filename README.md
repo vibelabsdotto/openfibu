@@ -55,19 +55,17 @@ Er arbeitet über MCP, die CLI oder die API. Es geht also mit ChatGPT, Claude, C
 
 ## Installieren
 
-Du brauchst [Docker](https://docs.docker.com/get-started/get-docker/) und [Git](https://git-scm.com/downloads). Die Befehle sind auf Linux, macOS und Windows gleich.
+Auf einem Linux-Server oder Mac:
 
 ```sh
-git clone https://github.com/vibelabsdotto/openfibu.git
-cd openfibu
-docker compose -f deploy/selfhost/setup.yaml run --rm setup
-docker compose up -d --build --wait
-docker compose run --rm invite
+curl -fsSL https://openfibu.io/install.sh | sh
 ```
 
-Der letzte Befehl fragt nach deiner E-Mail-Adresse und deinem Namen und zeigt einen Link. Öffne ihn, lege dein Passwort fest und richte dein Unternehmen ein. OpenFibu läuft auf <http://localhost:3080> und ist nur auf deinem Rechner erreichbar.
+Das Skript fragt nach deiner E-Mail-Adresse und deinem Namen und zeigt einen Link. Öffne ihn, lege dein Passwort fest und richte dein Unternehmen ein. OpenFibu läuft auf <http://localhost:3080> und ist nur auf deinem Rechner erreichbar. Für Windows sind es [fünf kurze Befehle](docs/SELF-HOSTING.md#starten).
 
-Eigene Domain, E-Mail, Aktualisieren und Sichern stehen in [docs/SELF-HOSTING.md](docs/SELF-HOSTING.md). Wer Datenbank und Proxy schon selbst betreibt, findet die Einzelteile in [deploy/README.md](deploy/README.md) und alle Werte in [apps/api/.env.example](apps/api/.env.example).
+Neue Versionen installierst du mit einem Klick unter Einstellungen, Updates. Vorher wird die Datenbank gesichert, und wenn die neue Version nicht startet, kommt die alte zurück.
+
+Eigene Domain, E-Mail, Sichern und Selbstbauen stehen in [docs/SELF-HOSTING.md](docs/SELF-HOSTING.md). Wer Datenbank und Proxy schon selbst betreibt, findet die Einzelteile in [deploy/README.md](deploy/README.md) und alle Werte in [apps/api/.env.example](apps/api/.env.example).
 
 ### Agent verbinden
 
@@ -79,14 +77,16 @@ claude mcp add --transport http openfibu http://localhost:3080/mcp --header "Aut
 
 Mit eigener Domain verbindest du auch ChatGPT und Claude im Browser, ohne Token: [Agents über MCP verbinden](docs/MCP.md).
 
-**Über die CLI:** Aus dem geklonten Ordner meldest du sie mit einem API-Token an:
+**Über die CLI:** Sie liegt in diesem Repository, braucht nur Node.js ab 22 und meldet sich mit einem API-Token an:
 
 ```sh
+git clone https://github.com/vibelabsdotto/openfibu.git
+cd openfibu
 node apps/cli/bin/openfibu.js auth login --instance http://localhost:3080 --token <dein-token>
 node apps/cli/bin/openfibu.js commands --json
 ```
 
-Der zweite Befehl listet alles auf, was dein Agent tun kann. Die Kurzfassung für Agents steht in [apps/cli/llms.txt](apps/cli/llms.txt).
+Der letzte Befehl listet alles auf, was dein Agent tun kann. Die Kurzfassung für Agents steht in [apps/cli/llms.txt](apps/cli/llms.txt).
 
 ## Bankkonto anbinden
 

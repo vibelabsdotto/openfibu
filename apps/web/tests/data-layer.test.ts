@@ -19,6 +19,8 @@ describe("which reads a write makes outdated", () => {
   it.each([
     ["/v1/tokens", "/v1/bookings/journal?page=1"],
     ["/v1/bookings", "/v1/users"],
+    ["/v1/bookings", "/v1/updates"],
+    ["/v1/updates", "/v1/bookings/journal?page=1"],
     ["/v1/bookings", "/v1/legal-forms"],
     ["/v1/invoices", "/v1/company-profile"],
   ])("%s leaves %s alone", (written, read) => expect(affects(written, read)).toBe(false))
