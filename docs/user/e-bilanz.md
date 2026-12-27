@@ -74,7 +74,7 @@ Dein Server braucht Linux auf einem x86-64-Prozessor. Auf ARM, etwa einem Raspbe
 5. Starte OpenFibu neu:
 
    ```sh
-   docker compose up -d --build --wait
+   docker compose up -d --wait
    ```
 
 Fehlt noch etwas, steht der Grund in der Vorschau der E-Bilanz, zum Beispiel „Die Hersteller-ID fehlt“.

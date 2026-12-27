@@ -4,9 +4,11 @@ Mit dem Befehl `openfibu` steuerst du deine Buchhaltung aus dem Terminal. Dein A
 
 ## Bereitlegen
 
-Die CLI liegt im Ordner `openfibu` aus der [Installation](./installieren.md). Sie braucht Node.js ab Version 22 und sonst nichts.
+Die CLI gehört nicht zur [Installation](./installieren.md) von OpenFibu. Du lädst sie mit dem Quelltext in einen eigenen Ordner. Dafür brauchst du [Git](https://git-scm.com/downloads) und [Node.js](https://nodejs.org/) ab Version 22.
 
 ```sh
+git clone https://github.com/vibelabsdotto/openfibu.git openfibu-cli
+cd openfibu-cli
 node apps/cli/bin/openfibu.js --help
 ```
 
@@ -19,7 +21,7 @@ ln -s "$PWD/apps/cli/bin/openfibu.js" ~/.local/bin/openfibu
 
 Findet dein Terminal den Befehl nicht, gehört `~/.local/bin` noch in deinen `PATH`. Die Beispiele auf dieser Seite schreiben `openfibu`. Unter Windows setzt du dafür `node` und den Pfad zu `openfibu.js` ein.
 
-Arbeitest du auf einem anderen Rechner als OpenFibu, lade den Ordner auch dort mit `git clone`. OpenFibu muss dann über eine [eigene Domain mit HTTPS](./domain-und-https.md) erreichbar sein.
+Die CLI muss nicht auf demselben Rechner liegen wie OpenFibu. Auf einem anderen Rechner muss OpenFibu über eine [eigene Domain mit HTTPS](./domain-und-https.md) erreichbar sein.
 
 ## Anmelden
 
@@ -31,7 +33,7 @@ Auf dem Mac:
 pbpaste | openfibu auth login --instance http://localhost:3080 --token-stdin
 ```
 
-Unter Windows in der PowerShell, im Ordner `openfibu`:
+Unter Windows in der PowerShell, im Ordner `openfibu-cli`:
 
 ```powershell
 Get-Clipboard | node apps/cli/bin/openfibu.js auth login --instance http://localhost:3080 --token-stdin

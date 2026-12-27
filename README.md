@@ -80,8 +80,8 @@ Mit eigener Domain verbindest du auch ChatGPT und Claude im Browser, ohne Token:
 **Über die CLI:** Sie liegt in diesem Repository, braucht nur Node.js ab 22 und meldet sich mit einem API-Token an:
 
 ```sh
-git clone https://github.com/vibelabsdotto/openfibu.git
-cd openfibu
+git clone https://github.com/vibelabsdotto/openfibu.git openfibu-cli
+cd openfibu-cli
 node apps/cli/bin/openfibu.js auth login --instance http://localhost:3080 --token <dein-token>
 node apps/cli/bin/openfibu.js commands --json
 ```

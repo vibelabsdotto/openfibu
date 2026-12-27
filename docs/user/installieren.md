@@ -4,39 +4,69 @@ Hier bringst du OpenFibu auf deinem Rechner oder Server zum Laufen. Danach öffn
 
 ## Was du brauchst
 
-- **Docker.** Docker startet fertige Programmpakete, ohne dass du Datenbank und Server einzeln einrichtest. Unter Windows und macOS nimmst du [Docker Desktop](https://www.docker.com/products/docker-desktop/), unter Linux die Docker Engine mit Compose.
-- **Git.** Damit lädst du den Quelltext und später jede neue Version.
 - **Einen Rechner mit Intel-, AMD- oder 64-Bit-ARM-Prozessor.** Macs mit Apple-Chip gehören dazu.
+- **Docker.** Docker startet fertige Programmpakete, ohne dass du Datenbank und Server einzeln einrichtest. Auf dem Mac und unter Windows installierst und startest du vorher [Docker Desktop](https://www.docker.com/products/docker-desktop/). Auf Linux kommt Docker mit dem Befehl unten, falls es fehlt.
 
-Unter Windows gibst du die Befehle in der PowerShell ein. Docker Desktop muss dabei laufen.
+## Auf Linux und macOS
 
-## In fünf Befehlen starten
+Öffne ein Terminal und gib diesen Befehl ein:
 
 ```sh
-git clone https://github.com/vibelabsdotto/openfibu.git
-cd openfibu
-docker compose -f deploy/selfhost/setup.yaml run --rm setup
-docker compose up -d --build --wait
-docker compose run --rm invite
+curl -fsSL https://openfibu.io/install.sh | sh
 ```
 
 Das passiert dabei:
 
-1. `git clone` lädt OpenFibu in den Ordner `openfibu`.
-2. `cd openfibu` wechselt in diesen Ordner. Alle späteren Befehle gibst du ebenfalls hier ein.
-3. `setup` erzeugt zufällige Passwörter und Schlüssel und schreibt sie in die Datei `.env`. Rufst du es noch einmal auf, ergänzt es nur fehlende Werte.
-4. `up` baut OpenFibu, richtet die Datenbank ein und startet alles. Beim ersten Mal dauert das einige Minuten.
-5. `invite` fragt nach deiner E-Mail-Adresse und deinem Namen und zeigt dir dann einen Link.
+1. Auf Linux installiert er Docker, falls es fehlt. Dafür kann er nach deinem Passwort fragen.
+2. Er legt in deinem Benutzerordner den Ordner `openfibu` an.
+3. Er erzeugt zufällige Passwörter und Schlüssel und schreibt sie in die Datei `.env`.
+4. Er lädt OpenFibu, richtet die Datenbank ein und startet alles. Beim ersten Mal dauert das ein paar Minuten.
+5. Er fragt nach deiner E-Mail-Adresse und deinem Namen und zeigt dir dann einen Link. Weiter geht es unter [Das erste Mal anmelden](#das-erste-mal-anmelden).
+
+Du kannst das [Skript](https://github.com/vibelabsdotto/openfibu/blob/main/deploy/selfhost/install.sh) vorher lesen. Einen anderen Ordner gibst du am Ende an:
+
+```sh
+curl -fsSL https://openfibu.io/install.sh | sh -s -- ~/buchhaltung
+```
+
+Installiere OpenFibu nur einmal je Rechner. Ein zweiter Ordner greift auf dieselben Daten zu, hat aber andere Passwörter, und dann startet OpenFibu nicht mehr.
+
+## Unter Windows oder Schritt für Schritt
+
+Unter Windows gibst du diese fünf Befehle in der PowerShell ein. Auf Linux und macOS gehen sie auch, wenn du jeden Schritt selbst machen willst.
+
+```sh
+mkdir openfibu
+cd openfibu
+docker run --rm -v "${PWD}:/openfibu" ghcr.io/vibelabsdotto/openfibu-updater setup
+docker compose up -d --wait
+docker compose run --rm invite
+```
+
+1. `mkdir` und `cd` legen den Ordner `openfibu` an und wechseln hinein.
+2. `setup` schreibt die Dateien `.env` und `compose.selfhost.yaml`. Rufst du es noch einmal auf, ergänzt es nur fehlende Werte.
+3. `up` lädt OpenFibu, richtet die Datenbank ein und startet alles.
+4. `invite` fragt nach deiner E-Mail-Adresse und deinem Namen und zeigt dir dann einen Link.
+
+## Was im Ordner liegt
+
+Alle Befehle in diesem Handbuch, die mit `docker compose` beginnen, gibst du im Ordner `openfibu` ein.
 
 In der Datei `.env` stehen alle Geheimnisse deiner Installation. Gib sie nicht weiter und lösche sie nicht. Ohne sie kannst du gespeicherte Bankzugänge nicht mehr entschlüsseln.
 
+Datenbank und Belege liegen nicht in diesem Ordner. Docker verwaltet sie. Eine Kopie des Ordners ist deshalb keine [Sicherung](./sichern.md).
+
 ## Das erste Mal anmelden
 
-1. Öffne den Link aus dem letzten Befehl. Er gilt 15 Minuten und nur einmal.
+1. Öffne den Link, den dir die Installation gezeigt hat. Er gilt 15 Minuten und nur einmal.
 2. Lege ein Passwort mit mindestens 12 Zeichen fest.
 3. OpenFibu fragt dich nach deinem Unternehmen. Was dabei zählt, steht unter [Einrichten](./einrichten.md).
 
-Ist der Link abgelaufen, rufe `docker compose run --rm invite` noch einmal auf.
+Ist der Link abgelaufen, hole im Ordner `openfibu` einen neuen:
+
+```sh
+docker compose run --rm invite
+```
 
 Ab jetzt findest du deine Buchhaltung unter <http://localhost:3080>. Benutze genau diese Adresse. Mit `127.0.0.1` klappt die Anmeldung nicht.
 
@@ -74,7 +104,7 @@ OpenFibu läuft ohne weitere Konten. Diese Dienste kannst du später ergänzen:
 | E-Bilanz prüfen und senden | ERiC, die Software der Finanzverwaltung, siehe [E-Bilanz](./e-bilanz.md) | Datei herunterladen |
 | Belege bei Cloudflare R2 speichern | `DOCUMENT_STORAGE=r2` und vier Werte mit `R2_` | Belege liegen im Docker-Volume `openfibu_documents` |
 
-Die Werte trägst du in `.env` ein. Danach startest du mit `docker compose up -d --build --wait` neu.
+Die Werte trägst du in `.env` ein. Danach startest du mit `docker compose up -d --wait` neu.
 
 Entscheide dich vor dem ersten Beleg, wo Belege liegen sollen. Schaltest du später um, ziehen vorhandene Belege nicht mit.
 
@@ -82,7 +112,9 @@ Entscheide dich vor dem ersten Beleg, wo Belege liegen sollen. Schaltest du spä
 
 | Was du siehst | Was du tust |
 | --- | --- |
-| „Zuerst einrichten“ | Führe den Befehl mit `setup` aus. |
+| „Docker läuft nicht“ | Starte Docker Desktop und führe den Befehl noch einmal aus. |
+| „Die Datei .env fehlt“ oder „no configuration file provided“ | Du bist nicht im Ordner `openfibu`. Wechsle mit `cd` hinein. |
+| `permission denied` bei Docker auf Linux | Setze `sudo` vor den Befehl, zum Beispiel `sudo docker compose ps`. |
 | Port 3080 ist belegt | Ändere in `.env` den Wert `OPENFIBU_PORT` und die Zahl in `OPENFIBU_URL`. Danach `docker compose up -d --wait`. |
 | Ein Dienst startet nicht | `docker compose ps -a` zeigt, welcher. Den Grund nennt `docker compose logs db-upgrade api`. |
 | `invite` meldet, OpenFibu sei schon eingerichtet | Es gibt bereits ein Konto. Melde dich damit an. Weitere Personen [lädst du in der App ein](./benutzer.md). |

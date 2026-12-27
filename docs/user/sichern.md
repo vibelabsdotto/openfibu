@@ -1,6 +1,6 @@
 # Sichern und wiederherstellen
 
-Hier legst du eine vollständige Kopie deiner Buchhaltung an und spielst sie wieder ein. OpenFibu sichert nicht von selbst.
+Hier legst du eine vollständige Kopie deiner Buchhaltung an und spielst sie wieder ein. Von selbst sichert OpenFibu nur vor einem [Update](./aktualisieren.md), und dann nur die Datenbank ohne Belege.
 
 ## Was zur Sicherung gehört
 
@@ -48,17 +48,26 @@ Ein guter Rhythmus ist einmal pro Woche, vor jedem [Update](./aktualisieren.md) 
 
 **Das ersetzt den heutigen Stand der Datenbank vollständig.** Du brauchst dieselbe oder eine neuere Version von OpenFibu als bei der Sicherung.
 
-Auf einem neuen Rechner bereitest du das so vor:
+### Auf einem neuen Rechner vorbereiten
 
-1. Installiere Docker und Git.
-2. Lade OpenFibu mit `git clone` wie beim [Installieren](./installieren.md).
-3. Führe `setup` nicht aus. Die Datei `.env` kommt aus der Sicherung.
-
-Dann im Ordner `openfibu`:
+Installiere und starte [Docker](https://docs.docker.com/get-started/get-docker/). Lege die Sicherung als Ordner `sicherung` ab und gib daneben ein:
 
 ```sh
+mkdir openfibu
+cd openfibu
 cp ../sicherung/openfibu.env .env
-docker compose build
+docker run --rm -v "${PWD}:/openfibu" ghcr.io/vibelabsdotto/openfibu-updater setup
+```
+
+`setup` lässt die Werte aus deiner Sicherung stehen und legt nur `compose.selfhost.yaml` daneben. Benutze hier nicht den Befehl mit `install.sh`, er würde eine leere Buchhaltung anlegen.
+
+Stellst du auf demselben Rechner wieder her, brauchst du diesen Schritt nicht.
+
+### Daten einspielen
+
+Gib im Ordner `openfibu` ein:
+
+```sh
 docker compose stop web api
 docker compose up -d --wait postgres
 docker compose exec postgres dropdb -U postgres --if-exists openfibu
@@ -70,9 +79,15 @@ docker compose run --rm --no-deps --user root -v ../sicherung/belege:/sicherung:
 docker compose up -d --wait
 ```
 
-Stellst du auf demselben Rechner mit derselben `.env` wieder her, lass die erste Zeile weg.
-
 Bricht ein Befehl mit einem Fehler ab, führe die folgenden nicht aus. Behebe zuerst die Ursache. Die Sicherung selbst wird dabei nicht verändert.
+
+### Einen Stand von vor dem Update zurückholen
+
+Vor jedem Update legt OpenFibu im Ordner `backups` einen Unterordner an. Sein Name nennt Zeitpunkt und alte Version. Damit kommst du auch zur alten Version zurück:
+
+1. Kopiere `compose.selfhost.yaml` aus diesem Unterordner in den Ordner `openfibu` und ersetze die vorhandene Datei.
+2. Spiele die Daten wie oben ein. Nimm dabei `openfibu.dump` aus dem Unterordner statt aus `../sicherung`.
+3. Lass die Zeile mit `belege` weg. Deine Belege liegen noch an ihrem Platz.
 
 ## Prüfen, ob alles da ist
 
