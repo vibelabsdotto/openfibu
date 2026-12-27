@@ -7,6 +7,7 @@ set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 REPO=ghcr.io/vibelabsdotto
+REGISTRY=localhost:5000
 WORK=$(mktemp -d)
 export COMPOSE_PROJECT_NAME=openfibu-smoke
 
@@ -17,13 +18,13 @@ fi
 
 cleanup() {
   code=$?
-  docker rm -f openfibu-update openfibu-releases openfibu-s3 openfibu-coolify >/dev/null 2>&1
+  docker rm -f openfibu-update openfibu-update-openfibu-smoke-coolify openfibu-releases openfibu-s3 openfibu-registry >/dev/null 2>&1
   cd "$WORK/openfibu" 2>/dev/null && {
     [ "$code" = 0 ] || { cat .update/update.log .update/status.json 2>/dev/null; docker compose ps -a; docker compose logs --tail 60; }
     docker compose down -v >/dev/null 2>&1
   }
   cd "$WORK/coolify" 2>/dev/null && {
-    [ "$code" = 0 ] || { docker compose ps -a; docker compose logs --tail 60; }
+    [ "$code" = 0 ] || { docker compose exec -T updater sh -c 'cat /openfibu/.update/*'; docker compose ps -a; docker compose logs --tail 60; }
     docker compose down -v >/dev/null 2>&1
   }
   exit "$code"
@@ -43,8 +44,9 @@ if [ "$code" = 137 ]; then echo 'The starting web app had to be killed' >&2; exi
 # Three releases of the same code. The third changes the data and then fails.
 for version in 0.0.1 0.0.2 0.0.3; do
   docker build -q -f "$ROOT/deploy/selfhost/Dockerfile" --build-arg VERSION=$version -t $REPO/openfibu-updater:$version "$ROOT"
-  docker tag $REPO/openfibu-web:candidate $REPO/openfibu-web:$version
-  docker tag $REPO/openfibu-api:candidate $REPO/openfibu-api:$version
+  for name in api web; do
+    printf 'FROM %s/openfibu-%s:candidate\nLABEL release=%s\n' $REPO $name $version | docker build -q -t $REPO/openfibu-$name:$version -
+  done
 done
 cat > "$WORK/broken.js" <<'JS'
 const { Client } = require('pg');
@@ -56,7 +58,7 @@ const { Client } = require('pg');
   process.exit(1);
 })();
 JS
-printf 'FROM %s/openfibu-api:candidate\nCOPY broken.js apps/api/dist/scripts/db-upgrade.js\n' $REPO |
+printf 'FROM %s/openfibu-api:candidate\nLABEL release=0.0.3\nCOPY broken.js apps/api/dist/scripts/db-upgrade.js\n' $REPO |
   docker build -q -f - -t $REPO/openfibu-api:0.0.3 "$WORK"
 
 mkdir "$WORK/openfibu" "$WORK/releases"
@@ -71,23 +73,27 @@ docker compose up -d --wait
 release() {
   echo "{\"tag_name\":\"v$1\",\"html_url\":\"https://example.com\",\"published_at\":\"2026-01-01T00:00:00Z\"}" > "$WORK/releases/latest.json"
 }
+serve_releases() {
+  docker run -d --name openfibu-releases --network "$1_updates" --network-alias releases \
+    -v "$WORK/releases:/usr/share/caddy:ro" caddy:2-alpine >/dev/null
+}
 release 0.0.2
-docker run -d --name openfibu-releases --network ${COMPOSE_PROJECT_NAME}_updates --network-alias releases \
-  -v "$WORK/releases:/usr/share/caddy:ro" caddy:2-alpine >/dev/null
+serve_releases $COMPOSE_PROJECT_NAME
 
 sql() { docker compose exec -T postgres psql -U postgres -d openfibu -tAc "$1"; }
-status() { sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p" .update/status.json; }
+# Empty while the updater itself is being replaced.
+status() { docker compose exec -T updater cat /openfibu/.update/status.json 2>/dev/null | sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p"; }
 expect() { [ "$2" = "$3" ] || { echo "$1: expected '$3', got '$2'" >&2; exit 1; }; }
 update() {
   docker compose exec -T updater update || true
   tries=0
-  while [ "$(status state)" = running ]; do
+  while state=$(status state); [ -z "$state" ] || [ "$state" = running ]; do
     tries=$((tries + 1))
     [ $tries -lt 150 ] || { echo 'the update does not end' >&2; exit 1; }
     sleep 2
   done
 }
-running() { docker compose images api --format json | grep -o '"Tag":"[^"]*"' | cut -d '"' -f 4 | head -1; }
+running() { docker inspect --format '{{index .Config.Labels "release"}}' "$(docker compose ps -q api)" "$(docker compose ps -q web)" | sort -u; }
 healthy() { curl -fsS http://localhost:3080/v1/health; echo; }
 
 sql "update tenants set name = 'before'"
@@ -195,58 +201,75 @@ docker rm -f openfibu-s3 >/dev/null
 docker compose down -v
 
 # The same for Coolify, with the container names and values Coolify would set.
-# Saving and restoring are the commands of docs/user/coolify.md. A small server
-# stands in for Coolify itself, and this script does what Coolify would do.
+# The folder belongs to Coolify: its compose file names "latest", and nothing
+# but the images may change. A registry of our own says what "latest" is.
 unset COMPOSE_PROJECT_NAME
+docker run -d --name openfibu-registry -p 127.0.0.1:5000:5000 registry:2 >/dev/null
+for name in api web updater; do
+  for version in 0.0.1 0.0.2 0.0.3; do
+    docker tag $REPO/openfibu-$name:$version $REGISTRY/openfibu-$name:$version
+    docker push -q $REGISTRY/openfibu-$name:$version
+    docker rmi $REGISTRY/openfibu-$name:$version >/dev/null
+  done
+done
+publish() {
+  for name in api web updater; do
+    docker buildx imagetools create -t $REGISTRY/openfibu-$name:latest $REGISTRY/openfibu-$name:"$1"
+  done
+  release "$1"
+}
 mkdir "$WORK/coolify"
 cd "$WORK/coolify"
 ID=smoke
 ZIEL="$WORK/openfibu-sicherung"
-version() { sed "s#\\(openfibu-[a-z]*\\):latest#\\1:$1#" "$ROOT/compose.coolify.yaml" > compose.yaml; }
-version 0.0.1
+sed "s#$REPO#$REGISTRY#" "$ROOT/compose.coolify.yaml" > compose.yaml
 {
   echo 'services:'
   for name in postgres db-roles db-backup db-upgrade files-check api web; do echo "  $name: { container_name: $name-$ID }"; done
-  echo "  updater: { container_name: updater-$ID, environment: { OPENFIBU_RELEASE_URL: http://coolify/latest.json } }"
+  echo "  updater: { container_name: updater-$ID, environment: { OPENFIBU_RELEASE_URL: http://releases/latest.json } }"
 } > compose.override.yaml
 {
   echo 'COMPOSE_PROJECT_NAME=openfibu-smoke-coolify'
   for name in POSTGRES OWNER RUNTIME AUTH; do echo "SERVICE_HEX_64_$name=$(openssl rand -hex 32)"; done
   echo "SERVICE_REALBASE64_32_FINTS=$(openssl rand -base64 32)"
   echo 'SERVICE_URL_WEB=https://buch.example.com'
-  echo 'UPDATE_WEBHOOK=http://coolify/api/v1/deploy?uuid=smoke&force=false'
-  echo 'UPDATE_TOKEN=secret'
 } > .env
+publish 0.0.1
 docker compose up -d --wait
+serve_releases openfibu-smoke-coolify
+cat compose.yaml compose.override.yaml .env > "$WORK/untouched"
+expect 'installed version in Coolify' "$(running)" 0.0.1
 
-cat > "$WORK/Caddyfile" <<'CADDY'
-http:// {
-  @deploy {
-    method POST
-    path /api/v1/deploy
-    query uuid=smoke
-    header Authorization "Bearer secret"
-  }
-  respond @deploy `{"deployments":[{"message":"Service started.","deployment_uuid":null}]}`
-  respond /latest.json `{"tag_name":"v0.0.2","html_url":"https://example.com","published_at":"2026-01-01T00:00:00Z"}`
-  respond 401
-}
-CADDY
-docker run -d --name openfibu-coolify --network openfibu-smoke-coolify_updates --network-alias coolify \
-  -v "$WORK/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2-alpine >/dev/null
-status() { docker exec updater-$ID sed -n 's/.*"state":"\([^"]*\)".*/\1/p' /openfibu/.update/status.json; }
-sleep 1
-docker exec updater-$ID update
-expect 'update asked for in Coolify' "$(status)" running
-version 0.0.2
-docker compose up -d --force-recreate --wait
-tries=0
-until [ "$(status)" = 'done' ]; do
-  tries=$((tries + 1))
-  [ $tries -lt 60 ] || { echo 'the new release does not report the update' >&2; exit 1; }
-  sleep 1
-done
-docker rm -f openfibu-coolify >/dev/null
+sql "update tenants set name = 'before'"
+publish 0.0.2
+update
+expect 'update in Coolify' "$(status state)" 'done'
+expect 'version after the update in Coolify' "$(running)" 0.0.2
+expect 'data after the update in Coolify' "$(sql 'select name from tenants limit 1')" before
+
+sql 'revoke connect on database openfibu from public; grant connect on database openfibu to openfibu_runtime'
+rights() { sql "select datacl from pg_database where datname = 'openfibu'"; }
+before=$(rights)
+sql "update tenants set name = 'kept'"
+publish 0.0.3
+update
+expect 'broken update in Coolify' "$(status state) $(status reason)" 'rolled_back start'
+expect 'version after the broken update in Coolify' "$(running)" 0.0.2
+expect 'data after the broken update in Coolify' "$(sql 'select name from tenants limit 1')" kept
+expect 'leftovers of the broken update in Coolify' "$(sql "select to_regclass('public.left_behind') is null")" t
+expect 'rights after the broken update in Coolify' "$(rights)" "$before"
+
+# Settings that nobody has applied yet stay that way.
+echo 'SES_REGION=other' >> .env
+update
+expect 'update with other settings' "$(status state) $(status reason)" 'rolled_back settings'
+expect 'version with other settings' "$(running)" 0.0.2
+grep -v '^SES_REGION=' .env > "$WORK/env"
+cat "$WORK/env" > .env
+cat compose.yaml compose.override.yaml .env | cmp - "$WORK/untouched"
+docker rm -f openfibu-releases openfibu-registry >/dev/null
+
+# Saving and restoring are the commands of docs/user/coolify.md.
 docker exec api-$ID node apps/api/dist/src/auth/first-owner.cli.js owner@example.com Owner |
   grep -q 'https://buch.example.com/accept-invitation?code='
 
@@ -291,4 +314,4 @@ echo
 docker exec -e SERVICE_HEX_64_OWNER="$(sed -n 's/^SERVICE_HEX_64_OWNER=//p' .env)" api-$ID sh -c \
   'MIGRATION_DATABASE_URL="postgresql://openfibu_owner:$SERVICE_HEX_64_OWNER@postgres:5432/openfibu" node apps/api/dist/scripts/files-move.js --dry-run' |
   grep -F '"problems": []'
-echo 'Installation, update, rollback, every place for documents and Coolify work.'
+echo 'Installation, update, rollback and every place for documents work, also in Coolify.'

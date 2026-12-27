@@ -7,7 +7,8 @@ Für eine neue eigene Installation nimm das [Selbsthost-Paket](../docs/SELF-HOST
 - `db-backup` sichert die Datenbank in das Volume `backups`, bevor sie jemand ändert. Die zehn neuesten Kopien bleiben.
 - `db-upgrade` führt `node apps/api/dist/scripts/db-upgrade.js` aus und beendet sich. Nur dieser Dienst bekommt `MIGRATION_DATABASE_URL` und `DB_RUNTIME_ROLE`.
 - `api` startet erst nach einem erfolgreichen Job. Sie bekommt ausschließlich den eingeschränkten Zugang in `DATABASE_URL`. Ihr Produktionsstart prüft weiterhin Schema, Migrationsstand und effektive Rechte.
-- `updater` bittet Coolify um ein Update, siehe [Update per Klick](#update-per-klick). Nur er bekommt den Schlüssel für Coolify.
+- `web` startet, sobald die API bereit ist.
+- `updater` installiert ein neues Release, siehe [Update per Klick](#update-per-klick). Nur er hat Zugriff auf Docker.
 
 PostgreSQL, das private Docker-Netz und das Upload-Volume bleiben extern. Der Compose-Stack erstellt keine Datenbank und löscht keine vorhandenen Daten. Erstinstallation und Updates verwenden dieselbe nummerierte Migrationskette. Ein Advisory Lock serialisiert Migrationen, Kataloginitialisierung, Rechtevergabe und Rücklesung. Bei einem Fehler bleibt die API aus. Kein automatischer Reset oder Rücksprung auf ein altes Image.
 
@@ -19,11 +20,11 @@ Die geschützte Deployment-Konfiguration benötigt:
 
 - Operator: `MIGRATION_DATABASE_URL`, `DB_RUNTIME_ROLE`.
 - HTTP: `DATABASE_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `CORS_ORIGIN`, `WEB_BASE_URL` und die tatsächlich benötigten Storage-/Mail-/OAuth-Werte aus dem API-Environment.
-- Docker: `MIGRATION_NETWORK_MODE`, `APP_DOCKER_NETWORK`, `APP_DATA_VOLUME`, `APP_ROUTE_NAME`, `API_DOMAIN`.
+- Docker: `MIGRATION_NETWORK_MODE`, `APP_DOCKER_NETWORK`, `APP_DATA_VOLUME`, `APP_ROUTE_NAME`, `API_DOMAIN`, `WEB_DOMAIN`.
 
 `MIGRATION_NETWORK_MODE` bestimmt das Netzwerk ausschließlich des Operator-Jobs. `MIGRATION_NETWORK_MODE=container:<db-container>` setzen; ohne Einstellung gilt der in `docker-compose.yaml` hinterlegte Container. Der Job erreicht PostgreSQL weiterhin über `127.0.0.1`. Externe Datenbanken benötigen einen erreichbaren, geschützten Owner-Zugang mit passenden TLS-Einstellungen. Der HTTP-Dienst erhält diese Einstellung nicht.
 
-`APP_DATA_VOLUME` benennt das vorhandene Docker-Volume, `APP_DOCKER_NETWORK` das vorhandene Netzwerk. Der interne API-Alias ist `vibeaccounting-api`; die separat betriebene Web-App verwendet `http://vibeaccounting-api:3100`. `API_DOMAIN` ist nur der API-Hostname, ohne Schema oder Pfad. Traefik benötigt die EntryPoints `http`/`https` und den Resolver `letsencrypt`.
+`APP_DATA_VOLUME` benennt das vorhandene Docker-Volume, `APP_DOCKER_NETWORK` das vorhandene Netzwerk. Der interne API-Alias ist `vibeaccounting-api`; die Web-App verwendet `http://vibeaccounting-api:3100`. `API_DOMAIN` und `WEB_DOMAIN` sind nur die Hostnamen, ohne Schema oder Pfad. Traefik benötigt die EntryPoints `http`/`https` und den Resolver `letsencrypt`.
 
 ## E-Bilanz einrichten
 
@@ -71,22 +72,17 @@ Den Speicherplatz gibt PostgreSQL erst nach `VACUUM FULL` an das Betriebssystem 
 
 Für eine neue Installation nimm [`compose.coolify.yaml`](../compose.coolify.yaml) mit dem [Handbuch](../docs/user/coolify.md). Sie bringt Datenbank und Web-App mit und braucht nichts von dem, was hier folgt. Dieser Abschnitt gilt für `docker-compose.yaml` mit eigener Datenbank.
 
-Die API-Ressource verwendet den Git-Build-Pack `dockercompose`, `/docker-compose.yaml` und **Raw Compose**. Web und Datenbank sind eigene Ressourcen. Raw Compose ist notwendig, weil Coolify im normalen Compose-Modus seine vollständige `.env` in jeden Dienst einbindet. Das würde die getrennte Credential-Zuweisung aufheben.
+Die Ressource verwendet den Git-Build-Pack `dockercompose`, `/docker-compose.yaml` und **Raw Compose**. Sie enthält API und Web, die Datenbank ist eine eigene Ressource. `IMPRINT_URL` und `PRIVACY_URL` trägst du als Runtime-Werte ein. Raw Compose ist notwendig, weil Coolify im normalen Compose-Modus seine vollständige `.env` in jeden Dienst einbindet. Das würde die getrennte Credential-Zuweisung aufheben.
 
 Nur nicht geheime Docker-/Routingwerte als Build- und Runtime-Variablen markieren. Verbindungs- und Auth-/Storage-Secrets bleiben runtime-only. Keine `env_file`-Einträge ergänzen und keine Owner-Variablen im HTTP-Environment. Compose verwendet gewöhnliche Interpolation, keine `${SECRET:?…}`-Prüfung, da Coolify beim Build noch keine Runtime-Secrets bereitstellt. Die Programme prüfen Pflichtwerte vor dem Betrieb.
 
 ### Nur feste Releases
 
-Beide Ressourcen folgen dem Branch `release` statt `main`, und **Auto Deploy** ist aus. `release.yml` setzt den Branch bei jedem Release auf dessen Commit. Die API läuft mit den fertigen Images, die Web-App baut Coolify aus diesem Branch. So kommt nichts Unfertiges in die Installation, auch nicht bei einem erneuten Deploy.
+Die Ressource folgt dem Branch `release` statt `main`, und **Auto Deploy** ist aus. `release.yml` setzt den Branch bei jedem Release auf dessen Commit. Alles läuft mit den fertigen Images. So kommt nichts Unfertiges in die Installation, auch nicht bei einem erneuten Deploy.
 
 ### Update per Klick
 
-Trage bei der API-Ressource zwei Werte nur zur Laufzeit ein:
-
-- `UPDATE_WEBHOOK`: die **Deploy webhook URL** mit beiden Kennungen, `https://<coolify>/api/v1/deploy?uuid=<api>,<web>&force=false`.
-- `UPDATE_TOKEN`: ein API-Token aus Coolify mit **Read** und **Deploy**, beschränkt auf diese beiden Ressourcen.
-
-Danach zeigt OpenFibu unter Einstellungen, Updates den Knopf. Der `updater` löst beide Deployments aus und meldet das Update als fertig, wenn beide durch sind und die neue Version antwortet. Ohne die Werte bleibt der Weg über **Deploy** in Coolify.
+Der `updater` hat Zugriff auf Docker und liest an seinem eigenen Container, wo Coolify die Compose-Datei und die `.env` abgelegt hat. Er lädt die neuen Images, sichert die Datenbank und startet dort neu, siehe [`updater.mjs`](selfhost/updater.mjs). Wo die Datenbank liegt und wem sie gehört, steht beim Dienst `db-upgrade`: `network_mode: container:…` und `MIGRATION_DATABASE_URL`. Startet das Release nicht, kommen Images und Datenbank von vorher zurück.
 
 Eine Kopie von `db-backup` spielst du in dieselbe Datenbank zurück. Vorher API und Web anhalten:
 

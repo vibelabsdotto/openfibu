@@ -121,13 +121,12 @@ function UpdateManagement() {
     )
   }
   if (!status.available) return <WithoutUpdater current={status.current} guide={status.guide} />
-  const coolify = status.guide === "coolify"
-  if (running) return <Progress update={status.update!} coolify={coolify} />
+  if (running) return <Progress update={status.update!} />
 
   const release = status.update_available ? status.latest : null
   return (
     <>
-      {status.update && <LastUpdate update={status.update} />}
+      {status.update && <LastUpdate update={status.update} guide={status.guide} />}
       <Item className="rounded-xl bg-card px-4 ring-1 ring-foreground/10">
         <ItemContent className="min-w-0">
           <ItemTitle>{release ? `Version ${release.version} ist da` : versionLabel(status.current)}</ItemTitle>
@@ -158,10 +157,8 @@ function UpdateManagement() {
           <AlertDialogHeader>
             <AlertDialogTitle>Auf Version {release?.version} aktualisieren?</AlertDialogTitle>
             <AlertDialogDescription>
-              OpenFibu ist für alle ein paar Minuten nicht erreichbar. Speichere vorher, was offen ist.{" "}
-              {coolify
-                ? "Coolify lädt die neue Version, und die Datenbank wird gesichert. Startet die neue Version nicht, bleibt OpenFibu aus, bis du es in Coolify behebst."
-                : "Die Datenbank wird gesichert, und wenn die neue Version nicht startet, kommt die jetzige zurück."}
+              OpenFibu ist für alle ein paar Minuten nicht erreichbar. Speichere vorher, was offen ist. Die Datenbank
+              wird gesichert, und wenn die neue Version nicht startet, kommt die jetzige zurück.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -198,7 +195,7 @@ export function WithoutUpdater({ current, guide }: { current: string | null; gui
   )
 }
 
-function Progress({ update, coolify }: { update: Update; coolify: boolean }) {
+function Progress({ update }: { update: Update }) {
   const at = updateSteps.indexOf(update.step ?? "download")
   const steps = updateSteps.filter((step) => step !== "restore" || update.step === "restore")
   return (
@@ -207,31 +204,24 @@ function Progress({ update, coolify }: { update: Update; coolify: boolean }) {
         <p className="font-medium">OpenFibu wird auf Version {update.to} aktualisiert</p>
         <p className="text-sm text-muted-foreground">Lass diese Seite offen. Sie lädt neu, sobald OpenFibu wieder da ist.</p>
       </div>
-      {coolify ? (
-        <p className="flex items-center gap-2 text-sm">
-          <Spinner aria-label="Läuft" />
-          Coolify lädt und startet die neue Version. Das dauert meist zwei bis drei Minuten.
-        </p>
-      ) : (
-        <ol className="flex flex-col gap-2 text-sm" aria-live="polite">
-          {steps.map((step) => {
-            const index = updateSteps.indexOf(step)
-            return (
-              <li key={step} aria-current={index === at ? "step" : undefined} className={cn("flex items-center gap-2", index !== at && "text-muted-foreground")}>
-                {index < at ? <CheckIcon className="size-4" aria-label="Erledigt" />
-                  : index === at ? <Spinner aria-label="Läuft" />
-                  : <CircleIcon className="size-4" aria-hidden />}
-                {STEP_LABELS[step]}
-              </li>
-            )
-          })}
-        </ol>
-      )}
+      <ol className="flex flex-col gap-2 text-sm" aria-live="polite">
+        {steps.map((step) => {
+          const index = updateSteps.indexOf(step)
+          return (
+            <li key={step} aria-current={index === at ? "step" : undefined} className={cn("flex items-center gap-2", index !== at && "text-muted-foreground")}>
+              {index < at ? <CheckIcon className="size-4" aria-label="Erledigt" />
+                : index === at ? <Spinner aria-label="Läuft" />
+                : <CircleIcon className="size-4" aria-hidden />}
+              {STEP_LABELS[step]}
+            </li>
+          )
+        })}
+      </ol>
     </div>
   )
 }
 
-function LastUpdate({ update }: { update: Update }) {
+function LastUpdate({ update, guide }: { update: Update; guide: UpdateGuide }) {
   if (update.state === "done") {
     return (
       <Alert>
@@ -240,19 +230,13 @@ function LastUpdate({ update }: { update: Update }) {
       </Alert>
     )
   }
-  if (update.reason === "webhook" || update.reason === "coolify") {
-    return (
-      <Alert variant="destructive">
-        <AlertTitle>Das Update auf {update.to} hat nicht geklappt</AlertTitle>
-        <AlertDescription>
-          {update.reason === "webhook"
-            ? <p>Coolify hat den Auftrag nicht angenommen. Version {update.from} läuft weiter, deine Daten sind unverändert. Prüfe in Coolify die Werte <code>UPDATE_WEBHOOK</code> und <code>UPDATE_TOKEN</code>.</p>
-            : <p>Coolify hat die neue Version nicht vollständig gestartet. Den Grund findest du in Coolify unter „Deployments“ und „Logs“.</p>}
-        </AlertDescription>
-      </Alert>
-    )
-  }
-  const log = <>Den Grund findest du auf dem Server im Ordner von OpenFibu in <code>.update/update.log</code>.</>
+  const log = update.reason === "pinned"
+    ? <>In deiner Compose-Datei steht eine feste Version. Trage dort wieder <code>latest</code> ein und starte OpenFibu neu.</>
+    : update.reason === "settings"
+      ? <>In deiner Compose-Datei stehen andere Werte, als gerade benutzt werden. Starte OpenFibu einmal neu und versuche es dann noch einmal.</>
+      : guide === "coolify"
+        ? <>Den Grund zeigt in Coolify das Terminal des Containers <code>updater</code> mit <code>cat /openfibu/.update/update.log</code>.</>
+        : <>Den Grund findest du auf dem Server im Ordner von OpenFibu in <code>.update/update.log</code>.</>
   return (
     <Alert variant="destructive">
       <AlertTitle>Das Update auf {update.to} hat nicht geklappt</AlertTitle>
@@ -264,7 +248,9 @@ function LastUpdate({ update }: { update: Update }) {
               ? <>Es wurde unterbrochen, zum Beispiel durch einen Neustart des Servers. {log}</>
               : <>
                   {update.reason === "restore" ? "Auch die vorherige Version ließ sich nicht von selbst wiederherstellen. " : "Die neue Version läuft, meldet aber nicht überall Bereitschaft. "}
-                  {update.backup && <>Die Sicherung liegt in <code>{update.backup}</code>. </>}{log}
+                  {update.backup && <>Die Sicherung liegt {guide === "coolify"
+                    ? <>im Container <code>updater</code> in <code>/openfibu/{update.backup}</code></>
+                    : <>in <code>{update.backup}</code></>}. </>}{log}
                 </>}
         </p>
       </AlertDescription>

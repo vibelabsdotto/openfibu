@@ -2,7 +2,7 @@
 
 Hier holst du die neueste Version von OpenFibu. Das geht mit einem Klick. Deine Buchhaltung bleibt dabei erhalten, und die Datenbank wird automatisch angepasst.
 
-Läuft OpenFibu bei dir in Coolify, gilt [diese Anleitung](./coolify.md#aktualisieren).
+Läuft OpenFibu bei dir in Coolify, gilt [diese Anleitung](./coolify.md#aktualisieren). Verwaltest du deine Container mit einem anderen Programm, lies [Andere Umgebungen](#andere-umgebungen).
 
 ## Im Browser
 
@@ -99,13 +99,25 @@ Welche Version läuft, sieht ein Inhaber auch ohne den Updater ganz unten in der
 
 Hast du `compose.selfhost.yaml` selbst geändert, ersetzt ein Update per Klick deine Änderungen. Wie du sie in eine eigene Datei legst, steht unter [Selbst hosten](https://github.com/vibelabsdotto/openfibu/blob/main/docs/SELF-HOSTING.md#aktualisieren). Dort steht auch, wie du OpenFibu aus dem Quelltext baust.
 
+## Andere Umgebungen
+
+Der Knopf geht überall, wo OpenFibu mit Docker Compose läuft, auch wenn ein anderes Programm die Compose-Datei verwaltet. OpenFibu findet den Ordner selbst und ändert die Datei nicht. Es lädt nur die neuen Programme, sichert vorher die Datenbank und kehrt bei einem Fehler zur alten Version zurück. Drei Dinge müssen stimmen:
+
+- **Der Dienst `updater` ist dabei** und hat Zugriff auf `/var/run/docker.sock`, so wie in unseren Compose-Dateien.
+- **Alle Zeilen mit `ghcr.io/vibelabsdotto/` enden auf `:latest`.** Steht dort eine feste Version, bleibt sie.
+- **Die Compose-Datei liegt als Datei auf dem Server.** Portainer behält sie bei sich. Dort fehlt der Knopf, und du aktualisierst in Portainer mit **Pull and redeploy**.
+
+Ohne Docker, zum Beispiel bei Railway oder in Kubernetes, kann OpenFibu sich nicht selbst austauschen. Lade die neuen Images dann dort, wo du sie eingetragen hast.
+
 ## Wenn etwas nicht klappt
 
 | Was du siehst | Was du tust |
 | --- | --- |
 | „Das Update auf … hat nicht geklappt“ | Meist läuft die vorherige Version weiter, das steht dann dabei. Den Grund liest du auf dem Server in der Datei `.update/update.log`. |
 | OpenFibu ist nach einem abgebrochenen Update aus | `docker compose up -d --wait` startet es wieder. |
-| „Hier gibt es kein Update per Klick“ | Der Updater ist aus. Prüfe in `.env`, ob dort `OPENFIBU_UPDATER=0` oder `HOSTED_SIGN_UP=true` steht. Baust du OpenFibu selbst, gibt es ihn nicht. |
+| „Hier gibt es kein Update per Klick“ | Der Updater ist aus oder erreicht Docker nicht. Prüfe in `.env`, ob dort `OPENFIBU_UPDATER=0` oder `HOSTED_SIGN_UP=true` steht. Warum er nichts anbietet, zeigt `docker compose logs updater`. Baust du OpenFibu selbst, gibt es ihn nicht. |
+| „In deiner Compose-Datei steht eine feste Version“ | Trage bei allen Zeilen mit `ghcr.io/vibelabsdotto/` wieder `latest` ein und starte neu. |
+| „In deiner Compose-Datei stehen andere Werte“ | Jemand hat Einstellungen geändert, die noch nicht gelten. Starte OpenFibu einmal neu und aktualisiere danach. |
 | „Hier fehlt die Datei compose.selfhost.yaml“ | Das Update läuft nicht in dem Ordner, in dem OpenFibu installiert ist. Es wurde nichts geändert. |
 | „GitHub ist gerade nicht erreichbar“ | Prüfe die Internetverbindung des Servers und versuche es später noch einmal. |
 

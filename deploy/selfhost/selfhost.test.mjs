@@ -114,10 +114,10 @@ test('the Coolify file is the same installation, except for what Coolify does it
   delete selfhost.services.api.networks.updates;
   delete selfhost.services.api.environment.UPDATER_URL;
   delete selfhost.services.web.ports;
-  // Coolify installs new versions, so here the updater only knows how to ask.
+  // Its folder belongs to Coolify, so the updater keeps its own files in a volume.
   const { updater } = coolify.services;
   assert.deepEqual(Object.keys(updater.networks), ['updates']);
-  assert.deepEqual(updater.volumes.map(({ type, source }) => `${type} ${source}`), ['volume updates']);
+  assert.deepEqual(updater.volumes.map(({ type, source }) => `${type} ${source}`), ['bind /var/run/docker.sock', 'volume updates']);
   assert.equal(coolify.services.api.environment.UPDATER_URL, 'http://updater:3200');
   delete coolify.services.updater;
   delete coolify.networks.updates;
@@ -138,17 +138,6 @@ test('the Coolify file is the same installation, except for what Coolify does it
   for (const { services } of [selfhost, coolify])
     services['db-roles'].command = services['db-roles'].command.map((part) => part.replace(/echo '[^']+'/, 'echo'));
   assert.deepEqual(coolify, selfhost);
-});
-
-test('without a token from Coolify the button is not offered', (t) => {
-  const { env } = folder(t);
-  const values = ['HEX_64_POSTGRES', 'HEX_64_OWNER', 'HEX_64_RUNTIME', 'HEX_64_AUTH', 'REALBASE64_32_FINTS', 'URL_WEB']
-    .map((name) => `SERVICE_${name}=x`).join('\n');
-  for (const [token, url] of [['', ''], ['secret', 'http://updater:3200']]) {
-    writeFileSync(env, `${values}\nUPDATE_TOKEN=${token}\n`);
-    for (const file of ['compose.coolify.yaml', 'docker-compose.yaml'])
-      assert.equal(config(file, env).services.api.environment.UPDATER_URL, url, file);
-  }
 });
 
 test('the Coolify file avoids what Coolify misreads', () => {

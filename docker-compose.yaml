@@ -1,5 +1,5 @@
-# Production API of the latest release and its one-shot upgrade job. The database
-# stays external. The web app is a resource of its own.
+# API and web app of the latest release with the one-shot upgrade job. The
+# database stays external.
 # Coolify must use raw Compose so it does not inject .env into every service.
 # Standalone upgrades: sh deploy/update-api.sh (not a bare compose up).
 x-api-image: &api-image
@@ -99,8 +99,8 @@ services:
       FINTS_CREDENTIALS_KEY: ${FINTS_CREDENTIALS_KEY:-}
       ERIC_HOME: ${ERIC_HOME:-}
       ELSTER_MANUFACTURER_ID: ${ELSTER_MANUFACTURER_ID:-}
-      OPENFIBU_PLATFORM: ${UPDATE_TOKEN:+coolify}
-      UPDATER_URL: ${UPDATE_TOKEN:+http://updater:3200}
+      OPENFIBU_PLATFORM: coolify
+      UPDATER_URL: http://updater:3200
       SOURCE_COMMIT: ${SOURCE_COMMIT:-unknown}
     restart: unless-stopped
     stop_grace_period: 30s
@@ -127,16 +127,44 @@ services:
       - "traefik.http.routers.${APP_ROUTE_NAME:-vibeaccounting}-https.service=${APP_ROUTE_NAME:-vibeaccounting}-api"
       - "traefik.http.services.${APP_ROUTE_NAME:-vibeaccounting}-api.loadbalancer.server.port=3100"
 
-  # Asks Coolify to install a new release when an owner clicks on it in the
-  # settings, see deploy/README.md. Without the two values it does nothing.
+  web:
+    image: ghcr.io/vibelabsdotto/openfibu-web:latest
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      # Not "api": other projects on the shared network may use that name, too.
+      API_URL: http://vibeaccounting-api:3100
+      IMPRINT_URL: ${IMPRINT_URL:-}
+      PRIVACY_URL: ${PRIVACY_URL:-}
+    restart: unless-stopped
+    networks: [accounting-shared]
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=${APP_DOCKER_NETWORK:-coolify}"
+      - "traefik.http.middlewares.${APP_ROUTE_NAME:-vibeaccounting}-web-redirect.redirectscheme.scheme=https"
+      - "traefik.http.middlewares.${APP_ROUTE_NAME:-vibeaccounting}-web-compress.compress.excludedcontenttypes=text/event-stream"
+      - "traefik.http.routers.${APP_ROUTE_NAME:-vibeaccounting}-web-http.entrypoints=http"
+      - "traefik.http.routers.${APP_ROUTE_NAME:-vibeaccounting}-web-http.rule=Host(`${WEB_DOMAIN:-accounting.vibelabs.to}`)"
+      - "traefik.http.routers.${APP_ROUTE_NAME:-vibeaccounting}-web-http.middlewares=${APP_ROUTE_NAME:-vibeaccounting}-web-redirect"
+      - "traefik.http.routers.${APP_ROUTE_NAME:-vibeaccounting}-web-http.service=${APP_ROUTE_NAME:-vibeaccounting}-web"
+      - "traefik.http.routers.${APP_ROUTE_NAME:-vibeaccounting}-web-https.entrypoints=https"
+      - "traefik.http.routers.${APP_ROUTE_NAME:-vibeaccounting}-web-https.rule=Host(`${WEB_DOMAIN:-accounting.vibelabs.to}`)"
+      - "traefik.http.routers.${APP_ROUTE_NAME:-vibeaccounting}-web-https.middlewares=${APP_ROUTE_NAME:-vibeaccounting}-web-compress"
+      - "traefik.http.routers.${APP_ROUTE_NAME:-vibeaccounting}-web-https.tls=true"
+      - "traefik.http.routers.${APP_ROUTE_NAME:-vibeaccounting}-web-https.tls.certresolver=letsencrypt"
+      - "traefik.http.routers.${APP_ROUTE_NAME:-vibeaccounting}-web-https.service=${APP_ROUTE_NAME:-vibeaccounting}-web"
+      - "traefik.http.services.${APP_ROUTE_NAME:-vibeaccounting}-web.loadbalancer.server.port=3000"
+
+  # Installs a new release when an owner asks for it in the settings. The only
+  # service with access to Docker, see compose.coolify.yaml.
   updater:
     image: ghcr.io/vibelabsdotto/openfibu-updater:latest
-    environment:
-      UPDATE_WEBHOOK: ${UPDATE_WEBHOOK:-}
-      UPDATE_TOKEN: ${UPDATE_TOKEN:-}
     restart: unless-stopped
     networks: [updates]
+    security_opt: ["label=disable"]
     volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
       - updates:/openfibu
     healthcheck:
       test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:3200/"]

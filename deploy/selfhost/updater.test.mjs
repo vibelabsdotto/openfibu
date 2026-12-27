@@ -2,9 +2,8 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createServer } from 'node:http';
 import test from 'node:test';
-import { coolify, createUpdater, install, listen, newer, runUpdate, statusFile } from './updater.mjs';
+import { createUpdater, install, listen, locate, newer, runUpdate, statusFile } from './updater.mjs';
 
 const OLD = 'image: openfibu-api:1.0.0\n';
 const NEW = 'image: openfibu-api:1.1.0\n';
@@ -22,6 +21,10 @@ function installation(t) {
   return { root, source, compose: () => readFileSync(join(root, 'compose.selfhost.yaml'), 'utf8') };
 }
 
+const services = {
+  'db-upgrade': { image: 'ghcr.io/vibelabsdotto/openfibu-api:1.0.0', environment: { MIGRATION_DATABASE_URL: 'postgresql://openfibu_owner:x@postgres:5432/openfibu' } },
+};
+
 /** Stands in for Docker: notes every command, fails where a test says so. */
 function fakeDocker({ fail = () => false, webStarted = false, compose }) {
   const calls = [];
@@ -33,6 +36,9 @@ function fakeDocker({ fail = () => false, webStarted = false, compose }) {
     if (fail(line, compose())) throw new Error(`failed: ${line}`);
     if (line.includes('pg_dump')) writeFileSync(output, 'dump');
     if (line.includes('--list')) return '1; TABLE DATA public bookings\n';
+    if (line.startsWith('compose config')) return JSON.stringify({ services });
+    if (line.includes('POSTGRES_USER')) return 'postgres\n';
+    if (line.includes('--create')) return 'CREATE DATABASE openfibu;\nREVOKE CONNECT ON DATABASE openfibu FROM PUBLIC;\n';
     if (line.startsWith('compose ps')) return created ? 'new-web\n' : 'old-web\n';
     if (line.startsWith('inspect')) return webStarted ? '2026-12-27T10:00:00Z\n' : '0001-01-01T00:00:00Z\n';
     return '';
@@ -66,7 +72,7 @@ test('an update stops the writers, saves the database and only then changes anyt
 });
 
 for (const [name, broken] of [['download', 'pull'], ['backup', 'pg_dump']]) {
-  test(`a failed ${name} changes nothing and starts the old release again`, async (t) => {
+  test(`a failed ${name} changes nothing, and what was stopped starts again`, async (t) => {
     const { root, source, compose } = installation(t);
     const docker = fakeDocker({ compose, fail: (line) => line.includes(broken) });
     const result = await runUpdate({ root, source, from: '1.0.0', to: '1.1.0', run: docker.run });
@@ -74,7 +80,7 @@ for (const [name, broken] of [['download', 'pull'], ['backup', 'pg_dump']]) {
     assert.equal(compose(), OLD);
     assert.equal(readFileSync(join(root, '.env'), 'utf8'), 'POSTGRES_PASSWORD=mine\n');
     assert.equal(docker.at('ALTER DATABASE'), -1);
-    assert.match(docker.calls.at(-1), /^compose up/);
+    assert.deepEqual([docker.at('compose stop') > 0, docker.calls.at(-1).startsWith('compose up')], Array(2).fill(name === 'backup'));
   });
 }
 
@@ -85,8 +91,10 @@ test('a release that does not start gives back the database and the old release'
   assert.deepEqual([result.state, result.reason], ['rolled_back', 'start']);
   assert.equal(compose(), OLD);
   // The backup is complete in a second database before the first one gives way.
-  assert.ok(docker.at('pg_restore -U postgres -d openfibu_restore') < docker.at('RENAME TO openfibu_failed'));
+  assert.ok(docker.at('pg_restore -U postgres -d openfibu_restore') < docker.at('RENAME TO "openfibu_failed"'));
   assert.ok(docker.at('stop web api db-upgrade') < docker.at('openfibu_restore'));
+  // A new database lets everybody connect, the old one may not have.
+  assert.match(docker.calls.find((line) => line.includes('RENAME')), /RENAME TO "openfibu" -c REVOKE CONNECT ON DATABASE openfibu FROM PUBLIC; -c DROP DATABASE/);
   assert.match(docker.calls.at(-1), /^compose up/);
 });
 
@@ -124,10 +132,17 @@ test('outside of an installation an update says so and touches nothing', async (
 });
 
 const release = { version: '1.1.0', url: 'https://example.com', published_at: '2026-12-27T00:00:00Z' };
-const mounts = JSON.stringify([
-  { Destination: '/openfibu', Source: '/srv/openfibu' },
-  { Destination: '/var/run/docker.sock', Source: '/run/docker.sock' },
-]);
+const SOCKET = { Destination: '/var/run/docker.sock', Source: '/run/docker.sock' };
+const label = (name) => `com.docker.compose.${name}`;
+/** What Docker says about the container of the updater. */
+const container = ({ mounts, image = 'ghcr.io/vibelabsdotto/openfibu-updater:latest', ...labels }) => JSON.stringify([{
+  Image: 'sha256:updater', Mounts: mounts,
+  Config: { Image: image, Labels: Object.fromEntries(Object.entries(labels).map(([name, value]) => [label(name), value])) },
+}]);
+const normal = container({
+  mounts: [{ Type: 'bind', Destination: '/openfibu', Source: '/srv/openfibu' }, SOCKET],
+  'project.config_files': '/srv/openfibu/compose.selfhost.yaml,/srv/openfibu/compose.own.yaml',
+});
 
 test('the API can only install the latest release, once at a time', async (t) => {
   const { root } = installation(t);
@@ -136,9 +151,9 @@ test('the API can only install the latest release, once at a time', async (t) =>
   const updater = createUpdater({
     root, current: '1.0.0', release: async () => release,
     run: async (args) => {
-      if (args[0] === 'inspect' && args.length === 2 && !job) throw new Error('no such container');
+      if (args[1] === 'openfibu-update' && !job) throw new Error('no such container');
       if (args[0] === 'run') { started.push(args); job = true; }
-      return mounts;
+      return normal;
     },
   });
   const server = await listen(updater, 0);
@@ -168,88 +183,128 @@ test('the API can only install the latest release, once at a time', async (t) =>
   assert.deepEqual((await updater.read()).update.reason, 'interrupted');
 });
 
-/** Stands in for Coolify: one address starts everything, each deployment has a state. */
-async function fakeCoolify(t, ids) {
-  const asked = [];
-  const states = Object.fromEntries(ids.map((id) => [id, 'in_progress']));
-  const server = createServer((req, res) => {
-    asked.push(`${req.method} ${req.url}`);
-    const answer = (code, body) => res.writeHead(code).end(JSON.stringify(body));
-    if (req.headers.authorization !== 'Bearer secret') return answer(401, { message: 'Unauthenticated.' });
-    if (req.url.startsWith('/api/v1/deploy?')) return answer(200, { deployments: ids.length ? ids.map((deployment_uuid) => ({ deployment_uuid })) : [{ deployment_uuid: null }] });
-    return answer(200, { status: states[req.url.split('/').at(-1)] });
+/** The same three places as in Coolify: folder, compose file, values. */
+const foreign = {
+  mounts: [{ Type: 'volume', Name: 'abc_updates', Destination: '/openfibu', Source: '/var/lib/docker/volumes/abc_updates/_data' }, SOCKET],
+  project: 'abc', 'project.working_dir': '/data/apps/abc', 'project.config_files': '/data/apps/abc/docker-compose.yaml',
+};
+
+test('an installation with a compose file of somebody else is found by what Compose wrote on it', async () => {
+  const calls = [];
+  const find = (extra) => locate(async (args) => {
+    calls.push(args.join(' '));
+    return args[0] === 'inspect' ? container({ ...foreign, ...extra }) : '';
   });
-  await new Promise((done) => server.listen(0, '127.0.0.1', done));
-  t.after(() => server.close());
-  const webhook = `http://127.0.0.1:${server.address().port}/api/v1/deploy?uuid=api,web&force=false`;
-  return { asked, states, platform: (token = 'secret') => coolify({ webhook, token }) };
-}
-const noDocker = async (args) => assert.fail(`docker ${args.join(' ')}`);
-async function clicked(updater) {
-  await updater.check();
-  await updater.start('1.1.0');
-  for (let at = 0; at < 100; at++) {
-    const { update } = await updater.read();
-    if (update.state !== 'running') return update;
-    await new Promise((done) => setTimeout(done, 5));
+  const { job, image, command, options } = await find({ image: 'localhost:5000/openfibu-updater:latest', 'project.environment_file': '/data/apps/abc/.env' });
+  assert.deepEqual([job, image, command], ['openfibu-update-abc', 'localhost:5000/openfibu-updater', ['--external']]);
+  const line = options.join(' ');
+  for (const part of [
+    'source=/run/docker.sock,target=/var/run/docker.sock', 'type=bind,source=/data/apps/abc,target=/data/apps/abc',
+    'type=volume,source=abc_updates,target=/openfibu', '--workdir /data/apps/abc', 'COMPOSE_PROJECT_NAME=abc',
+    'COMPOSE_FILE=/data/apps/abc/docker-compose.yaml', 'COMPOSE_ENV_FILES=/data/apps/abc/.env',
+  ]) assert.ok(line.includes(part), part);
+  // Docker itself has to see the files, not only the platform that wrote them.
+  assert.match(calls[1], /^run --rm .*source=\/data\/apps\/abc,.* --entrypoint ls sha256:updater \/data\/apps\/abc\/docker-compose\.yaml \/data\/apps\/abc\/\.env$/);
+  assert.doesNotMatch((await find({})).options.join(' '), /COMPOSE_ENV_FILES/);
+});
+
+test('without Docker or without the files there is no button', async (t) => {
+  const { root } = installation(t);
+  const said = t.mock.method(console, 'error', () => {});
+  for (const run of [
+    async () => { throw new Error('no such container'); },
+    async () => container({ ...foreign, mounts: foreign.mounts.slice(0, 1) }),
+    async (args) => { if (args[0] === 'run') throw new Error('bind source path does not exist'); return container(foreign); },
+  ]) {
+    const updater = createUpdater({ root, current: '1.0.0', release: async () => assert.fail('asked for a release'), run });
+    assert.deepEqual(await updater.read(), { available: false });
+    assert.deepEqual(await updater.check(), { available: false });
+    await assert.rejects(updater.start('1.1.0'), { code: 'update_changed' });
   }
-  return (await updater.read()).update;
+  assert.equal(said.mock.callCount(), 3);
+});
+
+/** Docker with such an installation. Only the images say which release runs. */
+function fakePlatform({ tag = 'latest', running = {}, fail = () => false } = {}) {
+  const image = (name) => `ghcr.io/vibelabsdotto/openfibu-${name}:${tag}`;
+  const environment = { SECRET: 'a$$b', SERVICE_URL_WEB_3000: null };
+  const file = {
+    postgres: { image: 'postgres:16-bookworm' },
+    'db-upgrade': {
+      image: image('api'), network_mode: 'container:db1',
+      environment: { MIGRATION_DATABASE_URL: 'postgresql://books_owner@127.0.0.1:5432/books' },
+    },
+    api: { image: image('api'), environment }, web: { image: image('web'), environment },
+  };
+  const containers = Object.entries(file).map(([name, { image: Image, environment: env = {} }]) => ({
+    Image: `sha256:old-${name}`,
+    Config: {
+      Image, Labels: { [label('service')]: name, [label('oneoff')]: 'False' },
+      Env: Object.entries({ ...env, ...running }).map(([key, value]) => `${key}=${String(value).replaceAll('$$', '$')}`),
+    },
+  }));
+  containers.push({ Image: 'x', Config: { Image: 'x', Env: [], Labels: { [label('service')]: 'api', [label('oneoff')]: 'True' } } });
+  const calls = [];
+  const run = async (args, { output } = {}) => {
+    const line = args.join(' ').replace('compose --project-directory /data/apps/abc', 'compose');
+    calls.push(line);
+    if (fail(line, calls)) throw new Error(`failed: ${line}`);
+    if (line.startsWith('compose config')) return JSON.stringify({ services: file });
+    if (line === 'compose ps --all --quiet') return 'a\nb\n';
+    if (line === 'inspect a b') return JSON.stringify(containers);
+    if (line.includes('POSTGRES_USER')) return 'dba\n';
+    if (line.includes('pg_dump')) writeFileSync(output, 'dump');
+    if (line.includes('--list')) return '1; TABLE DATA public bookings\n';
+    return '';
+  };
+  return { run, calls, at: (text) => calls.findIndex((line) => line.includes(text)) };
 }
+const outside = (root, docker) =>
+  runUpdate({ root, source: '/none', project: '/data/apps/abc', external: true, from: '1.0.0', to: '1.1.0', run: docker.run });
+const RETAGGED = ['db-upgrade', 'api', 'web'].map((name) => `tag sha256:old-${name} ghcr.io/vibelabsdotto/openfibu-${name === 'web' ? 'web' : 'api'}:latest`);
 
-test('in Coolify an update is done when every deployment ended and the new release answers', async (t) => {
+test('an update leaves the compose file of somebody else alone and loads only our images', async (t) => {
   const { root } = installation(t);
-  const { asked, states, platform } = await fakeCoolify(t, ['a1', 'w1']);
-  const options = { root, release: async () => release, run: noDocker, platform: platform() };
-  const old = createUpdater({ ...options, current: '1.0.0' });
-  const update = await clicked(old);
-  assert.deepEqual([update.state, update.step, 'deployments' in update], ['running', 'install', false]);
-  assert.deepEqual(asked.filter((line) => line.startsWith('POST')), ['POST /api/v1/deploy?uuid=api,web&force=false']);
-  await assert.rejects(old.start('1.1.0'), { code: 'update_running' });
-
-  // Coolify replaced this container, the web app is still on its way.
-  const next = createUpdater({ ...options, current: '1.1.0' });
-  states.a1 = 'finished';
-  assert.equal((await next.read()).update.state, 'running');
-  states.w1 = 'finished';
-  // The old release never reports success, however well Coolify is doing.
-  assert.equal((await old.read()).update.state, 'running');
-  assert.equal((await next.read()).update.state, 'done');
-  assert.ok((await next.read()).update.finished_at);
+  for (let day = 10; day < 22; day++) mkdirSync(join(root, 'backups', `2026-01-${day}T00-00-00-0.9.0`), { recursive: true });
+  const docker = fakePlatform();
+  const result = await outside(root, docker);
+  assert.equal(result.state, 'done');
+  const order = ['compose pull --quiet db-upgrade api web', 'compose stop web api', 'exec --interactive db1 pg_dump -U dba -Fc books', 'compose up --detach --wait'].map(docker.at);
+  assert.deepEqual(order, order.toSorted((a, b) => a - b));
+  assert.ok(!order.includes(-1));
+  assert.equal(docker.at('tag '), -1);
+  assert.deepEqual(readdirSync(join(root, result.backup)), ['openfibu.dump']);
+  assert.equal(readdirSync(join(root, 'backups')).length, 10);
 });
 
-test('a service in Coolify has no deployment, so the new release is the proof', async (t) => {
+test('there the way back is the old image with the old database', async (t) => {
   const { root } = installation(t);
-  const { platform } = await fakeCoolify(t, []);
-  const options = { root, release: async () => release, run: noDocker, platform: platform() };
-  assert.equal((await clicked(createUpdater({ ...options, current: '1.0.0' }))).state, 'running');
-  assert.equal((await createUpdater({ ...options, current: '1.1.0' }).read()).update.state, 'done');
+  const up = (line) => line.startsWith('compose up');
+  const docker = fakePlatform({ fail: (line, calls) => up(line) && calls.filter(up).length === 1 });
+  const result = await outside(root, docker);
+  assert.deepEqual([result.state, result.reason], ['rolled_back', 'start']);
+  assert.ok(docker.at('CREATE DATABASE "books_restore" OWNER "books_owner"') > 0);
+  assert.ok(docker.at('RENAME TO "books"') < docker.at('tag '));
+  assert.deepEqual(docker.calls.slice(-4), [...RETAGGED, 'compose up --detach --wait']);
 });
 
-test('a failed or lost update in Coolify ends and can be repeated', async (t) => {
-  const { root } = installation(t);
-  const { states, platform } = await fakeCoolify(t, ['a1']);
-  t.mock.method(console, 'error', () => {});
-  const options = { root, current: '1.0.0', release: async () => release, run: noDocker };
-
-  // A wrong token: Coolify did nothing.
-  const refusedUpdate = await clicked(createUpdater({ ...options, platform: platform('wrong') }));
-  assert.deepEqual([refusedUpdate.state, refusedUpdate.reason], ['rolled_back', 'webhook']);
-
-  const updater = createUpdater({ ...options, platform: platform() });
-  await clicked(updater);
-  states.a1 = 'failed';
-  const failed = (await updater.read()).update;
-  assert.deepEqual([failed.state, failed.reason], ['failed', 'coolify']);
-
-  states.a1 = 'in_progress';
-  assert.equal((await clicked(updater)).state, 'running');
-  // Coolify is away for a moment, which says nothing about the update.
-  const away = createUpdater({ ...options, platform: platform('wrong') });
-  assert.equal((await away.read()).update.state, 'running');
-  const status = statusFile(root);
-  status.write({ ...status.read(), started_at: new Date(Date.now() - 21 * 60 * 1000).toISOString() });
-  assert.equal((await away.read()).update.reason, 'coolify');
-});
+for (const [name, options, reason] of [
+  ['a fixed version in the compose file', { tag: '1.0.0' }, 'pinned'],
+  ['settings the compose file does not have', { running: { SECRET: 'other' } }, 'settings'],
+  ['a failed download', { fail: (line) => line.startsWith('compose pull') }, 'download'],
+]) {
+  test(`${name} stops nothing there`, async (t) => {
+    const { root } = installation(t);
+    const docker = fakePlatform(options);
+    const result = await outside(root, docker);
+    assert.deepEqual([result.state, result.reason], ['rolled_back', reason]);
+    for (const never of ['compose stop', 'compose up', 'pg_dump']) assert.equal(docker.at(never), -1, never);
+    // Half a download would otherwise start two releases side by side next time.
+    assert.deepEqual(docker.calls.filter((line) => line.startsWith('tag ')), reason === 'download' ? RETAGGED : []);
+    // Which value differs may be written down, the value itself may not.
+    assert.doesNotMatch(readFileSync(join(root, '.update', 'update.log'), 'utf8'), /a\$b/);
+  });
+}
 
 test('setup writes the compose file once and never replaces it', (t) => {
   const { root, source, compose } = installation(t);

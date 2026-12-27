@@ -61,26 +61,17 @@ So zeigt er nur, was passieren würde. Lass `--dry-run` weg, um wirklich zu kopi
 
 Welche Version läuft, steht in OpenFibu ganz unten in der Seitenleiste. Was neu ist, liest du bei den [Releases](https://github.com/vibelabsdotto/openfibu/releases).
 
-**In OpenFibu:** Öffne **Einstellungen → Updates**, klicke auf „Jetzt aktualisieren“ und bestätige mit „Aktualisieren“. Lass die Seite offen, sie lädt danach neu. Das kann nur ein [Inhaber](./benutzer.md), und du schaltest es vorher [einmal ein](#update-per-klick-einschalten).
+**In OpenFibu:** Öffne **Einstellungen → Updates**, klicke auf „Jetzt aktualisieren“ und bestätige mit „Aktualisieren“. Lass die Seite offen, sie lädt danach neu. Das kann nur ein [Inhaber](./benutzer.md). Einrichten musst du dafür nichts. Startet die neue Version nicht, kommt die vorherige von selbst zurück, zusammen mit den Daten von vor dem Update.
 
-**In Coolify:** Öffne beim Dienst das Menü neben **Restart** und wähle **Pull latest and restart**. Je nach Ansicht heißt es auch **Restart (pull latest)**. Ein einfaches **Restart** holt keine neue Version.
+**In Coolify:** Öffne beim Dienst das Menü neben **Restart** und wähle **Pull latest and restart**. Je nach Ansicht heißt es auch **Restart (pull latest)**. Ein einfaches **Restart** holt keine neue Version. Auf diesem Weg kehrt eine Version, die nicht startet, nicht von selbst zur alten zurück. So kommst du [zurück](#zurück-zur-alten-version).
 
-Beides lädt dieselbe Version. OpenFibu ist dabei etwa eine Minute nicht erreichbar. Deine Daten und deine Anmeldung bleiben.
+Beides lädt dieselbe Version. OpenFibu ist dabei ein bis zwei Minuten nicht erreichbar. Deine Daten und deine Anmeldung bleiben.
 
-Vor jedem Start sichert `db-backup` die Datenbank, die zehn neuesten Kopien bleiben. Belege sind nicht dabei, mach deshalb weiter deine eigene [Sicherung](#sichern). Startet die neue Version nicht, kehrt Coolify nicht von selbst zur alten zurück. So kommst du [zurück](#zurück-zur-alten-version).
+Vor jedem Start sichert `db-backup` die Datenbank, die zehn neuesten Kopien bleiben. Belege sind nicht dabei, mach deshalb weiter deine eigene [Sicherung](#sichern).
 
-Selten braucht eine neue Version auch eine neue `compose.coolify.yaml`. Das steht dann bei dem Release. Ersetze in diesem Fall vorher über **Edit Compose File** den ganzen Inhalt.
+Selten braucht eine neue Version auch eine neue `compose.coolify.yaml`. Das steht dann bei dem Release. Ersetze in diesem Fall vorher über **Edit Compose File** den ganzen Inhalt und klicke auf **Restart**.
 
-## Update per Klick einschalten
-
-Damit OpenFibu ein Update auslösen kann, braucht es von Coolify eine Adresse und einen Schlüssel. Hast du OpenFibu vor Version 0.1.3 angelegt, ersetze zuerst über **Edit Compose File** den Inhalt durch die heutige [compose.coolify.yaml](https://github.com/vibelabsdotto/openfibu/blob/release/compose.coolify.yaml).
-
-1. Öffne beim Dienst **Webhooks** und kopiere die **Deploy webhook URL**. Steht dort, dass der Zugriff über die API aus ist, schalte ihn mit **Enable API access** ein.
-2. Öffne in Coolify **Keys & Tokens → API Tokens** und lege mit **New API token** einen Schlüssel an. Er braucht nur **Read** und **Deploy**. Wähle bei **Resources** nur deinen Dienst aus.
-3. Trage beides beim Dienst unter **Environment Variables** ein: die Adresse bei `UPDATE_WEBHOOK`, den Schlüssel bei `UPDATE_TOKEN`.
-4. Wähle **Pull latest and restart**.
-
-Danach zeigt **Einstellungen → Updates** den Knopf, und neue Versionen meldet OpenFibu in der Seitenleiste. Läuft der Schlüssel ab, trägst du einen neuen ein.
+**Der Knopf fehlt?** Dann hast du OpenFibu vor Version 0.1.4 angelegt. Ersetze einmal wie eben beschrieben den Inhalt durch die heutige [compose.coolify.yaml](https://github.com/vibelabsdotto/openfibu/blob/release/compose.coolify.yaml) und wähle **Pull latest and restart**.
 
 ## Zurück zur alten Version
 
@@ -105,7 +96,7 @@ Eine ältere Version startet mit der neuen Datenbank nicht. Du brauchst deshalb 
 
 3. Trage über **Edit Compose File** in allen Zeilen mit `ghcr.io/vibelabsdotto/` statt `latest` die alte Version ein, zum Beispiel `:1.2.3`, und klicke auf **Restart**.
 
-Solange dort eine feste Version steht, holt kein Update eine neue.
+Solange dort eine feste Version steht, holt kein Update eine neue. Der Knopf in OpenFibu sagt dir das dann.
 
 ## Sichern
 
@@ -148,8 +139,9 @@ Bricht ein Befehl mit einem Fehler ab, führe die folgenden nicht aus. Hat alles
 
 ## Was in Coolify anders ist
 
-- **Das Update macht Coolify.** Der Dienst `updater` hat hier keinen Zugriff auf Docker und bittet nur Coolify darum. Eine Version, die nicht startet, nimmst du selbst zurück.
-- **Coolify gibt jedem Container alle Werte mit.** Auch `web` kennt dann zum Beispiel das Passwort der Datenbank und den Schlüssel für Updates. Bei der normalen Installation bekommt jeder Dienst nur, was er braucht.
+- **Die Compose-Datei gehört Coolify.** Ein Update tauscht nur die Programme aus und ändert diese Datei nie.
+- **Der Dienst `updater` hat Zugriff auf Docker,** wie bei der normalen Installation. Das entspricht Administratorrechten auf dem Server. Deshalb erreicht ihn nur OpenFibu selbst, und er installiert nur das neueste Release von GitHub. Willst du das nicht, lösche über **Edit Compose File** beim `updater` die Zeile mit `docker.sock`. Dann aktualisierst du in Coolify.
+- **Coolify gibt jedem Container alle Werte mit.** Auch `web` kennt dann zum Beispiel das Passwort der Datenbank. Bei der normalen Installation bekommt jeder Dienst nur, was er braucht.
 - **Owner und Admins deines Teams in Coolify kommen an deine ganze Buchhaltung,** auch ohne Konto in OpenFibu. Prüfe, wer das ist.
 
 ## Wenn etwas nicht klappt
@@ -158,7 +150,8 @@ Bricht ein Befehl mit einem Fehler ab, führe die folgenden nicht aus. Hat alles
 | --- | --- |
 | „In BETTER_AUTH_SECRET steht ein Hinweistext“ | Du hast `compose.selfhost.yaml` eingefügt. Lösche den Dienst und lege ihn mit `compose.coolify.yaml` neu an. |
 | `api` startet nicht | Öffne beim Dienst **Logs** und dort `db-backup`, `db-upgrade` und `files-check`. Die letzte Zeile nennt den Grund. |
-| „Coolify hat den Auftrag nicht angenommen“ | Prüfe `UPDATE_WEBHOOK` und `UPDATE_TOKEN`. Ist der Schlüssel abgelaufen, lege einen neuen mit **Read** und **Deploy** an. |
+| „Das Update auf … hat nicht geklappt“ | Meist läuft die vorherige Version weiter, das steht dann dabei. Den Grund zeigt im **Terminal** des Containers, der mit `updater-` beginnt, der Befehl `cat /openfibu/.update/update.log`. |
+| „In deiner Compose-Datei stehen andere Werte“ | Du hast in Coolify etwas geändert, das noch nicht gilt. Klicke auf **Restart** und aktualisiere danach. |
 | „Das Passwort passt nicht zur vorhandenen Datenbank“ | Trage unter **Environment Variables** bei `SERVICE_HEX_64_POSTGRES` wieder den alten Wert ein. Er steht in deiner Sicherung in `openfibu.env`. |
 | Du kommst nach der Anmeldung nicht weiter | Die Adresse bei `web` muss genau die sein, die du im Browser benutzt, mit `https://`. Klicke nach einer Änderung auf **Restart**. |
 | Der Befehl für den Link meldet, OpenFibu sei schon eingerichtet | Es gibt bereits ein Konto. War das nicht deins, lösche den Dienst samt Daten und beginne neu. |
