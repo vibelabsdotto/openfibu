@@ -14,8 +14,9 @@ export type Update = {
   started_at: string
   finished_at?: string
 }
+export type UpdateGuide = "coolify" | "terminal"
 export type Updates =
-  | { available: false }
+  | { available: false; current: string | null; guide: UpdateGuide | null }
   | {
       available: true
       current: string

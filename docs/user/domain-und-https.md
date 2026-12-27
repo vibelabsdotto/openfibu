@@ -2,6 +2,8 @@
 
 Hier machst du OpenFibu unter einer eigenen Adresse erreichbar, zum Beispiel vom Handy oder von einem zweiten Rechner. Die Verbindung ist danach verschlüsselt.
 
+Mit [Coolify](./coolify.md) brauchst du diese Seite nicht. Dort trägst du die Adresse beim Dienst ein.
+
 ## Bevor du anfängst
 
 - OpenFibu läuft schon auf einem Server mit fester öffentlicher Adresse. Wie das geht, steht unter [Installieren](./installieren.md).

@@ -2,7 +2,7 @@
 # The real thing on an empty machine: install, enter data, update, and an
 # update that breaks. Runs in the release workflow before anything is published.
 # Needs the images openfibu-api and openfibu-web with the tag "candidate".
-# It creates and deletes its own installation and must not run next to a real one.
+# It creates and deletes its own installations and must not run next to a real one.
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
@@ -22,9 +22,16 @@ cleanup() {
     [ "$code" = 0 ] || { cat .update/update.log .update/status.json 2>/dev/null; docker compose ps -a; docker compose logs --tail 60; }
     docker compose down -v >/dev/null 2>&1
   }
+  cd "$WORK/coolify" 2>/dev/null && {
+    [ "$code" = 0 ] || { docker compose ps -a; docker compose logs --tail 60; }
+    docker compose down -v >/dev/null 2>&1
+  }
   exit "$code"
 }
 trap cleanup EXIT
+
+# The settings name the installed version even without an updater.
+docker run --rm $REPO/openfibu-api:candidate printenv OPENFIBU_VERSION | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+'
 
 # Three releases of the same code. The third changes the data and then fails.
 for version in 0.0.1 0.0.2 0.0.3; do
@@ -108,4 +115,75 @@ expect 'data after a second folder' "$(sql 'select name from tenants limit 1')" 
 healthy
 
 docker compose run --rm -T invite owner@example.com Owner | grep -q '/accept-invitation?code='
-echo 'Installation, update and rollback work.'
+# Refuses every unknown word, so the command of the image must not reach it.
+docker compose run --rm -T files-move
+
+docker rm -f openfibu-releases >/dev/null
+nameless() { docker volume ls -q | grep -Ecx '[0-9a-f]{64}' || true; }
+# New containers, the way Coolify starts them too, leave no volumes without a
+# name behind. And everything ends when asked to: 137 means Docker had to kill it.
+restart() {
+  before=$(nameless)
+  docker compose stop
+  for id in $(docker compose ps -aq); do
+    docker inspect --format '{{index .Config.Labels "com.docker.compose.service"}} {{.State.ExitCode}}' "$id"
+  done > "$WORK/codes"
+  cat "$WORK/codes"
+  if grep -q ' 137$' "$WORK/codes"; then echo 'A service had to be killed' >&2; exit 1; fi
+  docker compose down
+  docker compose up -d --wait
+  expect 'volumes without a name' "$(nameless)" "$before"
+}
+restart
+expect 'data after a restart' "$(sql 'select name from tenants limit 1')" kept
+healthy
+docker compose down -v
+
+# The same for Coolify, with the container names and values Coolify would set.
+# Saving and restoring are the commands of docs/user/coolify.md.
+unset COMPOSE_PROJECT_NAME
+mkdir "$WORK/coolify"
+cd "$WORK/coolify"
+ID=smoke
+ZIEL="$WORK/openfibu-sicherung"
+sed 's#\(openfibu-[a-z]*\):latest#\1:candidate#' "$ROOT/compose.coolify.yaml" > compose.yaml
+{
+  echo 'services:'
+  for name in postgres db-roles db-upgrade api web; do echo "  $name: { container_name: $name-$ID }"; done
+} > compose.override.yaml
+{
+  echo 'COMPOSE_PROJECT_NAME=openfibu-smoke-coolify'
+  for name in POSTGRES OWNER RUNTIME AUTH; do echo "SERVICE_HEX_64_$name=$(openssl rand -hex 32)"; done
+  echo "SERVICE_REALBASE64_32_FINTS=$(openssl rand -base64 32)"
+  echo 'SERVICE_URL_WEB=https://buch.example.com'
+} > .env
+docker compose up -d --wait
+docker exec api-$ID node apps/api/dist/src/auth/first-owner.cli.js owner@example.com Owner |
+  grep -q 'https://buch.example.com/accept-invitation?code='
+
+tenant() { docker exec postgres-$ID psql -U postgres -d openfibu -tAc 'select name from tenants limit 1'; }
+rename() { docker exec postgres-$ID psql -U postgres -d openfibu -c "update tenants set name = '$1'"; }
+rename saved
+docker exec api-$ID sh -c 'echo saved > /data/uploads/smoke.txt'
+mkdir -p "$ZIEL"
+docker stop web-$ID api-$ID
+docker exec postgres-$ID pg_dump -U postgres -Fc -f /tmp/openfibu.dump openfibu
+docker cp postgres-$ID:/tmp/openfibu.dump "$ZIEL/openfibu.dump"
+docker cp api-$ID:/data/uploads "$ZIEL/belege"
+docker start api-$ID web-$ID
+
+rename lost
+docker exec api-$ID rm /data/uploads/smoke.txt
+docker stop web-$ID api-$ID
+docker exec postgres-$ID dropdb -U postgres --if-exists openfibu
+docker exec postgres-$ID createdb -U postgres -O openfibu_owner openfibu
+docker cp "$ZIEL/openfibu.dump" postgres-$ID:/tmp/openfibu.dump
+docker exec postgres-$ID pg_restore -U postgres -d openfibu --exit-on-error /tmp/openfibu.dump
+docker run --rm --user root --volumes-from api-$ID -v "$ZIEL/belege:/sicherung:ro" $REPO/openfibu-api:candidate \
+  sh -c "cp -R /sicherung/. /data/uploads/ && chown -R node:node /data/uploads"
+restart
+expect 'data after restoring in Coolify' "$(tenant)" saved
+expect 'documents after restoring in Coolify' "$(docker exec api-$ID sh -c 'cat /data/uploads/smoke.txt && echo more >> /data/uploads/smoke.txt')" saved
+docker exec web-$ID curl -fsS http://127.0.0.1:3000/v1/health
+echo
+echo 'Installation, update, rollback and Coolify work.'

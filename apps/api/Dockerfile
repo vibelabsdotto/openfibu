@@ -81,6 +81,9 @@ USER node
 # dependencies only. The build must not contact a bank or require credentials.
 RUN --network=none node apps/api/scripts/fints/verify-build.mjs apps/api/dist/src/banking/fints/index.js
 VOLUME ["/data"]
+# The release this image belongs to; empty when you build it yourself.
+ARG VERSION
+ENV OPENFIBU_VERSION=$VERSION
 EXPOSE 3100
 HEALTHCHECK --interval=30s --timeout=3s --start-period=30s --retries=3 \
   CMD ["node", "-e", "fetch(`http://127.0.0.1:${process.env.PORT||3100}/health`).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]

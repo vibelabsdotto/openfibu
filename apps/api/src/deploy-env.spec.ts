@@ -1,11 +1,13 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { assertAuthSecret } from './common/security/auth-config';
 
 const root = join(__dirname, '..', '..', '..');
 
 /** Read with a default or set by the runtime itself; production need not forward them. */
 const IMAGE_DEFAULTS: Record<string, string> = {
   FINTS_API_REPLICAS: 'defaults to 1; production runs exactly one replica',
+  OPENFIBU_PLATFORM: 'only set in compose.coolify.yaml',
   JAVA_BIN: 'defaults to java from the runtime image PATH',
   PATH: 'set by every process environment',
   UPDATER_URL: 'only the self-hosted package has an updater',
@@ -59,20 +61,33 @@ function dockerfileEnvKeys(): Set<string> {
 }
 
 describe('production env forwarding', () => {
-  it.each(['docker-compose.yaml', 'compose.selfhost.yaml'])(
-    'forwards every env var the API reads through %s',
-    (file) => {
-      const forwarded = new Set([
-        ...composeApiKeys(file),
-        ...dockerfileEnvKeys(),
-      ]);
-      expect(forwarded.size).toBeGreaterThan(10);
-      const missing = [...readEnvKeys()]
-        .filter((key) => !forwarded.has(key) && !(key in IMAGE_DEFAULTS))
-        .sort();
-      // A variable set in Coolify or in .env only reaches the API container when
-      // the api service lists it under environment.
-      expect(missing).toEqual([]);
-    },
-  );
+  it.each([
+    'docker-compose.yaml',
+    'compose.selfhost.yaml',
+    'compose.coolify.yaml',
+  ])('forwards every env var the API reads through %s', (file) => {
+    const forwarded = new Set([
+      ...composeApiKeys(file),
+      ...dockerfileEnvKeys(),
+    ]);
+    expect(forwarded.size).toBeGreaterThan(10);
+    const missing = [...readEnvKeys()]
+      .filter((key) => !forwarded.has(key) && !(key in IMAGE_DEFAULTS))
+      .sort();
+    // A variable set in Coolify or in .env only reaches the API container when
+    // the api service lists it under environment.
+    expect(missing).toEqual([]);
+  });
+
+  it('never starts with the error text of a compose file as its secret', () => {
+    const text = readFileSync(join(root, 'compose.selfhost.yaml'), 'utf8');
+    const errors = [...text.matchAll(/\$\{\w+:\?([^}]+)\}/g)].map((m) => m[1]);
+    expect(errors.length).toBeGreaterThan(0);
+    for (const error of errors) {
+      const start = () => assertAuthSecret(error);
+      expect(start).toThrow(/compose\.coolify\.yaml/);
+      expect(start).not.toThrow(error);
+    }
+    expect(() => assertAuthSecret('0f'.repeat(32))).not.toThrow();
+  });
 });

@@ -36,6 +36,8 @@ Läuft OpenFibu auf einem Server ohne Bildschirm, öffne auf deinem eigenen Rech
 ssh -L 3080:localhost:3080 name@dein-server
 ```
 
+**Mit Coolify:** Nimm [`compose.coolify.yaml`](../compose.coolify.yaml) statt dieser Befehle. Der ganze Weg samt Aktualisieren und Sichern steht im [Handbuch](user/coolify.md). `compose.selfhost.yaml` geht dort nicht, weil Coolify die Fehlertexte für fehlende Werte als Werte einsetzt.
+
 Die Datei `.env` enthält alle Geheimnisse deiner Installation. Gib sie nicht weiter und lösche sie nicht. Alle Befehle auf dieser Seite führst du in diesem Ordner aus.
 
 ## Eigene Domain mit HTTPS
@@ -108,7 +110,7 @@ docker compose stop web api
 docker compose up -d --wait
 ```
 
-Schlägt die Aktualisierung der Datenbank fehl, bleibt die API aus. Den Grund zeigt `docker compose logs db-upgrade`. Ein älterer Stand von OpenFibu startet mit einer neueren Datenbank nicht mehr. Der Weg zurück ist die Sicherung.
+Schlägt die Aktualisierung der Datenbank fehl, bleibt die API aus. Den Grund nennt die letzte Zeile von `docker compose logs db-upgrade`. Ein älterer Stand von OpenFibu startet mit einer neueren Datenbank nicht mehr. Der Weg zurück ist die Sicherung.
 
 **Eigene Änderungen an Compose:** Ein Update ersetzt `compose.selfhost.yaml`. Schreibe deine Änderungen in eine zweite Datei und nenne beide in `.env`: `COMPOSE_FILE=compose.selfhost.yaml:compose.own.yaml`, unter Windows zusätzlich `COMPOSE_PATH_SEPARATOR=:`.
 

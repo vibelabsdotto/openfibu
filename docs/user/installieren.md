@@ -76,6 +76,10 @@ Ab jetzt findest du deine Buchhaltung unter <http://localhost:3080>. Benutze gen
 
 OpenFibu ist zunächst nur auf dem Rechner erreichbar, auf dem es läuft. Für den Zugriff von anderen Geräten brauchst du eine [eigene Domain mit HTTPS](./domain-und-https.md).
 
+## Auf einem Server mit Coolify
+
+Verwaltest du deinen Server mit Coolify, nimm keinen der Befehle von oben. Dafür gibt es eine eigene Datei: [Mit Coolify installieren](./coolify.md).
+
 ## Auf einem Server ohne Bildschirm
 
 Leite die Adresse vor dem ersten Anmelden über SSH auf deinen eigenen Rechner um:

@@ -2,6 +2,8 @@
 
 Hier holst du die neueste Version von OpenFibu. Das geht mit einem Klick. Deine Buchhaltung bleibt dabei erhalten, und die Datenbank wird automatisch angepasst.
 
+Läuft OpenFibu bei dir in Coolify, aktualisierst du [dort](./coolify.md#aktualisieren).
+
 ## Im Browser
 
 OpenFibu sieht zweimal am Tag nach, ob es eine neue Version gibt. Dann steht in der Seitenleiste neben „Einstellungen“ das Wort „Update“.
@@ -93,6 +95,8 @@ Willst du das nicht, trage `OPENFIBU_UPDATER=0` in `.env` ein und starte mit `do
 
 Scheitert es, bleibt OpenFibu auf diesem Weg aus. Den Grund zeigt `docker compose logs db-roles db-upgrade api`.
 
+Welche Version läuft, steht auch ohne den Updater unter **Einstellungen → Updates**.
+
 Hast du `compose.selfhost.yaml` selbst geändert, ersetzt ein Update per Klick deine Änderungen. Wie du sie in eine eigene Datei legst, steht unter [Selbst hosten](https://github.com/vibelabsdotto/openfibu/blob/main/docs/SELF-HOSTING.md#aktualisieren). Dort steht auch, wie du OpenFibu aus dem Quelltext baust.
 
 ## Wenn etwas nicht klappt
@@ -102,6 +106,7 @@ Hast du `compose.selfhost.yaml` selbst geändert, ersetzt ein Update per Klick d
 | „Das Update auf … hat nicht geklappt“ | Meist läuft die vorherige Version weiter, das steht dann dabei. Den Grund liest du auf dem Server in der Datei `.update/update.log`. |
 | OpenFibu ist nach einem abgebrochenen Update aus | `docker compose up -d --wait` startet es wieder. |
 | „Hier gibt es kein Update per Klick“ | Der Updater ist aus. Prüfe in `.env`, ob dort `OPENFIBU_UPDATER=0` oder `HOSTED_SIGN_UP=true` steht. Baust du OpenFibu selbst, gibt es ihn nicht. |
+| „Hier fehlt die Datei compose.selfhost.yaml“ | Das Update läuft nicht in dem Ordner, in dem OpenFibu installiert ist. Es wurde nichts geändert. |
 | „GitHub ist gerade nicht erreichbar“ | Prüfe die Internetverbindung des Servers und versuche es später noch einmal. |
 
 Kommst du nicht weiter, suche oder melde den Fehler auf [GitHub](https://github.com/vibelabsdotto/openfibu/issues). Entferne vorher Namen, Beträge und Schlüssel aus den Meldungen.

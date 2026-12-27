@@ -25,7 +25,15 @@ export interface UpdateStatus {
   } | null;
 }
 export type UpdatesAnswer =
-  { available: false } | ({ available: true } & UpdateStatus);
+  | {
+      available: false;
+      /** Null when the image was built without a release. */
+      current: string | null;
+      /** How this installation gets a new version; null on a server with many
+       * companies, where that is the operator's business. */
+      guide: 'coolify' | 'terminal' | null;
+    }
+  | ({ available: true } & UpdateStatus);
 
 /** Forwards an owner's wish to the updater of the self-hosted package, see
  * deploy/selfhost/updater.mjs. The API itself never gets access to Docker, and
@@ -64,6 +72,16 @@ export class UpdatesService {
       throw new ForbiddenException({ error: 'session_required' });
   }
 
+  private unavailable(): UpdatesAnswer {
+    const platform =
+      process.env.OPENFIBU_PLATFORM === 'coolify' ? 'coolify' : 'terminal';
+    return {
+      available: false,
+      current: process.env.OPENFIBU_VERSION || null,
+      guide: hostedSignUpEnabled() ? null : platform,
+    };
+  }
+
   private async ask(
     method: string,
     path: string,
@@ -71,7 +89,7 @@ export class UpdatesService {
   ): Promise<UpdatesAnswer> {
     const origin = process.env.UPDATER_URL;
     // On a server with many companies no single owner may restart it.
-    if (!origin || hostedSignUpEnabled()) return { available: false };
+    if (!origin || hostedSignUpEnabled()) return this.unavailable();
     let response: Response;
     try {
       response = await fetch(new URL(path, origin), {
@@ -81,7 +99,7 @@ export class UpdatesService {
       });
     } catch {
       // Switched off with OPENFIBU_UPDATER=0, or just being replaced.
-      return { available: false };
+      return this.unavailable();
     }
     const answer = (await response.json()) as UpdateStatus & { error?: string };
     if (!response.ok)

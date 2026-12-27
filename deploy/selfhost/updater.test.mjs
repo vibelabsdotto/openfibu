@@ -110,6 +110,18 @@ test('a failed restore leaves the old database in place and names the backup', a
   assert.ok(existsSync(join(root, result.backup, 'openfibu.dump')));
 });
 
+test('outside of an installation an update says so and touches nothing', async (t) => {
+  const { root, source } = installation(t);
+  rmSync(join(root, 'compose.selfhost.yaml'));
+  const said = t.mock.method(console, 'error', () => {});
+  const docker = fakeDocker({});
+  const result = await runUpdate({ root, source, from: '1.0.0', to: '1.1.0', run: docker.run });
+  assert.deepEqual([result.state, result.reason], ['rolled_back', 'folder']);
+  assert.deepEqual(docker.calls, []);
+  assert.match(said.mock.calls[0].arguments[0], /fehlt die Datei compose\.selfhost\.yaml/);
+  assert.match(readFileSync(join(root, '.update', 'update.log'), 'utf8'), /fehlt die Datei compose\.selfhost\.yaml/);
+});
+
 const release = { version: '1.1.0', url: 'https://example.com', published_at: '2026-12-27T00:00:00Z' };
 const mounts = JSON.stringify([
   { Destination: '/openfibu', Source: '/srv/openfibu' },

@@ -37,13 +37,16 @@ test('setup keeps an existing file and only adds what is missing', (t) => {
   assert.ok(readFileSync(env, 'utf8').startsWith(`${own}\nCOMPOSE_FILE=`));
 });
 
+const repo = new URL('../../', import.meta.url);
+const config = (file, env, ...options) => JSON.parse(execFileSync('docker', [
+  'compose', '--env-file', env, '-f', file, ...options, 'config', '--format', 'json',
+], { cwd: repo, env: { PATH: process.env.PATH }, encoding: 'utf8' }));
+
 test('the administrator and owner logins never reach the API', (t) => {
   const { root, env } = folder(t);
   setup(root);
   const secret = (key) => new RegExp(`^${key}=(.+)$`, 'm').exec(readFileSync(env, 'utf8'))[1];
-  const { services } = JSON.parse(execFileSync('docker', [
-    'compose', '--env-file', env, '-f', 'compose.selfhost.yaml', '--profile', '*', 'config', '--format', 'json',
-  ], { cwd: new URL('../../', import.meta.url), env: { PATH: process.env.PATH }, encoding: 'utf8' }));
+  const { services } = config('compose.selfhost.yaml', env, '--profile', '*');
 
   const holders = (key) => Object.keys(services)
     .filter((name) => JSON.stringify(services[name]).includes(secret(key))).sort();
@@ -63,4 +66,47 @@ test('the administrator and owner logins never reach the API', (t) => {
   assert.deepEqual(https.profiles, ['https']);
   const ports = Object.entries(local).flatMap(([name, { ports = [] }]) => ports.map((p) => `${name} ${p.host_ip}:${p.published}`));
   assert.deepEqual(ports, ['web 127.0.0.1:3080']);
+});
+
+test('the Coolify file is the same installation, except for what Coolify does itself', (t) => {
+  const { root, env } = folder(t);
+  const [postgres, owner, runtime, auth, fints] = ['1', '2', '3', '4', '5'].map((digit) => digit.repeat(64));
+  const url = 'https://buch.example.de';
+  // The same secrets under the names of both files, and one value for every option.
+  const options = [...new Set([...readFileSync(new URL('compose.coolify.yaml', repo), 'utf8').matchAll(/\$\{([A-Z0-9_]+):-/g)].map((m) => m[1]))]
+    .filter((key) => key !== 'ERIC_DIR').map((key) => `${key}=own-${key}`);
+  writeFileSync(env, [
+    `POSTGRES_PASSWORD=${postgres}`, `SERVICE_HEX_64_POSTGRES=${postgres}`,
+    `DB_OWNER_PASSWORD=${owner}`, `SERVICE_HEX_64_OWNER=${owner}`,
+    `DB_RUNTIME_PASSWORD=${runtime}`, `SERVICE_HEX_64_RUNTIME=${runtime}`,
+    `BETTER_AUTH_SECRET=${auth}`, `SERVICE_HEX_64_AUTH=${auth}`,
+    `FINTS_CREDENTIALS_KEY=${fints}`, `SERVICE_REALBASE64_32_FINTS=${fints}`,
+    `OPENFIBU_URL=${url}`, `SERVICE_URL_WEB=${url}`, ...options,
+  ].join('\n'));
+  const selfhost = config('compose.selfhost.yaml', env, '-p', 'openfibu');
+  const coolify = config('compose.coolify.yaml', env, '-p', 'openfibu');
+
+  // Everything that may differ. Anything else belongs in both files.
+  delete selfhost.services.updater;
+  delete selfhost.networks.updates;
+  delete selfhost.services.api.networks.updates;
+  delete selfhost.services.api.environment.UPDATER_URL;
+  delete selfhost.services.web.ports;
+  assert.equal(coolify.services.api.environment.OPENFIBU_PLATFORM, 'coolify');
+  delete coolify.services.api.environment.OPENFIBU_PLATFORM;
+  assert.ok('SERVICE_URL_WEB_3000' in coolify.services.web.environment);
+  delete coolify.services.web.environment.SERVICE_URL_WEB_3000;
+  for (const { services } of [selfhost, coolify])
+    services['db-roles'].command = services['db-roles'].command.map((part) => part.replace(/echo '[^']+'/, 'echo'));
+  assert.deepEqual(coolify, selfhost);
+});
+
+test('the Coolify file avoids what Coolify misreads', () => {
+  const text = readFileSync(new URL('compose.coolify.yaml', repo), 'utf8');
+  // Coolify takes the text after :? for the value, a public "secret".
+  assert.doesNotMatch(text, /:\?/);
+  // It resolves $ in its own way and refuses an empty command.
+  assert.doesNotMatch(text, /\$\$|command: \[\]/);
+  for (const [, name] of text.matchAll(/\$\{([A-Z0-9_]*(?:HEX|BASE64)[A-Z0-9_]*)/g))
+    assert.match(name, /^SERVICE_(?:HEX_64|REALBASE64_32)_[A-Z]+$/);
 });

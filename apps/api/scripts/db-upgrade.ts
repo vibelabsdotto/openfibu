@@ -1,4 +1,5 @@
 import { DatabaseService } from '../src/database/database.service';
+import { upgradeFailure } from '../src/database/upgrade-failure';
 
 /** Complete deployment job. No .env loading or HTTP DATABASE_URL fallback. */
 export async function runDatabaseUpgrade(): Promise<void> {
@@ -13,9 +14,9 @@ export async function runDatabaseUpgrade(): Promise<void> {
     database = new DatabaseService(url);
     await database.initializeForOperator(role);
     process.stdout.write('database_upgrade_verified\n');
-  } catch {
+  } catch (error) {
     // Never print driver errors, connection strings or application rows.
-    process.stderr.write('database_upgrade_failed\n');
+    process.stderr.write(`database_upgrade_failed: ${upgradeFailure(error)}\n`);
     process.exitCode = 1;
   } finally {
     await database?.onModuleDestroy();
