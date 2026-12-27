@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createServer } from 'node:http';
 import test from 'node:test';
-import { createUpdater, install, listen, newer, runUpdate, statusFile } from './updater.mjs';
+import { coolify, createUpdater, install, listen, newer, runUpdate, statusFile } from './updater.mjs';
 
 const OLD = 'image: openfibu-api:1.0.0\n';
 const NEW = 'image: openfibu-api:1.1.0\n';
@@ -165,6 +166,89 @@ test('the API can only install the latest release, once at a time', async (t) =>
   // The computer went down in the middle of it.
   job = false;
   assert.deepEqual((await updater.read()).update.reason, 'interrupted');
+});
+
+/** Stands in for Coolify: one address starts everything, each deployment has a state. */
+async function fakeCoolify(t, ids) {
+  const asked = [];
+  const states = Object.fromEntries(ids.map((id) => [id, 'in_progress']));
+  const server = createServer((req, res) => {
+    asked.push(`${req.method} ${req.url}`);
+    const answer = (code, body) => res.writeHead(code).end(JSON.stringify(body));
+    if (req.headers.authorization !== 'Bearer secret') return answer(401, { message: 'Unauthenticated.' });
+    if (req.url.startsWith('/api/v1/deploy?')) return answer(200, { deployments: ids.length ? ids.map((deployment_uuid) => ({ deployment_uuid })) : [{ deployment_uuid: null }] });
+    return answer(200, { status: states[req.url.split('/').at(-1)] });
+  });
+  await new Promise((done) => server.listen(0, '127.0.0.1', done));
+  t.after(() => server.close());
+  const webhook = `http://127.0.0.1:${server.address().port}/api/v1/deploy?uuid=api,web&force=false`;
+  return { asked, states, platform: (token = 'secret') => coolify({ webhook, token }) };
+}
+const noDocker = async (args) => assert.fail(`docker ${args.join(' ')}`);
+async function clicked(updater) {
+  await updater.check();
+  await updater.start('1.1.0');
+  for (let at = 0; at < 100; at++) {
+    const { update } = await updater.read();
+    if (update.state !== 'running') return update;
+    await new Promise((done) => setTimeout(done, 5));
+  }
+  return (await updater.read()).update;
+}
+
+test('in Coolify an update is done when every deployment ended and the new release answers', async (t) => {
+  const { root } = installation(t);
+  const { asked, states, platform } = await fakeCoolify(t, ['a1', 'w1']);
+  const options = { root, release: async () => release, run: noDocker, platform: platform() };
+  const old = createUpdater({ ...options, current: '1.0.0' });
+  const update = await clicked(old);
+  assert.deepEqual([update.state, update.step, 'deployments' in update], ['running', 'install', false]);
+  assert.deepEqual(asked.filter((line) => line.startsWith('POST')), ['POST /api/v1/deploy?uuid=api,web&force=false']);
+  await assert.rejects(old.start('1.1.0'), { code: 'update_running' });
+
+  // Coolify replaced this container, the web app is still on its way.
+  const next = createUpdater({ ...options, current: '1.1.0' });
+  states.a1 = 'finished';
+  assert.equal((await next.read()).update.state, 'running');
+  states.w1 = 'finished';
+  // The old release never reports success, however well Coolify is doing.
+  assert.equal((await old.read()).update.state, 'running');
+  assert.equal((await next.read()).update.state, 'done');
+  assert.ok((await next.read()).update.finished_at);
+});
+
+test('a service in Coolify has no deployment, so the new release is the proof', async (t) => {
+  const { root } = installation(t);
+  const { platform } = await fakeCoolify(t, []);
+  const options = { root, release: async () => release, run: noDocker, platform: platform() };
+  assert.equal((await clicked(createUpdater({ ...options, current: '1.0.0' }))).state, 'running');
+  assert.equal((await createUpdater({ ...options, current: '1.1.0' }).read()).update.state, 'done');
+});
+
+test('a failed or lost update in Coolify ends and can be repeated', async (t) => {
+  const { root } = installation(t);
+  const { states, platform } = await fakeCoolify(t, ['a1']);
+  t.mock.method(console, 'error', () => {});
+  const options = { root, current: '1.0.0', release: async () => release, run: noDocker };
+
+  // A wrong token: Coolify did nothing.
+  const refusedUpdate = await clicked(createUpdater({ ...options, platform: platform('wrong') }));
+  assert.deepEqual([refusedUpdate.state, refusedUpdate.reason], ['rolled_back', 'webhook']);
+
+  const updater = createUpdater({ ...options, platform: platform() });
+  await clicked(updater);
+  states.a1 = 'failed';
+  const failed = (await updater.read()).update;
+  assert.deepEqual([failed.state, failed.reason], ['failed', 'coolify']);
+
+  states.a1 = 'in_progress';
+  assert.equal((await clicked(updater)).state, 'running');
+  // Coolify is away for a moment, which says nothing about the update.
+  const away = createUpdater({ ...options, platform: platform('wrong') });
+  assert.equal((await away.read()).update.state, 'running');
+  const status = statusFile(root);
+  status.write({ ...status.read(), started_at: new Date(Date.now() - 21 * 60 * 1000).toISOString() });
+  assert.equal((await away.read()).update.reason, 'coolify');
 });
 
 test('setup writes the compose file once and never replaces it', (t) => {

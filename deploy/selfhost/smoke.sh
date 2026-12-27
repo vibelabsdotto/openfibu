@@ -17,7 +17,7 @@ fi
 
 cleanup() {
   code=$?
-  docker rm -f openfibu-update openfibu-releases openfibu-s3 >/dev/null 2>&1
+  docker rm -f openfibu-update openfibu-releases openfibu-s3 openfibu-coolify >/dev/null 2>&1
   cd "$WORK/openfibu" 2>/dev/null && {
     [ "$code" = 0 ] || { cat .update/update.log .update/status.json 2>/dev/null; docker compose ps -a; docker compose logs --tail 60; }
     docker compose down -v >/dev/null 2>&1
@@ -195,24 +195,58 @@ docker rm -f openfibu-s3 >/dev/null
 docker compose down -v
 
 # The same for Coolify, with the container names and values Coolify would set.
-# Saving and restoring are the commands of docs/user/coolify.md.
+# Saving and restoring are the commands of docs/user/coolify.md. A small server
+# stands in for Coolify itself, and this script does what Coolify would do.
 unset COMPOSE_PROJECT_NAME
 mkdir "$WORK/coolify"
 cd "$WORK/coolify"
 ID=smoke
 ZIEL="$WORK/openfibu-sicherung"
-sed 's#\(openfibu-[a-z]*\):latest#\1:candidate#' "$ROOT/compose.coolify.yaml" > compose.yaml
+version() { sed "s#\\(openfibu-[a-z]*\\):latest#\\1:$1#" "$ROOT/compose.coolify.yaml" > compose.yaml; }
+version 0.0.1
 {
   echo 'services:'
-  for name in postgres db-roles db-upgrade files-check api web; do echo "  $name: { container_name: $name-$ID }"; done
+  for name in postgres db-roles db-backup db-upgrade files-check api web; do echo "  $name: { container_name: $name-$ID }"; done
+  echo "  updater: { container_name: updater-$ID, environment: { OPENFIBU_RELEASE_URL: http://coolify/latest.json } }"
 } > compose.override.yaml
 {
   echo 'COMPOSE_PROJECT_NAME=openfibu-smoke-coolify'
   for name in POSTGRES OWNER RUNTIME AUTH; do echo "SERVICE_HEX_64_$name=$(openssl rand -hex 32)"; done
   echo "SERVICE_REALBASE64_32_FINTS=$(openssl rand -base64 32)"
   echo 'SERVICE_URL_WEB=https://buch.example.com'
+  echo 'UPDATE_WEBHOOK=http://coolify/api/v1/deploy?uuid=smoke&force=false'
+  echo 'UPDATE_TOKEN=secret'
 } > .env
 docker compose up -d --wait
+
+cat > "$WORK/Caddyfile" <<'CADDY'
+http:// {
+  @deploy {
+    method POST
+    path /api/v1/deploy
+    query uuid=smoke
+    header Authorization "Bearer secret"
+  }
+  respond @deploy `{"deployments":[{"message":"Service started.","deployment_uuid":null}]}`
+  respond /latest.json `{"tag_name":"v0.0.2","html_url":"https://example.com","published_at":"2026-01-01T00:00:00Z"}`
+  respond 401
+}
+CADDY
+docker run -d --name openfibu-coolify --network openfibu-smoke-coolify_updates --network-alias coolify \
+  -v "$WORK/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2-alpine >/dev/null
+status() { docker exec updater-$ID sed -n 's/.*"state":"\([^"]*\)".*/\1/p' /openfibu/.update/status.json; }
+sleep 1
+docker exec updater-$ID update
+expect 'update asked for in Coolify' "$(status)" running
+version 0.0.2
+docker compose up -d --force-recreate --wait
+tries=0
+until [ "$(status)" = 'done' ]; do
+  tries=$((tries + 1))
+  [ $tries -lt 60 ] || { echo 'the new release does not report the update' >&2; exit 1; }
+  sleep 1
+done
+docker rm -f openfibu-coolify >/dev/null
 docker exec api-$ID node apps/api/dist/src/auth/first-owner.cli.js owner@example.com Owner |
   grep -q 'https://buch.example.com/accept-invitation?code='
 
@@ -239,6 +273,17 @@ docker run --rm --user root --volumes-from api-$ID -v "$ZIEL/belege:/sicherung:r
   sh -c "cp -R /sicherung/. /data/uploads/ && chown -R node:node /data/uploads"
 restart
 expect 'data after restoring in Coolify' "$(tenant)" saved
+
+# Every start saved the database on its own, with the state from before it.
+KOPIE=$(docker exec postgres-$ID ls /backups | tail -1)
+rename lost
+docker stop web-$ID api-$ID
+docker exec postgres-$ID dropdb -U postgres --if-exists openfibu
+docker exec postgres-$ID createdb -U postgres -O openfibu_owner openfibu
+docker exec postgres-$ID pg_restore -U postgres -d openfibu --exit-on-error "/backups/$KOPIE"
+docker start api-$ID web-$ID
+expect 'data after restoring an automatic copy' "$(tenant)" saved
+docker compose up -d --wait
 expect 'documents after restoring in Coolify' "$(docker exec api-$ID sh -c 'cat /data/uploads/smoke.txt && echo more >> /data/uploads/smoke.txt')" saved
 docker exec web-$ID curl -fsS http://127.0.0.1:3000/v1/health
 echo

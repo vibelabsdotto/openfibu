@@ -7,10 +7,9 @@ const root = join(__dirname, '..', '..', '..');
 /** Read with a default or set by the runtime itself; production need not forward them. */
 const IMAGE_DEFAULTS: Record<string, string> = {
   FINTS_API_REPLICAS: 'defaults to 1; production runs exactly one replica',
-  OPENFIBU_PLATFORM: 'only set in compose.coolify.yaml',
+  OPENFIBU_PLATFORM: 'only set where Coolify runs the installation',
   JAVA_BIN: 'defaults to java from the runtime image PATH',
   PATH: 'set by every process environment',
-  UPDATER_URL: 'only the self-hosted package has an updater',
 };
 
 function sourceFiles(dir: string): string[] {

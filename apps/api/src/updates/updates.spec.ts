@@ -63,6 +63,18 @@ describe('updates of the self-hosted package', () => {
     expect(execute).toHaveBeenCalledTimes(1);
   });
 
+  it('says who installs the version, because only one of them can go back', async () => {
+    await expect(service.status()).resolves.toMatchObject({
+      available: true,
+      guide: 'terminal',
+    });
+    process.env.OPENFIBU_PLATFORM = 'coolify';
+    await expect(service.status()).resolves.toMatchObject({
+      available: true,
+      guide: 'coolify',
+    });
+  });
+
   it('never starts or searches with an API token', async () => {
     await expect(start(token)).rejects.toMatchObject({ status: 403 });
     expect(() => service.check(token)).toThrow();

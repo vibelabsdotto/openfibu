@@ -1,5 +1,6 @@
 // The only part of OpenFibu with access to Docker, see docs/SELF-HOSTING.md.
 // It belongs to exactly one release and carries the compose file of that release.
+// In Coolify it has no access to Docker and asks Coolify instead.
 //
 //   setup    writes .env and the compose file of a new installation
 //   serve    answers the API on the private network "updates"
@@ -22,6 +23,8 @@ const COMPOSE_FILE = 'compose.selfhost.yaml';
 const JOB = 'openfibu-update';
 const PORT = 3200;
 const CHECK_EVERY = 12 * 60 * 60 * 1000;
+/** Coolify needs a few minutes. After this time nothing will come any more. */
+const COOLIFY_LIMIT = 20 * 60 * 1000;
 
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 
@@ -213,9 +216,35 @@ export async function runUpdate({ root, source, from, to, run = docker, now = ()
 
 const refused = (code) => Object.assign(new Error(code), { code });
 
+/** The way through Coolify, which loads and starts the new release itself.
+ * `webhook` is the address Coolify shows as "Deploy webhook URL", `token` may
+ * read and deploy there. Docker stays out of reach. */
+export function coolify({ webhook, token }) {
+  const ask = async (method, url, seconds) => {
+    const response = await fetch(url, {
+      method,
+      headers: { accept: 'application/json', authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(seconds * 1000),
+    });
+    if (!response.ok) throw new Error(`Coolify: ${response.status}`);
+    return response.json();
+  };
+  return {
+    /** Returns the deployments to wait for. A service in Coolify has none. */
+    async deploy() {
+      // For a service Coolify answers only after it has written all its files.
+      const { deployments = [] } = await ask('POST', webhook, 60);
+      return deployments.map(({ deployment_uuid }) => deployment_uuid).filter(Boolean);
+    },
+    async states(deployments) {
+      return Promise.all(deployments.map(async (id) => (await ask('GET', new URL(`deployments/${id}`, webhook), 10)).status));
+    },
+  };
+}
+
 /** What the API may ask for: read, look for a release, install exactly the
  * latest one. It names a version only to confirm what the person has seen. */
-export function createUpdater({ root, current, run = docker, release = fetchRelease }) {
+export function createUpdater({ root, current, run = docker, release = fetchRelease, platform }) {
   const status = statusFile(root);
   let latest = null;
   let checked_at = null;
@@ -223,9 +252,25 @@ export function createUpdater({ root, current, run = docker, release = fetchRele
 
   const jobExists = () => run(['inspect', JOB]).then(() => true, () => false);
 
+  /** This container is replaced on the way. The new one finds the update in
+   * the volume, and its own version proves that the new release is there. */
+  async function fromCoolify(update) {
+    const states = await platform.states(update.deployments ?? []).catch((error) => {
+      console.error(error.message);
+      return ['unknown'];
+    });
+    const finish = (result) => status.write({ ...update, ...result, finished_at: new Date().toISOString() });
+    if (states.every((state) => state === 'finished') && !newer(update.to, current)) return finish({ state: 'done' });
+    const late = Date.now() - Date.parse(update.started_at) > COOLIFY_LIMIT;
+    if (late || states.some((state) => ['failed', 'cancelled-by-user'].includes(state))) return finish({ state: 'failed', reason: 'coolify' });
+    return update;
+  }
+
   async function lastUpdate() {
     const running = (update) => update?.state === 'running';
-    if (!running(status.read()) || starting || (await jobExists())) return status.read();
+    if (!running(status.read()) || starting) return status.read();
+    if (platform) return fromCoolify(status.read());
+    if (await jobExists()) return status.read();
     // The job writes its result before it ends, so read once more.
     const update = status.read();
     if (!running(update)) return update;
@@ -233,7 +278,8 @@ export function createUpdater({ root, current, run = docker, release = fetchRele
   }
 
   async function read() {
-    return { current, latest, update_available: newer(latest?.version, current), checked_at, update: await lastUpdate() };
+    const { deployments, ...update } = (await lastUpdate()) ?? {};
+    return { current, latest, update_available: newer(latest?.version, current), checked_at, update: update.state ? update : null };
   }
 
   async function check() {
@@ -265,11 +311,12 @@ export function createUpdater({ root, current, run = docker, release = fetchRele
     if (!latest || version !== latest.version || !newer(version, current)) throw refused('update_changed');
     starting = true;
     const begun = { from: current, to: version, started_at: new Date().toISOString() };
-    status.write({ ...begun, state: 'running', step: 'download' });
-    launch(version)
+    const running = { ...begun, state: 'running', step: platform ? 'install' : 'download' };
+    status.write(running);
+    (platform ? platform.deploy().then((deployments) => status.write({ ...running, deployments })) : launch(version))
       .catch((error) => {
         console.error(error.message);
-        status.write({ ...begun, state: 'rolled_back', reason: 'download', finished_at: new Date().toISOString() });
+        status.write({ ...begun, state: 'rolled_back', reason: platform ? 'webhook' : 'download', finished_at: new Date().toISOString() });
       })
       .finally(() => { starting = false; });
     return read();
@@ -317,7 +364,8 @@ async function serve() {
   // The first process of a container ignores SIGTERM unless it handles it. An
   // update runs in a container of its own, so there is nothing to wait for.
   process.once('SIGTERM', () => process.exit(0));
-  const updater = createUpdater({ root: '/openfibu', current: process.env.OPENFIBU_VERSION });
+  const { OPENFIBU_VERSION: current, UPDATE_WEBHOOK: webhook, UPDATE_TOKEN: token } = process.env;
+  const updater = createUpdater({ root: '/openfibu', current, platform: webhook && coolify({ webhook, token }) });
   await listen(updater);
   const look = () => updater.check().catch((error) => console.error(error.message));
   await look();
