@@ -16,15 +16,27 @@ for (const [name, overrides] of [
       'compose', '--env-file', '/dev/null', '-f', 'docker-compose.yaml', 'config', '--format', 'json',
     ], {
       cwd: new URL('../', import.meta.url),
-      env: { PATH: process.env.PATH, DATABASE_URL: runtimeUrl, ...overrides },
+      env: { PATH: process.env.PATH, DATABASE_URL: runtimeUrl, UPDATE_TOKEN: 'token-of-coolify', ...overrides },
       encoding: 'utf8',
     }));
-    const { api, 'db-upgrade': job } = config.services;
+    const { api, updater, 'db-upgrade': job, 'db-backup': backup } = config.services;
     assert.equal(job.network_mode, overrides.MIGRATION_NETWORK_MODE || legacyMode);
     assert.equal(api.network_mode, undefined);
     assert.equal(api.depends_on['db-upgrade'].condition, 'service_completed_successfully');
 
+    // The database is saved before the job changes it, with the login of the job.
+    assert.equal(job.depends_on['db-backup'].condition, 'service_completed_successfully');
+    assert.equal(backup.network_mode, job.network_mode);
+    // Only the API reaches the updater, and the token of Coolify stays there.
+    assert.deepEqual(Object.keys(updater.networks), ['updates']);
+    assert.equal(api.environment.UPDATER_URL, 'http://updater:3200');
+    assert.deepEqual(Object.keys(config.services).filter((name) => JSON.stringify(config.services[name]).includes('token-of-coolify')), ['updater']);
+
     const owner = new URL(job.environment.MIGRATION_DATABASE_URL);
+    assert.deepEqual(
+      [backup.environment.PGHOST, backup.environment.PGUSER, `/${backup.environment.PGDATABASE}`],
+      [owner.hostname, owner.username, owner.pathname],
+    );
     assert.equal(owner.hostname, '127.0.0.1');
     assert.equal(owner.username, 'va_accounting_owner');
     assert.equal(job.environment.DB_RUNTIME_ROLE, new URL(runtimeUrl).username);

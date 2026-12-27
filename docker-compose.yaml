@@ -1,12 +1,36 @@
-# Production API and its one-shot upgrade job. The database stays external.
+# Production API of the latest release and its one-shot upgrade job. The database
+# stays external. The web app is a resource of its own.
 # Coolify must use raw Compose so it does not inject .env into every service.
 # Standalone upgrades: sh deploy/update-api.sh (not a bare compose up).
+x-api-image: &api-image
+  image: ghcr.io/vibelabsdotto/openfibu-api:latest
+
 services:
+  # Saves the database before anything changes it. The ten latest copies stay.
+  db-backup:
+    image: postgres:16-alpine
+    environment:
+      PGHOST: 127.0.0.1
+      PGUSER: va_accounting_owner
+      PGDATABASE: vibeaccounting
+    network_mode: "${MIGRATION_NETWORK_MODE:-container:yw7osvmcoktd74dmnurskh4f}"
+    tmpfs: [/var/lib/postgresql/data]
+    volumes:
+      - backups:/backups
+    command:
+      - sh
+      - -ec
+      - |
+        cd /backups
+        date +openfibu-%Y-%m-%d-%H%M%S.dump | xargs pg_dump --format custom --file
+        ls | sort -r | tail -n +11 | xargs -r rm
+    restart: "no"
+
   db-upgrade:
-    build:
-      context: .
-      dockerfile: apps/api/Dockerfile
-    image: ${DB_UPGRADE_IMAGE:-qbusvlruwvw95dpgewerks9p:pr}
+    <<: *api-image
+    depends_on:
+      db-backup:
+        condition: service_completed_successfully
     command: ["node", "apps/api/dist/scripts/db-upgrade.js"]
     environment:
       NODE_ENV: production
@@ -20,10 +44,7 @@ services:
   # Run by hand after the first deployment with migration 0080, see
   # deploy/README.md. Never started by "up".
   files-move:
-    build:
-      context: .
-      dockerfile: apps/api/Dockerfile
-    image: ${DB_UPGRADE_IMAGE:-qbusvlruwvw95dpgewerks9p:pr}
+    <<: *api-image
     profiles: [tools]
     # No empty "command": Coolify rewrites it to an invalid value. An own
     # entrypoint already leaves out the command of the image.
@@ -45,10 +66,7 @@ services:
       disable: true
 
   api:
-    build:
-      context: .
-      dockerfile: apps/api/Dockerfile
-    image: ${API_IMAGE:-qbusvlruwvw95dpgewerks9p:pr}
+    <<: *api-image
     command: ["node", "apps/api/dist/src/main.js"]
     depends_on:
       db-upgrade:
@@ -81,12 +99,15 @@ services:
       FINTS_CREDENTIALS_KEY: ${FINTS_CREDENTIALS_KEY:-}
       ERIC_HOME: ${ERIC_HOME:-}
       ELSTER_MANUFACTURER_ID: ${ELSTER_MANUFACTURER_ID:-}
+      OPENFIBU_PLATFORM: ${UPDATE_TOKEN:+coolify}
+      UPDATER_URL: ${UPDATE_TOKEN:+http://updater:3200}
       SOURCE_COMMIT: ${SOURCE_COMMIT:-unknown}
     restart: unless-stopped
     stop_grace_period: 30s
     networks:
       accounting-shared:
         aliases: [vibeaccounting-api]
+      updates:
     volumes:
       - accounting-data:/data
       # ERiC of the tax authority, unpacked by the operator, see deploy/README.md
@@ -106,12 +127,31 @@ services:
       - "traefik.http.routers.${APP_ROUTE_NAME:-vibeaccounting}-https.service=${APP_ROUTE_NAME:-vibeaccounting}-api"
       - "traefik.http.services.${APP_ROUTE_NAME:-vibeaccounting}-api.loadbalancer.server.port=3100"
 
+  # Asks Coolify to install a new release when an owner clicks on it in the
+  # settings, see deploy/README.md. Without the two values it does nothing.
+  updater:
+    image: ghcr.io/vibelabsdotto/openfibu-updater:latest
+    environment:
+      UPDATE_WEBHOOK: ${UPDATE_WEBHOOK:-}
+      UPDATE_TOKEN: ${UPDATE_TOKEN:-}
+    restart: unless-stopped
+    networks: [updates]
+    volumes:
+      - updates:/openfibu
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:3200/"]
+      interval: 30s
+      start_period: 30s
+
 networks:
+  updates:
   accounting-shared:
     name: ${APP_DOCKER_NETWORK:-coolify}
     external: true
 
 volumes:
+  backups:
+  updates:
   accounting-data:
     name: ${APP_DATA_VOLUME:-qbusvlruwvw95dpgewerks9p-vibeaccounting-data}
     external: true

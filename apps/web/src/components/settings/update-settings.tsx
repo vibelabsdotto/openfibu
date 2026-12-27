@@ -38,7 +38,7 @@ const STEP_LABELS: Record<UpdateStep, string> = {
 const REFUSALS: Record<string, string> = {
   update_running: "Es läuft schon ein Update. Lade die Seite neu.",
   update_changed: "Inzwischen gibt es eine andere Version. Suche noch einmal nach Updates.",
-  updates_unavailable: "Der Updater antwortet nicht. Prüfe mit „docker compose ps“, ob er läuft.",
+  updates_unavailable: "Der Updater antwortet nicht. Prüfe auf dem Server, ob der Dienst „updater“ läuft.",
   updater_failed: "GitHub ist gerade nicht erreichbar. Versuche es später noch einmal.",
 }
 const refusal = (error: unknown) =>
@@ -121,7 +121,8 @@ function UpdateManagement() {
     )
   }
   if (!status.available) return <WithoutUpdater current={status.current} guide={status.guide} />
-  if (running) return <Progress update={status.update!} />
+  const coolify = status.guide === "coolify"
+  if (running) return <Progress update={status.update!} coolify={coolify} />
 
   const release = status.update_available ? status.latest : null
   return (
@@ -157,7 +158,10 @@ function UpdateManagement() {
           <AlertDialogHeader>
             <AlertDialogTitle>Auf Version {release?.version} aktualisieren?</AlertDialogTitle>
             <AlertDialogDescription>
-              OpenFibu ist für alle ein paar Minuten nicht erreichbar. Speichere vorher, was offen ist. Die Datenbank wird gesichert, und wenn die neue Version nicht startet, kommt die jetzige zurück.
+              OpenFibu ist für alle ein paar Minuten nicht erreichbar. Speichere vorher, was offen ist.{" "}
+              {coolify
+                ? "Coolify lädt die neue Version, und die Datenbank wird gesichert. Startet die neue Version nicht, bleibt OpenFibu aus, bis du es in Coolify behebst."
+                : "Die Datenbank wird gesichert, und wenn die neue Version nicht startet, kommt die jetzige zurück."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -194,7 +198,7 @@ export function WithoutUpdater({ current, guide }: { current: string | null; gui
   )
 }
 
-function Progress({ update }: { update: Update }) {
+function Progress({ update, coolify }: { update: Update; coolify: boolean }) {
   const at = updateSteps.indexOf(update.step ?? "download")
   const steps = updateSteps.filter((step) => step !== "restore" || update.step === "restore")
   return (
@@ -203,19 +207,26 @@ function Progress({ update }: { update: Update }) {
         <p className="font-medium">OpenFibu wird auf Version {update.to} aktualisiert</p>
         <p className="text-sm text-muted-foreground">Lass diese Seite offen. Sie lädt neu, sobald OpenFibu wieder da ist.</p>
       </div>
-      <ol className="flex flex-col gap-2 text-sm" aria-live="polite">
-        {steps.map((step) => {
-          const index = updateSteps.indexOf(step)
-          return (
-            <li key={step} aria-current={index === at ? "step" : undefined} className={cn("flex items-center gap-2", index !== at && "text-muted-foreground")}>
-              {index < at ? <CheckIcon className="size-4" aria-label="Erledigt" />
-                : index === at ? <Spinner aria-label="Läuft" />
-                : <CircleIcon className="size-4" aria-hidden />}
-              {STEP_LABELS[step]}
-            </li>
-          )
-        })}
-      </ol>
+      {coolify ? (
+        <p className="flex items-center gap-2 text-sm">
+          <Spinner aria-label="Läuft" />
+          Coolify lädt und startet die neue Version. Das dauert meist zwei bis drei Minuten.
+        </p>
+      ) : (
+        <ol className="flex flex-col gap-2 text-sm" aria-live="polite">
+          {steps.map((step) => {
+            const index = updateSteps.indexOf(step)
+            return (
+              <li key={step} aria-current={index === at ? "step" : undefined} className={cn("flex items-center gap-2", index !== at && "text-muted-foreground")}>
+                {index < at ? <CheckIcon className="size-4" aria-label="Erledigt" />
+                  : index === at ? <Spinner aria-label="Läuft" />
+                  : <CircleIcon className="size-4" aria-hidden />}
+                {STEP_LABELS[step]}
+              </li>
+            )
+          })}
+        </ol>
+      )}
     </div>
   )
 }
@@ -226,6 +237,18 @@ function LastUpdate({ update }: { update: Update }) {
       <Alert>
         <CheckIcon />
         <AlertDescription>Am {formatDateTime(update.finished_at)} von {update.from} auf {update.to} aktualisiert.</AlertDescription>
+      </Alert>
+    )
+  }
+  if (update.reason === "webhook" || update.reason === "coolify") {
+    return (
+      <Alert variant="destructive">
+        <AlertTitle>Das Update auf {update.to} hat nicht geklappt</AlertTitle>
+        <AlertDescription>
+          {update.reason === "webhook"
+            ? <p>Coolify hat den Auftrag nicht angenommen. Version {update.from} läuft weiter, deine Daten sind unverändert. Prüfe in Coolify die Werte <code>UPDATE_WEBHOOK</code> und <code>UPDATE_TOKEN</code>.</p>
+            : <p>Coolify hat die neue Version nicht vollständig gestartet. Den Grund findest du in Coolify unter „Deployments“ und „Logs“.</p>}
+        </AlertDescription>
       </Alert>
     )
   }

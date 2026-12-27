@@ -114,6 +114,23 @@ test('the Coolify file is the same installation, except for what Coolify does it
   delete selfhost.services.api.networks.updates;
   delete selfhost.services.api.environment.UPDATER_URL;
   delete selfhost.services.web.ports;
+  // Coolify installs new versions, so here the updater only knows how to ask.
+  const { updater } = coolify.services;
+  assert.deepEqual(Object.keys(updater.networks), ['updates']);
+  assert.deepEqual(updater.volumes.map(({ type, source }) => `${type} ${source}`), ['volume updates']);
+  assert.equal(coolify.services.api.environment.UPDATER_URL, 'http://updater:3200');
+  delete coolify.services.updater;
+  delete coolify.networks.updates;
+  delete coolify.volumes.updates;
+  delete coolify.services.api.networks.updates;
+  delete coolify.services.api.environment.UPDATER_URL;
+  // Nothing changes the database before it is saved.
+  const { 'db-backup': backup, 'db-upgrade': upgrade, postgres: database } = coolify.services;
+  assert.equal(upgrade.depends_on['db-backup'].condition, 'service_completed_successfully');
+  upgrade.depends_on = backup.depends_on;
+  database.volumes = database.volumes.filter(({ source }) => source !== 'backups');
+  delete coolify.services['db-backup'];
+  delete coolify.volumes.backups;
   assert.equal(coolify.services.api.environment.OPENFIBU_PLATFORM, 'coolify');
   delete coolify.services.api.environment.OPENFIBU_PLATFORM;
   assert.ok('SERVICE_URL_WEB_3000' in coolify.services.web.environment);
@@ -121,6 +138,17 @@ test('the Coolify file is the same installation, except for what Coolify does it
   for (const { services } of [selfhost, coolify])
     services['db-roles'].command = services['db-roles'].command.map((part) => part.replace(/echo '[^']+'/, 'echo'));
   assert.deepEqual(coolify, selfhost);
+});
+
+test('without a token from Coolify the button is not offered', (t) => {
+  const { env } = folder(t);
+  const values = ['HEX_64_POSTGRES', 'HEX_64_OWNER', 'HEX_64_RUNTIME', 'HEX_64_AUTH', 'REALBASE64_32_FINTS', 'URL_WEB']
+    .map((name) => `SERVICE_${name}=x`).join('\n');
+  for (const [token, url] of [['', ''], ['secret', 'http://updater:3200']]) {
+    writeFileSync(env, `${values}\nUPDATE_TOKEN=${token}\n`);
+    for (const file of ['compose.coolify.yaml', 'docker-compose.yaml'])
+      assert.equal(config(file, env).services.api.environment.UPDATER_URL, url, file);
+  }
 });
 
 test('the Coolify file avoids what Coolify misreads', () => {

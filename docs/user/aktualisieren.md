@@ -2,7 +2,7 @@
 
 Hier holst du die neueste Version von OpenFibu. Das geht mit einem Klick. Deine Buchhaltung bleibt dabei erhalten, und die Datenbank wird automatisch angepasst.
 
-Läuft OpenFibu bei dir in Coolify, aktualisierst du [dort](./coolify.md#aktualisieren).
+Läuft OpenFibu bei dir in Coolify, gilt [diese Anleitung](./coolify.md#aktualisieren).
 
 ## Im Browser
 
