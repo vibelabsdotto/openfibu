@@ -55,30 +55,26 @@ const release = (guide: UpdateGuide, update: Update | null = null): Updates => (
 })
 const update = (more: Partial<Update>): Update => ({ from: "0.1.1", to: "0.1.2", state: "failed", started_at: "2026-12-27T00:00:00Z", ...more })
 
-it.each<[UpdateGuide, RegExp, RegExp]>([
-  ["terminal", /kommt die jetzige zurück/, /bleibt OpenFibu aus/],
-  ["coolify", /bleibt OpenFibu aus, bis du es in Coolify behebst/, /kommt die jetzige zurück/],
-])("promises before an update only what %s keeps", async (guide, kept, not) => {
+it.each<UpdateGuide>(["terminal", "coolify"])("promises the same before every update: %s", async (guide) => {
   await show(UpdateSettings, "owner", release(guide))
   fireEvent.click(screen.getByRole("button", { name: "Jetzt aktualisieren" }))
   const dialog = await screen.findByRole("alertdialog")
-  expect(dialog.textContent).toMatch(kept)
-  expect(dialog.textContent).toMatch(/Datenbank wird gesichert/)
-  expect(dialog.textContent).not.toMatch(not)
+  expect(dialog.textContent).toMatch(/Die Datenbank\s+wird gesichert.*kommt die jetzige zurück/s)
 })
 
-it("shows no steps for an update that Coolify does", async () => {
-  await show(UpdateSettings, "owner", release("coolify", update({ state: "running", step: "install" })))
-  expect(screen.getByText(/Coolify lädt und startet die neue Version/)).toBeTruthy()
-  expect(screen.queryByRole("list")).toBeNull()
+it("shows the current step of a running update", async () => {
+  await show(UpdateSettings, "owner", release("coolify", update({ state: "running", step: "backup" })))
+  expect(screen.getAllByRole("listitem").map((item) => item.getAttribute("aria-current"))).toEqual([null, "step", null])
 })
 
-it.each([
-  ["webhook", /Version 0\.1\.1 läuft weiter.*UPDATE_TOKEN/],
-  ["coolify", /in Coolify unter „Deployments“ und „Logs“/],
-])("says where to look when an update through Coolify fails: %s", async (reason, text) => {
-  await show(UpdateSettings, "owner", release("coolify", update({ reason })))
+it.each<[string, UpdateGuide, Partial<Update>, RegExp]>([
+  ["a fixed version", "terminal", { state: "rolled_back", reason: "pinned" }, /Version 0\.1\.1 läuft weiter.*feste Version.*latest/],
+  ["changed settings", "coolify", { state: "rolled_back", reason: "settings" }, /Version 0\.1\.1 läuft weiter.*Starte OpenFibu einmal neu/],
+  ["a release that does not start", "coolify", { state: "rolled_back", reason: "start" }, /in Coolify das Terminal.*\/openfibu\/\.update\/update\.log/],
+  ["the same elsewhere", "terminal", { state: "rolled_back", reason: "start" }, /im Ordner von OpenFibu in \.update\/update\.log/],
+  ["a failed way back", "coolify", { reason: "restore", backup: "backups/x" }, /im Container updater in \/openfibu\/backups\/x/],
+])("says what to do after %s", async (_name, guide, more, text) => {
+  await show(UpdateSettings, "owner", release(guide, update(more)))
   expect(screen.getByRole("alert").textContent).toMatch(text)
-  expect(screen.queryByText(/update\.log/)).toBeNull()
   expect(screen.getByRole("button", { name: "Jetzt aktualisieren" })).toBeTruthy()
 })

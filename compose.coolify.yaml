@@ -2,8 +2,8 @@
 # Guide: https://openfibu.io/docs/coolify
 #
 # The same installation as compose.selfhost.yaml. Coolify creates the SERVICE_
-# values, serves HTTPS and pulls new images, so the https service and the tools
-# are missing here, the updater asks Coolify, and db-backup saves the database.
+# values and serves HTTPS, so the https service and the tools are missing here.
+# It can also pull new images itself, so db-backup saves the database.
 # deploy/selfhost/selfhost.test.mjs compares both files. No variable may carry
 # an error text for a missing value: Coolify would take that text for the value.
 x-api-image: &api-image
@@ -165,7 +165,7 @@ services:
       ERIC_HOME: ${ERIC_DIR:+/opt/eric}
       ELSTER_MANUFACTURER_ID: ${ELSTER_MANUFACTURER_ID:-}
       OPENFIBU_PLATFORM: coolify
-      UPDATER_URL: ${UPDATE_TOKEN:+http://updater:3200}
+      UPDATER_URL: http://updater:3200
       SOURCE_COMMIT: selfhost
     volumes:
       - documents:/data
@@ -192,16 +192,17 @@ services:
       interval: 10s
       start_period: 30s
 
-  # Asks Coolify to install a new release when an owner clicks on it in the
-  # settings. Without the two values it does nothing, and Coolify has the button.
+  # Installs a new release when an owner asks for it in the settings. The only
+  # service with access to Docker, which equals administrator rights on this
+  # server. Only the API reaches it, and it takes nothing but "install the
+  # latest release". Without the line docker.sock Coolify has the only button.
   updater:
     image: ghcr.io/vibelabsdotto/openfibu-updater:latest
     restart: unless-stopped
     networks: [updates]
-    environment:
-      UPDATE_WEBHOOK: ${UPDATE_WEBHOOK:-}
-      UPDATE_TOKEN: ${UPDATE_TOKEN:-}
+    security_opt: ["label=disable"]
     volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
       - updates:/openfibu
     healthcheck:
       test: [CMD, wget, -qO, /dev/null, http://127.0.0.1:3200/]

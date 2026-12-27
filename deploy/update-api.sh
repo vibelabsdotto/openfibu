@@ -12,7 +12,7 @@ if [ -n "$(compose ps --quiet --status running db-upgrade)" ]; then
 fi
 # Load first, while the old release is still serving.
 compose pull
-compose stop api
+compose stop web api
 if [ -n "$(compose ps --quiet --status running api)" ]; then
   printf '%s\n' 'The old API is still running; migration refused.' >&2
   exit 1

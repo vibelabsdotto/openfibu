@@ -33,7 +33,6 @@ export type UpdatesAnswer =
        * companies, where that is the operator's business. */
       guide: Platform | null;
     }
-  /** Coolify brings no old version back by itself, the updater does. */
   | ({ available: true; guide: Platform } & UpdateStatus);
 
 type Platform = 'coolify' | 'terminal';
@@ -41,8 +40,8 @@ const platform = (): Platform =>
   process.env.OPENFIBU_PLATFORM === 'coolify' ? 'coolify' : 'terminal';
 
 /** Forwards an owner's wish to the updater, see deploy/selfhost/updater.mjs.
- * The API itself never gets access to Docker or Coolify, and the updater
- * installs nothing but the latest release. */
+ * The API itself never gets access to Docker, and the updater installs nothing
+ * but the latest release. */
 @Injectable()
 export class UpdatesService {
   constructor(private readonly database: DatabaseService) {}
@@ -104,9 +103,14 @@ export class UpdatesService {
       // Switched off with OPENFIBU_UPDATER=0, or just being replaced.
       return this.unavailable();
     }
-    const answer = (await response.json()) as UpdateStatus & { error?: string };
+    const answer = (await response.json()) as UpdateStatus & {
+      available?: false;
+      error?: string;
+    };
     if (!response.ok)
       throw new ConflictException({ error: answer.error ?? 'updater_failed' });
+    // It runs, but reaches neither Docker nor the files of this installation.
+    if (answer.available === false) return this.unavailable();
     return { available: true, guide: platform(), ...answer };
   }
 }
