@@ -1,0 +1,177 @@
+---
+import CopyLine from "@/components/CopyLine.astro";
+import Layout from "@/layouts/Layout.astro";
+import { breadcrumbJsonLd, softwareJsonLd } from "@/lib/seo";
+import { DEFAULT_DESCRIPTION, GITHUB_URL } from "@/lib/site";
+
+const start = [
+  "git clone https://github.com/vibelabsdotto/openfibu.git",
+  "cd openfibu",
+  "docker compose -f deploy/selfhost/setup.yaml run --rm setup",
+  "docker compose up -d --build --wait",
+  "docker compose run --rm invite",
+];
+---
+
+<Layout
+  title="OpenFibu installieren auf macOS, Windows und Linux"
+  description="OpenFibu läuft mit Docker auf deinem Rechner oder Server. Fünf Befehle, dann öffnest du deine Buchhaltung im Browser. Kostenlos, MIT-Lizenz."
+  jsonLd={[
+    softwareJsonLd(DEFAULT_DESCRIPTION),
+    breadcrumbJsonLd([{ name: "OpenFibu", path: "/" }, { name: "Installieren", path: "/installieren" }]),
+  ]}
+>
+  <div class="install">
+    <header data-rise>
+      <div class="head">
+        <img src="/icon.svg" alt="" width="64" height="64" />
+        <h1>OpenFibu installieren</h1>
+      </div>
+      <p>Fünf Befehle, dann öffnest du deine Buchhaltung im Browser.</p>
+    </header>
+
+    <div class="sections">
+      <section data-rise style="--d:90ms">
+        <div class="section-head">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 10.5l5 5 5-5M4 20.5h16" /></svg>
+          <h2>Vorher brauchst du</h2>
+        </div>
+        <div class="cards">
+          <a class="card" href="https://www.docker.com/products/docker-desktop/" target="_blank" rel="noopener noreferrer">
+            <strong>Docker</strong><span>macOS, Windows oder Linux</span>
+          </a>
+          <a class="card" href="https://git-scm.com/downloads" target="_blank" rel="noopener noreferrer">
+            <strong>Git</strong><span>Lädt den Quelltext und jede neue Version</span>
+          </a>
+        </div>
+        <p class="hint">Unter Windows gibst du die Befehle in der PowerShell ein. Docker Desktop muss dabei laufen.</p>
+      </section>
+
+      <section data-rise style="--d:180ms">
+        <div class="section-head">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7l5 5-5 5M12 18h8" /></svg>
+          <h2>Terminal</h2>
+        </div>
+        {start.map((command) => <CopyLine command={command} />)}
+        <p class="hint">
+          Der letzte Befehl zeigt dir einen Link. Damit legst du dein Passwort fest und richtest dein Unternehmen ein.
+          Danach findest du OpenFibu unter <code>http://localhost:3080</code>, nur auf deinem Rechner.
+        </p>
+      </section>
+
+      <section data-rise style="--d:240ms">
+        <div class="section-head">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="7" width="16" height="12" rx="3" /><path d="M12 7V3.5M9 13h.01M15 13h.01" /></svg>
+          <h2>Deinen Agenten verbinden</h2>
+        </div>
+        <p class="hint">
+          In Claude Code ist das ein Befehl. Danach öffnest du dort <code>/mcp</code> und meldest dich an.
+        </p>
+        <CopyLine command="claude mcp add --transport http openfibu http://localhost:3080/mcp" />
+        <p class="hint"><a href="/docs/agent-verbinden">So geht es mit Codex, ChatGPT, Claude und anderen</a></p>
+      </section>
+
+      <section data-rise style="--d:300ms">
+        <div class="section-head">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="2" /><rect x="3" y="13" width="18" height="7" rx="2" /><path d="M7 7.5h.01M7 16.5h.01" /></svg>
+          <h2>Auf einem Server</h2>
+        </div>
+        <div class="cards">
+          <a class="card" href="/docs/domain-und-https"><strong>Eigene Domain</strong><span>Verschlüsselt von überall erreichbar</span></a>
+          <a class="card" href="/docs/sichern"><strong>Sichern</strong><span>Datenbank, Belege und Schlüssel</span></a>
+          <a class="card" href="/docs/aktualisieren"><strong>Aktualisieren</strong><span>Neue Version, ohne Daten zu verlieren</span></a>
+          <a class="card" href="/docs/benutzer"><strong>Benutzer</strong><span>Personen einladen und Rollen vergeben</span></a>
+        </div>
+      </section>
+    </div>
+
+    <p class="more">
+      Die ganze Anleitung steht in den <a href="/docs/installieren">Docs</a>, der Quelltext auf{" "}
+      <a href={GITHUB_URL} target="_blank" rel="noopener noreferrer" data-track="cta_click" data-placement="install">GitHub</a>.
+    </p>
+  </div>
+</Layout>
+
+<style>
+  .install {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    align-items: center;
+    padding: 9vh 1.5rem 5rem;
+  }
+
+  header { margin-bottom: 3.5rem; text-align: center; }
+  .head { display: flex; align-items: center; justify-content: center; gap: 1rem; }
+
+  h1 {
+    font-size: clamp(1.75rem, 4vw, 2.75rem);
+    font-weight: 500;
+    letter-spacing: -0.035em;
+    line-height: 1.15;
+  }
+
+  header p { margin-top: 1rem; color: var(--fg-muted); text-wrap: balance; }
+
+  .sections { display: grid; gap: 2.75rem; width: 100%; max-width: 720px; }
+  section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.6rem; }
+
+  .section-head {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    margin-bottom: 0.2rem;
+    padding-bottom: 0.6rem;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .section-head svg {
+    width: 1.15em;
+    height: 1.15em;
+    fill: none;
+    stroke: var(--fg-muted);
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  h2 { font-size: 1.1rem; font-weight: 500; letter-spacing: -0.01em; }
+
+  .cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem; }
+
+  .card {
+    display: grid;
+    gap: 0.2rem;
+    padding: 0.85rem 1rem;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.02);
+    transition: background 0.2s ease, border-color 0.2s ease, transform 0.2s ease;
+  }
+
+  .card:hover { border-color: rgba(255, 255, 255, 0.15); background: rgba(255, 255, 255, 0.06); transform: translateY(-1px); }
+  .card strong { font-size: 0.95rem; font-weight: 600; }
+  .card span { color: var(--fg-muted); font-size: 0.8rem; }
+
+  .hint { color: var(--fg-muted); font-size: 0.875rem; line-height: 1.6; text-wrap: pretty; }
+  .hint code { color: var(--fg); font-family: var(--font-mono); font-size: 0.92em; }
+
+  .hint a,
+  .more a {
+    color: var(--fg);
+    text-decoration: underline;
+    text-decoration-color: var(--border-strong);
+    text-underline-offset: 4px;
+  }
+
+  .hint a:hover,
+  .more a:hover { text-decoration-color: currentColor; }
+
+  .more { margin-top: 3.5rem; color: var(--fg-muted); font-size: 0.875rem; text-align: center; }
+
+  @media (max-width: 640px) {
+    .install { padding: 6vh 1.25rem 4rem; }
+    .head { flex-direction: column; }
+    .cards { grid-template-columns: minmax(0, 1fr); }
+  }
+</style>

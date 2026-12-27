@@ -1,0 +1,16 @@
+{
+  "name": "@openfibu/docs",
+  "version": "0.1.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "blume dev",
+    "build": "blume build",
+    "check": "blume validate"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "blume": "2.3.2"
+  }
+}

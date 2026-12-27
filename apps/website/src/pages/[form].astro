@@ -1,0 +1,145 @@
+---
+import Buttons from "@/components/home/Buttons.astro";
+import Layout from "@/layouts/Layout.astro";
+import { type FormPage, formPages } from "@/lib/legal-forms";
+import { breadcrumbJsonLd } from "@/lib/seo";
+
+export const getStaticPaths = () => formPages.map((form) => ({ params: { form: form.slug }, props: { form } }));
+
+interface Props {
+  form: FormPage;
+}
+
+const { form } = Astro.props;
+const others = formPages.filter((other) => other.slug !== form.slug);
+const tasks = [
+  { title: "Das übernimmt dein Agent", items: form.agent },
+  { title: "Das bleibt bei dir", items: form.owner },
+];
+---
+
+<Layout
+  title={form.seoTitle}
+  description={form.description}
+  pageClass="form-page"
+  jsonLd={[breadcrumbJsonLd([{ name: "OpenFibu", path: "/" }, { name: form.name, path: `/${form.slug}` }])]}
+>
+  <section class="intro container">
+    <h1 class="display" data-rise>{form.title}</h1>
+    <p class="lede" data-rise style="--d:90ms">{form.lede}</p>
+    <div data-rise style="--d:180ms"><Buttons placement="legal_form_page" /></div>
+  </section>
+
+  <section class="container split">
+    <h2 class="display">{form.stepsTitle}</h2>
+    <ol>
+      {form.steps.map((step, index) => (
+        <li>
+          <span aria-hidden="true">{index + 1}</span>
+          <div><h3>{step.title}</h3><p>{step.text}</p></div>
+        </li>
+      ))}
+    </ol>
+  </section>
+
+  <section class="container">
+    <h2 class="display">Was am Ende bereitliegt.</h2>
+    <p class="lede">Jede Unterlage mit dem Ort, an den sie gehört.</p>
+    <table>
+      <thead><tr><th scope="col">Unterlage</th><th scope="col">Geht an</th><th scope="col">Das bekommst du</th></tr></thead>
+      <tbody>
+        {form.results.map((row) => (
+          <tr><th scope="row">{row.title}</th><td>{row.recipient}</td><td>{row.how}</td></tr>
+        ))}
+      </tbody>
+    </table>
+  </section>
+
+  <section class="container">
+    <h2 class="display">Dein Agent bereitet vor. Du entscheidest.</h2>
+    <div class="columns">
+      {tasks.map(({ title, items }) => (
+        <div class="list"><h3>{title}</h3><ul>{items.map((item) => <li>{item}</li>)}</ul></div>
+      ))}
+    </div>
+    <div class="list limits">
+      <h3>Was OpenFibu nicht kann</h3>
+      <ul>{form.limits.map((item) => <li>{item}</li>)}</ul>
+    </div>
+  </section>
+
+  <section class="container end">
+    <h2 class="display">Auf deinem Rechner oder Server.</h2>
+    <p class="lede">OpenFibu hostest du selbst. Der Quelltext ist offen und steht unter der MIT-Lizenz.</p>
+    <Buttons placement="legal_form_page_end" />
+    <nav aria-label="Weitere Rechtsformen">
+      {others.map((other) => <a href={`/${other.slug}`}>{other.name}</a>)}
+      <a href="/docs/rechtsformen">Alle Rechtsformen</a>
+    </nav>
+  </section>
+</Layout>
+
+<style>
+  section { padding-block: clamp(56px, 8vw, 104px); }
+  .intro { padding-top: clamp(56px, 9vw, 120px); }
+
+  h1 { max-width: 15em; font-size: clamp(2.25rem, 6vw, 5rem); text-wrap: balance; }
+  h2 { max-width: 14em; font-size: clamp(1.75rem, 4vw, 3.25rem); text-wrap: balance; }
+  h3 { font-size: 1.0625rem; font-weight: 600; letter-spacing: -0.015em; }
+
+  .lede {
+    max-width: 38em;
+    margin-top: 22px;
+    color: var(--fg-muted);
+    font-size: 1.125rem;
+    line-height: 1.6;
+    text-wrap: pretty;
+  }
+
+  .lede + div { margin-top: 32px; }
+  .end :global(.dl) { margin-top: 32px; }
+
+  .split { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 64px; }
+  ol { list-style: none; border-top: 1px solid var(--border); }
+  ol li { display: flex; gap: 24px; padding-block: 24px; border-bottom: 1px solid var(--border); }
+  ol span { width: 20px; flex: none; color: var(--fg-dim); font-variant-numeric: tabular-nums; }
+  ol p { margin-top: 6px; color: var(--fg-muted); text-wrap: pretty; }
+
+  table { width: 100%; margin-top: 44px; border-collapse: collapse; text-align: left; }
+  th, td { padding: 16px 24px 16px 0; border-bottom: 1px solid var(--border); text-wrap: pretty; }
+  thead th { color: var(--fg-dim); font-size: 14px; font-weight: 400; }
+  tbody th { font-weight: 600; letter-spacing: -0.01em; }
+  td { color: var(--fg-muted); }
+
+  .columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; margin-top: 44px; }
+  .list { padding: 26px 28px 28px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-card); }
+  .list ul { display: grid; gap: 10px; margin-top: 16px; padding-left: 18px; color: var(--fg-muted); }
+  .list li::marker { color: var(--accent); }
+  .list li { padding-left: 4px; text-wrap: pretty; }
+  .limits { margin-top: 24px; }
+  .limits li::marker { color: var(--fg-faint); }
+
+  nav { display: flex; flex-wrap: wrap; gap: 12px 28px; margin-top: 44px; color: var(--fg-muted); }
+  nav a { text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 4px; }
+  nav a:hover { color: var(--fg); }
+
+  @media (min-width: 901px) {
+    .split h2 { position: sticky; top: 96px; align-self: start; }
+    .limits ul { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 48px; }
+  }
+
+  @media (max-width: 900px) {
+    .container { padding-inline: 20px; }
+    .split, .columns { grid-template-columns: minmax(0, 1fr); gap: 32px; }
+    .columns { gap: 16px; }
+    .limits { margin-top: 16px; }
+  }
+
+  @media (max-width: 640px) {
+    table, tbody { display: block; }
+    thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    tbody { border-top: 1px solid var(--border); }
+    tr { display: grid; gap: 4px; padding-block: 16px; border-bottom: 1px solid var(--border); }
+    tbody th, td { padding: 0; border: 0; }
+  }
+</style>

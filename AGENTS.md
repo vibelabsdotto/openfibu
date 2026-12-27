@@ -32,8 +32,9 @@ Fachliche Grundlage der Historienregeln: [§ 146 Abs. 4 AO](https://www.gesetze-
 
 ## Arbeitsweise
 
-- Teile: `apps/api` | `apps/web` | `apps/cli` | `apps/website`. Keine Imports zwischen Apps.
+- Teile: `apps/api` | `apps/web` | `apps/cli` | `apps/website` | `apps/docs`. Keine Imports zwischen Apps.
 - `apps/website` (Marketing und Blog) ist eigenständig: Root-Gates decken es nicht ab. Typecheck, Lint, Test und Build jeweils mit `--workspace apps/website` ausführen. Blog-Regeln in `apps/website/content/blog/AGENTS.md`.
+- Das Handbuch für Benutzer liegt in `docs/user/*.md` und erscheint auf openfibu.io/docs (`apps/docs`, vom Website-Build mitgebaut). Ändert sich ein beschriebener Ablauf, Befehl oder eine Beschriftung, die Seite im selben Pull Request anpassen. Neue Seiten im Inhaltsverzeichnis von `docs/user/README.md` eintragen, daraus entsteht die Seitenleiste.
 - Commits scopen: `git add <pfad>`, niemals `git commit -a`.
 - Typecheck, Tests und Build des geänderten Teils müssen grün sein.
 - Keine Secrets committen. `.env*` ist gitignored; nur `.env.example` mit Platzhaltern.

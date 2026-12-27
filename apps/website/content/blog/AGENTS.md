@@ -7,22 +7,22 @@ Jede `.mdx`-Datei in diesem Ordner ist ein Beitrag. Der Dateiname ist der URL-Sl
 Pflichtfelder sind `title` und `date`. `date` verwendet `YYYY-MM-DD` und bezeichnet die erste Veröffentlichung. `description` liefert den Text für Suchergebnisse, Beitragsliste und RSS. Optional sind `updated`, `seoTitle`, `image` und `author`.
 
 - Neue Beiträge immer mit `draft: true` beginnen. Erst nach redaktioneller Freigabe veröffentlichen.
-- Entwürfe sind in `next dev` sichtbar, im Production-Build nicht.
+- Entwürfe sind mit `npm run dev --workspace apps/website` sichtbar, im Production-Build nicht.
 - `hello-world.mdx` ist nur ein Beispiel. Es bleibt dauerhaft ein Entwurf und darf nicht veröffentlicht werden.
 - `updated` nur bei tatsächlichen Inhaltsänderungen setzen, niemals vor `date`.
 - Veröffentlichte Slugs beibehalten. Ein anderer Dateiname ändert die URL.
-- `image` liegt unter `public/` oder ist eine absolute URL. Ohne eigenes Bild verwendet der Blog das Standard-OG-Bild.
+- `image` liegt unter `apps/website/public/` oder ist eine absolute URL. Ohne eigenes Bild verwendet der Blog das Standard-OG-Bild.
 
 ## Text und MDX
 
 - Deutsch schreiben und den Skill `unslop` anwenden.
-- Keine Preise, Testphasen, Zahlen, Testimonials oder Produktfunktionen erfinden. Die Project Overview beschreibt das Produktziel, nicht automatisch den aktuellen Funktionsumfang.
-- Mit Text beginnen, nicht mit einer H1. Das Package rendert `title` bereits als H1.
+- Keine Preise, Testphasen, Zahlen, Testimonials oder Produktfunktionen erfinden. Was OpenFibu heute kann, steht im Handbuch unter `docs/user`, was nicht, in `docs/user/grenzen.md`.
+- Mit Text beginnen, nicht mit einer H1. Die Seite zeigt `title` bereits als H1.
 - `##` und `###` füllen das Inhaltsverzeichnis der Sidebar.
 - Markdown, GFM-Tabellen, Aufgabenlisten und Fußnoten sind möglich.
 - Codeblöcke mit Sprache versehen. Ein optionales `title="src/lib/blog.ts"` zeigt den Dateinamen in der Codeleiste.
 - Verfügbar ist `<Callout type="note|tip|warning" title="Hinweis">Text</Callout>`.
-- Keine `import`- oder `export`-Anweisungen in Beiträgen. Zusätzliche MDX-Komponenten gehören in `src/lib/blog.ts`.
+- Keine `import`- oder `export`-Anweisungen in Beiträgen. Zusätzliche MDX-Komponenten liegen in `src/components/blog` und werden in `src/pages/blog/[slug].astro` eingetragen.
 
 ## Prüfung
 

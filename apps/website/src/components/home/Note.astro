@@ -1,0 +1,37 @@
+---
+interface Props {
+  text: string;
+  href: string;
+  label: string;
+}
+
+const { text, href, label } = Astro.props;
+---
+
+<a class="note" href={href}>
+  <p>{text}</p>
+  <span>{label}</span>
+</a>
+
+<style>
+  .note { display: grid; gap: 12px; }
+
+  p {
+    font-size: var(--note-size, 15px);
+    line-height: var(--note-leading, 1.45);
+    letter-spacing: -0.008em;
+    text-wrap: balance;
+  }
+
+  span {
+    width: fit-content;
+    color: var(--fg-muted);
+    font-size: 13.5px;
+    text-decoration: underline;
+    text-decoration-color: var(--border-strong);
+    text-underline-offset: 4px;
+    transition: color 0.16s ease;
+  }
+
+  .note:hover span { color: var(--fg); text-decoration-color: currentColor; }
+</style>

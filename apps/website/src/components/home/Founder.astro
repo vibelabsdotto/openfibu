@@ -1,0 +1,51 @@
+---
+import { Image } from "astro:assets";
+import headshot from "@/assets/max-headshot.webp";
+import signature from "@/assets/max-signature.webp";
+---
+
+<section class="founder" aria-labelledby="ursprung-title">
+  <div class="card tilt">
+    <div class="head">
+      <Image src={headshot} alt="Foto von Max Mannstein" width={84} height={84} densities={[1, 2]} loading="lazy" />
+      <h2 id="ursprung-title">Ich baue OpenFibu für meine eigene Firma.</h2>
+    </div>
+    <p>
+      Mein Agent nimmt mir viel Arbeit ab. Vor der Buchhaltung blieb er stehen: Belege, Umsätze und Rechnungen habe ich
+      weiter von Hand übertragen. OpenFibu ist die Buchhaltung, in der er mitarbeiten kann. Ich führe damit die Bücher
+      der VibeLabs UG. Du kannst es genauso auf deinem eigenen Rechner oder Server betreiben.
+    </p>
+    <img class="signature" src={signature.src} alt="Max Mannstein" width={signature.width} height={signature.height} loading="lazy" />
+  </div>
+</section>
+
+<style>
+  .founder { padding-top: 170px; }
+
+  /* The one sheet of paper on the page: ink stays ink. */
+  .card {
+    --r: -1.5deg;
+    max-width: 860px;
+    margin-inline: auto;
+    padding: 56px 60px 50px;
+    border-radius: 20px;
+    background: #f5f5f5;
+    color: #0a0a0a;
+  }
+
+  .head { display: flex; align-items: center; gap: 26px; }
+  .head :global(img) { flex: none; border-radius: 50%; }
+  .card h2 { font-size: clamp(28px, 4.4vw, 46px); line-height: 1.05; }
+  .card p { margin-top: 30px; color: #3d3d3d; font-size: 20px; line-height: 1.55; letter-spacing: -0.01em; }
+  .signature { display: block; width: auto; height: 52px; margin-top: 34px; }
+
+  @media (max-width: 1080px) { .founder { padding-top: 120px; } }
+
+  @media (max-width: 560px) {
+    .card { padding: 30px 24px 28px; }
+    .head { align-items: start; flex-direction: column; gap: 18px; }
+    .head :global(img) { width: 68px; height: 68px; }
+    .card p { margin-top: 18px; font-size: 17px; }
+    .signature { height: 42px; margin-top: 24px; }
+  }
+</style>

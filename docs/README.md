@@ -2,6 +2,7 @@
 
 ## OpenFibu benutzen
 
+- [Handbuch](https://openfibu.io/docs): Einstieg, Alltag, Steuern und Agent. Die Texte liegen in [user/](user/README.md)
 - [Selbst hosten](SELF-HOSTING.md): Installation, eigene Domain, E-Mail, Aktualisieren, Sichern
 - [Verwenden und betreiben](USAGE.md): Alltag, bewusste Grenzen, Betrieb auf einem Server
 - [Bankabruf über FinTS](BANKING-FINTS.md)

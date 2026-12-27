@@ -1,0 +1,45 @@
+---
+import "@/components/home/home.css";
+import BringYourOwn from "@/components/home/BringYourOwn.astro";
+import Cta from "@/components/home/Cta.astro";
+import Fork from "@/components/home/Fork.astro";
+import Founder from "@/components/home/Founder.astro";
+import Hero from "@/components/home/Hero.astro";
+import Phones from "@/components/home/Phones.astro";
+import Relay from "@/components/home/Relay.astro";
+import Layout from "@/layouts/Layout.astro";
+import { softwareJsonLd } from "@/lib/seo";
+import { DEFAULT_DESCRIPTION } from "@/lib/site";
+---
+
+<Layout socialTitle="OpenFibu" pageClass="home" jsonLd={[softwareJsonLd(DEFAULT_DESCRIPTION)]}>
+  <Hero />
+  <BringYourOwn />
+  <Relay />
+  <Phones />
+  <Founder />
+  <Fork />
+  <Cta />
+</Layout>
+
+<script>
+  const loaded = new Promise<void>((resolve) => {
+    if (document.readyState === "complete") resolve();
+    else addEventListener("load", () => resolve(), { once: true });
+  });
+
+  async function start() {
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    // Letters and windows are measured, so fonts, images and the entrance have to be done first.
+    const [{ startLogoPhysics }] = await Promise.all([
+      import("@/lib/logoPhysics"),
+      loaded,
+      document.fonts.ready,
+    ]);
+    const entrance = document.querySelector(".hero")?.getAnimations({ subtree: true }) ?? [];
+    await Promise.allSettled(entrance.map((animation) => animation.finished));
+    startLogoPhysics();
+  }
+
+  void start();
+</script>

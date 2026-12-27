@@ -1,0 +1,148 @@
+---
+import { Image } from "astro:assets";
+import openInvoices from "@/assets/home/ausstehende-rechnungen.webp";
+import Note from "./Note.astro";
+import Phone from "./Phone.astro";
+
+const screens = [
+  { screen: "uebersicht", caption: "Was offen ist, steht ganz oben." },
+  { screen: "umsaetze", caption: "Jeder Umsatz sagt, was ihm fehlt." },
+  { screen: "rechnung", caption: "Rechnung stellen, noch beim Kunden." },
+  { screen: "euer", caption: "Die EÜR rechnet einfach mit." },
+] as const;
+---
+
+<section class="phones">
+  <div class="phones-head">
+    <h2 id="phones-title"><span>Passt in deine Hosentasche,</span> <span>dein Belegordner nicht</span></h2>
+  </div>
+  <div class="phones-row" role="region" aria-labelledby="phones-title" tabindex="0">
+    {screens.map(({ screen, caption }) => (
+      <figure class="tilt">
+        <figcaption>{caption}</figcaption>
+        <Phone screen={screen} alt="" sizes="(max-width: 1000px) 290px, 310px" />
+      </figure>
+    ))}
+    <div class="live tilt">
+      <Image
+        src={openInvoices}
+        alt="Karte aus OpenFibu: 7.794,50 Euro stehen aus, davon 3.153,50 Euro überfällig"
+        widths={[320, 640, 960]}
+        sizes="320px"
+        quality={90}
+      />
+    </div>
+  </div>
+  <div class="phones-notes">
+    <div class="tilt"><Note text="Läuft im Browser. Kein App Store, kein Download aufs Handy, kein Konto bei uns." href="/installieren" label="So kommt es auf deinen Rechner" /></div>
+    <div class="tilt"><Note text="Rechnungen als PDF, ZUGFeRD oder XRechnung." href="/docs/rechnungen" label="Rechnungen schreiben" /></div>
+    <div class="tilt"><Note text="Ein Abruf holt die Umsätze aller Konten, per FinTS oder Vivid." href="/docs/bankzugang-fints" label="Bankzugang einrichten" /></div>
+  </div>
+</section>
+
+<style>
+  .phones { padding-top: 130px; }
+
+  .phones-head { margin-left: 13%; }
+
+  .phones-head h2 { font-size: clamp(34px, 5.4vw, 78px); }
+  .phones-head h2 span { display: block; }
+
+  .phones-row {
+    position: relative;
+    display: flex;
+    align-items: start;
+    justify-content: center;
+    margin: 76px calc(var(--gutter) * -1) 0;
+  }
+
+  .phones-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+  figure {
+    display: flex;
+    flex-direction: column;
+    flex: none;
+    gap: 18px;
+    width: clamp(220px, 21.5vw, 310px);
+  }
+
+  figcaption {
+    padding-inline: 14px;
+    font-size: 19px;
+    font-weight: 600;
+    letter-spacing: -0.025em;
+    line-height: 1.2;
+    text-wrap: balance;
+  }
+
+  figure:nth-child(1) { --r: -7deg; margin-top: 64px; z-index: 1; }
+  figure:nth-child(2) { --r: 3deg; margin: -20px 0 0 14px; }
+  figure:nth-child(3) { --r: -3deg; margin: 120px 0 0 6px; z-index: 1; }
+  figure:nth-child(4) { --r: 5.5deg; margin: 10px 0 0 44px; flex-direction: column-reverse; }
+
+  /* These two captions would otherwise start under the phone next to them. */
+  figure:nth-child(3) figcaption { padding-left: 44px; }
+  figure:nth-child(4) figcaption { padding-left: 84px; }
+
+  .live {
+    --r: -5deg;
+    position: absolute;
+    bottom: 58px;
+    left: calc(50% - min(31vw, 450px));
+    z-index: 2;
+    width: min(23vw, 320px);
+  }
+
+  .live :global(img) {
+    width: 100%;
+    height: auto;
+    border-radius: 16px;
+    /* The card has no edge of its own against the screens behind it. */
+    border: 1px solid var(--border-strong);
+    box-shadow: 0 20px 50px -10px #000;
+  }
+
+  .phones-notes {
+    display: flex;
+    gap: 56px;
+    margin-top: 64px;
+  }
+
+  .phones-notes > :nth-child(1) { --r: -1.5deg; --note-size: 27px; --note-leading: 1.2; width: 430px; }
+  .phones-notes > :nth-child(2) { --r: 2deg; width: 260px; margin-top: 72px; }
+  .phones-notes > :nth-child(3) { --r: -2.5deg; --note-size: 19px; --note-leading: 1.3; width: 320px; margin-top: 18px; }
+
+  @media (max-width: 1080px) {
+    .phones { padding-top: 96px; }
+    .phones-head { margin-left: 0; }
+    .phones-notes { gap: 36px; }
+  }
+
+  @media (max-width: 1000px) {
+    figure { width: min(66vw, 290px); }
+    figure:nth-child(n) { margin-left: 0; }
+    figure:nth-child(n) figcaption { padding-left: 14px; }
+    figure:nth-child(2) { margin-top: 30px; }
+    figure:nth-child(3) { margin-top: 84px; }
+    figure:nth-child(4) { margin-top: 44px; }
+    .live { bottom: 20px; left: 190px; width: min(66vw, 260px); }
+    .phones-notes { flex-direction: column; margin-top: 28px; }
+    .phones-notes > :nth-child(n) { width: auto; margin-top: 0; }
+    .phones-notes > :nth-child(2) { margin-left: 26%; }
+    .phones-notes > :nth-child(3) { margin-right: 14%; }
+    .phones-row {
+      justify-content: start;
+      gap: 16px;
+      padding: 0 24px 70px 40px;
+      overflow-x: auto;
+      overflow-y: hidden;
+      scroll-snap-type: x proximity;
+      scroll-padding-inline: 40px;
+      scrollbar-width: none;
+      /* The next phone fades in at the edge, so its caption is not cut mid-word. */
+      -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 64px), transparent);
+      mask-image: linear-gradient(90deg, #000 calc(100% - 64px), transparent);
+    }
+    figure { scroll-snap-align: start; }
+  }
+</style>
