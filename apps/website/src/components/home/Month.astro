@@ -1,0 +1,223 @@
+---
+/** February 2027 starts on a Monday, so the month is a clean block of four weeks. */
+const DAYS = 28;
+/** The agent works on Mondays and Thursdays at 15:20. */
+const RUN_TIME = 0.64;
+const isRun = (day: number) => day % 7 === 1 || day % 7 === 4;
+const nextRun = (day: number) => {
+  let run = day;
+  while (run <= DAYS && !isRun(run)) run++;
+  return run;
+};
+
+const bookings: Record<number, { name: string; amount: string; asks?: boolean }> = {
+  1: { name: "Atelier Miete", amount: "−850,00" },
+  2: { name: "Pixelwerk", amount: "−71,40" },
+  4: { name: "Blaupause", amount: "+5.533,50" },
+  5: { name: "Fernzug", amount: "−54,90" },
+  8: { name: "Papier & Stift", amount: "−53,55" },
+  9: { name: "Funknetz Nord", amount: "−39,27" },
+  10: { name: "Zimt & Zeder", amount: "+1.594,60" },
+  12: { name: "Mara Lindt", amount: "−476,00" },
+  15: { name: "Hosting", amount: "−11,90" },
+  17: { name: "Druckerei", amount: "−184,45" },
+  19: { name: "Trattoria", amount: "−68,20", asks: true },
+  20: { name: "Fernzug", amount: "−31,50" },
+  22: { name: "Wolkenreich", amount: "+2.499,00" },
+  24: { name: "Papier & Stift", amount: "−18,90" },
+  26: { name: "Versicherung", amount: "−62,10" },
+};
+
+const days = Array.from({ length: DAYS }, (_, index) => {
+  const day = index + 1;
+  return { day, run: isRun(day), booking: bookings[day], bookedAt: nextRun(day) + RUN_TIME };
+});
+const total = Object.keys(bookings).length;
+---
+
+<section class="month" data-day={DAYS + 2}>
+  <div class="stage" data-holds>
+    <h2><span>Den ganzen Monat.</span> <span>Jeden Monat.</span></h2>
+    <div class="desk">
+      <div class="calendar" role="img" aria-label={`Kalender für Februar: Dein Agent arbeitet jeden Montag und Donnerstag und bucht alle ${total} Umsätze als Entwurf.`}>
+        <div class="week" aria-hidden="true">{["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"].map((name) => <span>{name}</span>)}</div>
+        <ol aria-hidden="true">
+          {days.map(({ day, run, booking, bookedAt }) => (
+            <li class:list={[{ run, weekend: day % 7 === 6 || day % 7 === 0 }]} data-at={day}>
+              <span class="date">{day}</span>
+              {run && <time data-done={day + RUN_TIME}>15:20</time>}
+              {booking && (
+                <span class:list={["booking", { asks: booking.asks }]} data-shown={day + 0.15} data-done={bookedAt}>
+                  <i></i><b>{booking.name}</b><em>{booking.amount}</em>
+                </span>
+              )}
+            </li>
+          ))}
+        </ol>
+      </div>
+      <div class="side">
+        <p class="count"><strong data-count>{total}</strong> von {total}</p>
+        <p class="what">Umsätzen im Februar gebucht, als Entwurf und mit Beleg</p>
+        <div class="note" data-shown={20.2}>
+          <b>Eine Frage an dich</b>
+          <p>Trattoria, 68,20 €: Wer war beim Essen dabei?</p>
+          <p class="answer" data-shown={21.3}>Lena von Blaupause.</p>
+        </div>
+        <div class="note done" data-shown={DAYS + 1.4}>
+          <b>1. März, 15:20 Uhr</b>
+          <p>Der Februar ist vorbereitet. Schau drüber und gib ihn frei.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<script>
+  const section = document.querySelector<HTMLElement>(".month")!;
+  const stage = section.querySelector<HTMLElement>(".stage")!;
+  const cells = [...section.querySelectorAll<HTMLElement>("[data-at]")];
+  const shown = [...section.querySelectorAll<HTMLElement>("[data-shown]")];
+  const done = [...section.querySelectorAll<HTMLElement>("[data-done]")];
+  const count = section.querySelector<HTMLElement>("[data-count]")!;
+  // The same condition as in the styles below.
+  const pins = matchMedia("(min-width: 1081px) and (min-height: 700px)");
+
+  function draw() {
+    const { top, height } = section.getBoundingClientRect();
+    let scrolled: number;
+    if (pins.matches) {
+      const padding = parseFloat(getComputedStyle(section).paddingTop);
+      const heldAt = parseFloat(getComputedStyle(stage).top);
+      scrolled = (heldAt - top - padding) / (height - padding - stage.offsetHeight);
+    } else {
+      // Not held: the month passes while the calendar crosses the screen.
+      const calendar = section.querySelector(".calendar")!.getBoundingClientRect();
+      scrolled = (innerHeight * 0.8 - calendar.top) / (innerHeight * 0.75);
+    }
+    // The last tenth stays on the finished month.
+    const day = 1 + Math.min(1, Math.max(0, scrolled / 0.9)) * 29;
+    for (const el of cells) el.classList.toggle("today", Math.floor(day) === Number(el.dataset.at));
+    for (const el of shown) el.classList.toggle("is-hidden", day < Number(el.dataset.shown));
+    for (const el of done) el.classList.toggle("is-open", day < Number(el.dataset.done));
+    count.textContent = String(section.querySelectorAll(".booking:not(.is-open)").length);
+  }
+
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    let frame = 0;
+    const queue = () => {
+      frame ||= requestAnimationFrame(() => {
+        frame = 0;
+        draw();
+      });
+    };
+    addEventListener("scroll", queue, { passive: true });
+    addEventListener("resize", queue);
+    draw();
+  }
+</script>
+
+<style>
+  .month {
+    --title: clamp(44px, min(7.4vw, 12vh), 108px);
+    --gap: clamp(28px, 5vh, 52px);
+    --row: 98px;
+    padding-top: 130px;
+  }
+
+  h2 { font-size: var(--title); }
+  h2 span { display: block; width: max-content; }
+  h2 span + span { margin-left: 1.1em; }
+
+  .desk { display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 44px; margin-top: var(--gap); }
+
+  .week, ol { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+  .week { height: 28px; color: var(--fg-dim); font-size: 14px; }
+  .week span { padding-left: 11px; }
+
+  ol {
+    grid-auto-rows: var(--row);
+    gap: 1px;
+    overflow: hidden;
+    padding: 1px;
+    border-radius: 16px;
+    background: #262628;
+    list-style: none;
+  }
+
+  li { position: relative; display: flex; flex-direction: column; justify-content: space-between; padding: 8px 10px 10px; background: #0d0d0e; transition: background 0.25s ease; }
+  li.weekend { background: #080808; }
+  li.today { background: #1c2438; }
+  .date { font-size: 14px; font-variant-numeric: tabular-nums; color: var(--fg-muted); line-height: 1.4; }
+
+  time {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    padding: 0 7px;
+    border-radius: 99px;
+    background: oklch(0.571 0.21 264);
+    color: #fff;
+    font-size: 12px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    line-height: 20px;
+    transition: background 0.2s ease, color 0.2s ease;
+  }
+
+  time.is-open { background: #1d1d20; color: var(--fg-dim); }
+
+  .booking { display: grid; grid-template-columns: 14px minmax(0, 1fr); align-items: center; font-size: 13px; line-height: 1.35; transition: opacity 0.25s ease, translate 0.25s ease; }
+  .booking.is-hidden { opacity: 0; translate: 0 -8px; }
+  .booking b { overflow: hidden; font-weight: 600; letter-spacing: -0.015em; text-overflow: ellipsis; white-space: nowrap; }
+  .booking em { grid-column: 2; color: var(--fg-muted); font-style: normal; font-variant-numeric: tabular-nums; }
+  .booking i { width: 8px; height: 8px; border-radius: 50%; background: #4ade80; transition: background 0.2s ease; }
+  .booking.is-open i { background: none; box-shadow: inset 0 0 0 1.5px var(--fg-dim); }
+  .booking.asks.is-open i { background: var(--warn); box-shadow: none; }
+
+  .side { padding-top: 22px; }
+  .count { color: var(--fg-muted); font-size: 24px; font-weight: 500; letter-spacing: -0.03em; line-height: 1; }
+  .count strong { margin-right: 6px; font-size: 76px; font-variant-numeric: tabular-nums; letter-spacing: -0.06em; }
+  .what { margin-top: 10px; color: var(--fg-muted); font-size: 16px; line-height: 1.4; }
+
+  .note { margin-top: 22px; padding: 14px 16px 15px; border: 1px solid color-mix(in srgb, var(--warn) 50%, transparent); border-radius: 14px; font-size: 16px; line-height: 1.35; transition: opacity 0.3s ease, translate 0.3s ease; }
+  .note + .note { margin-top: 12px; }
+  .note.is-hidden { opacity: 0; translate: 0 14px; }
+  .note b { color: var(--warn); font-weight: 600; }
+  .note p { margin-top: 2px; }
+  .note .answer { width: fit-content; margin: 8px 0 0 auto; padding: 4px 12px 5px; border-radius: 14px 14px 4px 14px; background: oklch(0.571 0.21 264); transition: opacity 0.3s ease; }
+  .note .answer.is-hidden { opacity: 0; }
+  .note.done { border-color: #2c6b43; }
+  .note.done b { color: #4ade80; }
+
+  /* The page holds still while the month passes. */
+  @media (min-width: 1081px) and (min-height: 700px) and (prefers-reduced-motion: no-preference) {
+    :global(.js) .month {
+      --row: clamp(78px, 11.4vh, 104px);
+      --stage: calc(var(--title) * 2 + var(--gap) + 28px + var(--row) * 4 + 5px);
+      box-sizing: border-box;
+      height: calc(130px + var(--stage) + 220vh);
+    }
+
+    :global(.js) .stage { position: sticky; top: calc((100vh + 60px - var(--stage)) / 2); }
+  }
+
+  @media (max-width: 1080px) {
+    .month { padding-top: 110px; }
+    .desk { grid-template-columns: minmax(0, 1fr); gap: 28px; }
+    .side { padding-top: 0; }
+  }
+
+  /* No room for names on a phone: the dots carry the month. */
+  @media (max-width: 700px) {
+    .month { --title: 11.4vw; --row: 62px; }
+    h2 span + span { margin-left: 0.5em; }
+    .week { font-size: 13px; }
+    .week span { padding-left: 7px; }
+    li { padding: 5px 7px 8px; }
+    .date { font-size: 13px; }
+    time { top: auto; right: 6px; bottom: 9px; width: 8px; height: 8px; padding: 0; border-radius: 3px; font-size: 0; }
+    .booking { display: block; }
+    .booking i { display: block; }
+    .booking :is(b, em) { display: none; }
+  }
+</style>

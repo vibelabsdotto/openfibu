@@ -1,12 +1,14 @@
 ---
 import "@/components/home/home.css";
-import BringYourOwn from "@/components/home/BringYourOwn.astro";
+import Automation from "@/components/home/Automation.astro";
 import Cta from "@/components/home/Cta.astro";
 import Fork from "@/components/home/Fork.astro";
 import Founder from "@/components/home/Founder.astro";
+import Handover from "@/components/home/Handover.astro";
 import Hero from "@/components/home/Hero.astro";
-import Phones from "@/components/home/Phones.astro";
-import Relay from "@/components/home/Relay.astro";
+import Host from "@/components/home/Host.astro";
+import Month from "@/components/home/Month.astro";
+import MoveIn from "@/components/home/MoveIn.astro";
 import Layout from "@/layouts/Layout.astro";
 import { softwareJsonLd } from "@/lib/seo";
 import { DEFAULT_DESCRIPTION } from "@/lib/site";
@@ -14,10 +16,12 @@ import { DEFAULT_DESCRIPTION } from "@/lib/site";
 
 <Layout socialTitle="OpenFibu" pageClass="home" jsonLd={[softwareJsonLd(DEFAULT_DESCRIPTION)]}>
   <Hero />
-  <BringYourOwn />
-  <Relay />
-  <Phones />
+  <MoveIn />
+  <Month />
+  <Handover />
   <Founder />
+  <Automation />
+  <Host />
   <Fork />
   <Cta />
 </Layout>
@@ -31,14 +35,14 @@ import { DEFAULT_DESCRIPTION } from "@/lib/site";
   async function start() {
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     // Letters and windows are measured, so fonts, images and the entrance have to be done first.
-    const [{ startLogoPhysics }] = await Promise.all([
-      import("@/lib/logoPhysics"),
+    const [{ startPaperPhysics }] = await Promise.all([
+      import("@/lib/paperPhysics"),
       loaded,
       document.fonts.ready,
     ]);
     const entrance = document.querySelector(".hero")?.getAnimations({ subtree: true }) ?? [];
     await Promise.allSettled(entrance.map((animation) => animation.finished));
-    startLogoPhysics();
+    startPaperPhysics();
   }
 
   void start();

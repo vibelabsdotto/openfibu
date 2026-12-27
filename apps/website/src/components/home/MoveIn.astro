@@ -1,0 +1,167 @@
+---
+/** Everyone with a key, and what the intercom says about them. Same levels as in the app settings. */
+const residents = [
+  { id: "du", name: "Du", access: "Inhaber", says: "Du darfst alles. Auch den Monat sperren." },
+  { id: "claude", name: "Claude", access: "Lesen und buchen", says: "Claude bucht als Entwurf. Den Monat sperrst du." },
+  { id: "chatgpt", name: "ChatGPT", access: "Nur lesen", says: "ChatGPT beantwortet Fragen und ändert nichts." },
+  { id: "steuer", name: "Steuerbüro", access: "Mitglied", says: "Dein Steuerbüro sieht Belege und Buchungen und arbeitet mit." },
+];
+const first = residents[1]!;
+---
+
+<section class="move">
+  <h2><span>Dein Agent</span> <span>zieht ein.</span></h2>
+  <div class="house">
+    <div class="copy">
+      <p class="lead">Den Agenten hast du schon. Bei OpenFibu bekommt er einen Schlüssel zu deinen Büchern.</p>
+      <dl>
+        <div>
+          <dt>Eine feste Adresse</dt>
+          <dd>Deine Buchhaltung steht im Netz, unter deiner Domain. Du und dein Agent kommen jederzeit rein.</dd>
+        </div>
+        <div>
+          <dt>Ein eigener Schlüssel</dt>
+          <dd>Du bestimmst, ob er nur liest oder auch bucht. Wegnehmen kannst du ihn jederzeit.</dd>
+        </div>
+        <div>
+          <dt>Jeder Agent darf rein</dt>
+          <dd>
+            Claude, ChatGPT, Codex oder ein anderer, der MCP spricht. <a href="/docs/agent-verbinden">So verbindest du ihn</a>
+          </dd>
+        </div>
+      </dl>
+    </div>
+    <div class="plate tilt" role="group" aria-label="Wer Zugang hat">
+      <p class="street">buchhaltung.deine-firma.de</p>
+      <p class="display" aria-live="polite">{first.says}</p>
+      {residents.map((resident) => (
+        <button type="button" data-says={resident.says} aria-pressed={resident === first ? "true" : "false"}>
+          <span class="label"><b>{resident.name}</b><span>{resident.access}</span></span>
+          <i aria-hidden="true"></i>
+        </button>
+      ))}
+    </div>
+  </div>
+</section>
+
+<script>
+  const plate = document.querySelector<HTMLElement>(".move .plate")!;
+  const display = plate.querySelector<HTMLElement>(".display")!;
+  const buttons = [...plate.querySelectorAll("button")];
+  for (const button of buttons) {
+    button.addEventListener("click", () => {
+      for (const other of buttons) other.ariaPressed = String(other === button);
+      display.textContent = button.dataset.says!;
+    });
+  }
+</script>
+
+<style>
+  .move { padding-block: 60px 40px; }
+
+  h2 {
+    font-size: clamp(64px, 12.4vw, 184px);
+    letter-spacing: -0.06em;
+    line-height: 0.9;
+  }
+
+  h2 span { display: block; width: max-content; }
+  h2 span + span { margin-left: 0.9em; }
+
+  .house {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 440px;
+    gap: 96px;
+    align-items: center;
+    margin-top: 88px;
+  }
+
+  .lead { max-width: 21em; font-size: clamp(22px, 2.3vw, 32px); font-weight: 600; letter-spacing: -0.03em; line-height: 1.2; }
+
+  dl { display: grid; gap: 22px; max-width: 520px; margin-top: 40px; }
+  dt { font-size: 18px; font-weight: 600; letter-spacing: -0.02em; }
+  dd { margin-top: 3px; color: var(--fg-muted); font-size: 17px; text-wrap: pretty; }
+  dd a { color: var(--fg); text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 4px; }
+  dd a:hover { text-decoration-color: currentColor; }
+
+  /* A doorbell plate as it hangs next to any German front door. */
+  .plate {
+    --r: 2.5deg;
+    display: grid;
+    gap: 12px;
+    padding: 26px 26px 30px;
+    border-radius: 18px;
+    background: linear-gradient(168deg, #dcdde0, #b4b6bb 45%, #c9cbcf 70%, #a5a7ac);
+    box-shadow: inset 0 1px 0 #fff, inset 0 -2px 3px rgb(0 0 0 / 0.25), 0 30px 70px -20px #000;
+    color: #17181a;
+  }
+
+  .street { font-size: 17px; font-weight: 600; letter-spacing: -0.02em; text-align: center; text-shadow: 0 1px 0 rgb(255 255 255 / 0.55); }
+
+  .display {
+    display: grid;
+    align-items: center;
+    min-height: 92px;
+    margin-bottom: 8px;
+    padding: 14px 18px;
+    border-radius: 10px;
+    background: #0c1512;
+    box-shadow: inset 0 2px 8px #000;
+    color: #86efac;
+    font-size: 19px;
+    font-weight: 500;
+    letter-spacing: -0.02em;
+    line-height: 1.3;
+  }
+
+  button { display: flex; align-items: center; gap: 18px; text-align: left; }
+
+  .label {
+    display: flex;
+    flex: 1;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 13px 16px;
+    border-radius: 5px;
+    background: #fbfbf9;
+    box-shadow: inset 0 1px 3px rgb(0 0 0 / 0.35), 0 1px 0 rgb(255 255 255 / 0.6);
+  }
+
+  .label b { font-size: 19px; font-weight: 600; letter-spacing: -0.025em; }
+  .label span { color: #5b5d61; font-size: 14px; }
+
+  button i {
+    flex: none;
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 35% 28%, #fff, #c4c6ca 55%, #8f9196);
+    box-shadow: 0 0 0 3px #85878c, 0 2px 5px rgb(0 0 0 / 0.5);
+    transition: box-shadow 0.18s ease, scale 0.12s ease;
+  }
+
+  button:hover i { box-shadow: 0 0 0 3px #5f6166, 0 2px 5px rgb(0 0 0 / 0.5); }
+  button:active i { scale: 0.93; }
+  button[aria-pressed="true"] i { box-shadow: 0 0 0 3px #16a34a, 0 0 16px 3px rgb(34 197 94 / 0.75); }
+  button:focus-visible { outline-color: #1d4ed8; }
+
+  @media (max-width: 1080px) { .house { grid-template-columns: minmax(0, 1fr) 380px; gap: 48px; } }
+
+  @media (max-width: 900px) {
+    .move { padding-block: 72px 24px; }
+    h2 { font-size: 17.6vw; }
+    h2 span + span { margin-left: 0.42em; }
+    .house { grid-template-columns: minmax(0, 1fr); gap: 52px; margin-top: 44px; }
+    .plate { width: 100%; max-width: 440px; margin-inline: auto; }
+  }
+
+  @media (max-width: 560px) {
+    .plate { gap: 10px; padding: 20px 16px 22px; }
+    .label { padding: 11px 12px; }
+    .label b { font-size: 17px; }
+    .label span { font-size: 13px; }
+    button { gap: 14px; }
+    button i { width: 38px; height: 38px; }
+  }
+</style>

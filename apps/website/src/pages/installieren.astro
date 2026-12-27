@@ -15,8 +15,8 @@ const windows = [
 ---
 
 <Layout
-  title="OpenFibu installieren auf macOS, Windows und Linux"
-  description="OpenFibu läuft mit Docker auf deinem Rechner oder Server. Ein Befehl auf macOS und Linux, fünf unter Windows. Updates per Klick. Kostenlos, MIT-Lizenz."
+  title="OpenFibu auf deinem Server installieren"
+  description="Ein Befehl auf deinem Linux-Server oder mit Coolify, dann öffnest du deine Buchhaltung im Browser. Updates per Klick. Kostenlos, MIT-Lizenz."
   jsonLd={[
     softwareJsonLd(DEFAULT_DESCRIPTION),
     breadcrumbJsonLd([{ name: "OpenFibu", path: "/" }, { name: "Installieren", path: "/installieren" }]),
@@ -34,59 +34,49 @@ const windows = [
     <div class="sections">
       <section data-rise style="--d:90ms">
         <div class="section-head">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7l5 5-5 5M12 18h8" /></svg>
-          <h2>macOS und Linux</h2>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="2" /><rect x="3" y="13" width="18" height="7" rx="2" /><path d="M7 7.5h.01M7 16.5h.01" /></svg>
+          <h2>Auf deinem Server</h2>
         </div>
-        <p class="hint">
-          Auf dem Mac muss vorher <a href={DOCKER_URL} target="_blank" rel="noopener noreferrer">Docker Desktop</a> laufen.
-          Auf Linux installiert der Befehl Docker mit, falls es fehlt.
-        </p>
+        <p class="hint">Ein Linux-Server reicht. Fehlt Docker, installiert der Befehl es mit.</p>
         <CopyLine command="curl -fsSL https://openfibu.io/install.sh | sh" />
         <p class="hint">
-          Am Ende bekommst du einen Link. Damit legst du dein Passwort fest und richtest dein Unternehmen ein.
-          Danach findest du OpenFibu unter <code>http://localhost:3080</code>, nur auf deinem Rechner.
+          Am Ende bekommst du einen Link. Du öffnest ihn <a href="/docs/installieren#auf-einem-server-ohne-bildschirm">über SSH auf deinem Rechner</a>,
+          legst dein Passwort fest und gibst deiner Buchhaltung danach eine eigene Adresse.
         </p>
+        <div class="cards">
+          <a class="card" href="/docs/domain-und-https"><strong>Eigene Adresse</strong><span>Mit HTTPS, von überall erreichbar</span></a>
+          <a class="card" href="/docs/coolify"><strong>Mit Coolify</strong><span>Datei einfügen, HTTPS ist dabei</span></a>
+          <a class="card" href="/docs/sichern"><strong>Sichern</strong><span>Datenbank, Belege und Schlüssel</span></a>
+          <a class="card" href="/docs/aktualisieren"><strong>Aktualisieren</strong><span>Neue Version mit einem Klick</span></a>
+        </div>
       </section>
 
       <section data-rise style="--d:180ms">
-        <div class="section-head">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="12" rx="2" /><path d="M8.5 20.5h7M12 16.5v4" /></svg>
-          <h2>Windows</h2>
-        </div>
-        <p class="hint">
-          Starte <a href={DOCKER_URL} target="_blank" rel="noopener noreferrer">Docker Desktop</a> und gib die Befehle
-          nacheinander in der PowerShell ein. Der letzte zeigt dir den Link.
-        </p>
-        {windows.map((command) => <CopyLine command={command} />)}
-      </section>
-
-      <section data-rise style="--d:240ms">
         <div class="section-head">
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="7" width="16" height="12" rx="3" /><path d="M12 7V3.5M9 13h.01M15 13h.01" /></svg>
           <h2>Deinen Agenten verbinden</h2>
         </div>
         <p class="hint">
-          In Claude Code ist das ein Befehl. Danach öffnest du dort <code>/mcp</code> und meldest dich an.
+          Setz deine Adresse ein. In Claude Code öffnest du danach <code>/mcp</code> und meldest dich an.
         </p>
-        <CopyLine command="claude mcp add --transport http openfibu http://localhost:3080/mcp" />
+        <CopyLine command="claude mcp add --transport http openfibu https://buchhaltung.deine-firma.de/mcp" />
         <p class="hint"><a href="/docs/agent-verbinden">So geht es mit Codex, ChatGPT, Claude und anderen</a></p>
       </section>
 
-      <section data-rise style="--d:300ms">
+      <section data-rise style="--d:240ms">
         <div class="section-head">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="2" /><rect x="3" y="13" width="18" height="7" rx="2" /><path d="M7 7.5h.01M7 16.5h.01" /></svg>
-          <h2>Auf einem Server</h2>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="12" rx="2" /><path d="M8.5 20.5h7M12 16.5v4" /></svg>
+          <h2>Erst mal auf deinem Rechner ausprobieren</h2>
         </div>
         <p class="hint">
-          Der Befehl für Linux geht auch auf deinem Server. Benutzt du dort Coolify, ist es ein eigener Weg:
-          <a href="/docs/coolify">Mit Coolify installieren</a>
+          Starte <a href={DOCKER_URL} target="_blank" rel="noopener noreferrer">Docker Desktop</a>. Auf dem Mac nimmst du
+          denselben Befehl wie auf dem Server, unter Windows diese fünf nacheinander in der PowerShell:
         </p>
-        <div class="cards">
-          <a class="card" href="/docs/domain-und-https"><strong>Eigene Domain</strong><span>Verschlüsselt von überall erreichbar</span></a>
-          <a class="card" href="/docs/sichern"><strong>Sichern</strong><span>Datenbank, Belege und Schlüssel</span></a>
-          <a class="card" href="/docs/aktualisieren"><strong>Aktualisieren</strong><span>Neue Version mit einem Klick</span></a>
-          <a class="card" href="/docs/benutzer"><strong>Benutzer</strong><span>Personen einladen und Rollen vergeben</span></a>
-        </div>
+        {windows.map((command) => <CopyLine command={command} />)}
+        <p class="hint">
+          Danach findest du OpenFibu unter <code>http://localhost:3080</code>, nur auf diesem Rechner. ChatGPT und Claude
+          im Browser erreichen es dort nicht.
+        </p>
       </section>
     </div>
 
