@@ -10,6 +10,21 @@ name: openfibu
 x-api-image: &api-image
   image: ghcr.io/vibelabsdotto/openfibu-api:latest
 
+# Where files lie: the volume, a folder of the operator, or an S3 bucket.
+x-documents: &documents
+  DOCUMENT_STORAGE: ${DOCUMENT_STORAGE:-local}
+  UPLOAD_DIR: /data/uploads
+  S3_ENDPOINT: ${S3_ENDPOINT:-}
+  S3_REGION: ${S3_REGION:-}
+  S3_BUCKET: ${S3_BUCKET:-}
+  S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
+  S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
+  # DOCUMENT_STORAGE=r2 with these names is older and stays valid.
+  R2_ENDPOINT: ${R2_ENDPOINT:-}
+  R2_BUCKET: ${R2_BUCKET:-}
+  R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}
+  R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
+
 services:
   postgres:
     image: postgres:16-bookworm
@@ -77,6 +92,20 @@ services:
     healthcheck:
       disable: true
 
+  # Writes, reads and deletes a small file where documents lie. Runs before
+  # every API start; the API stays off when the settings are wrong.
+  files-check:
+    <<: *api-image
+    restart: "no"
+    environment:
+      <<: *documents
+      NODE_ENV: production
+    command: [node, apps/api/dist/scripts/files-check.js]
+    volumes:
+      - ${DOCUMENTS_DIR:-documents}:/data
+    healthcheck:
+      disable: true
+
   api:
     <<: *api-image
     restart: unless-stopped
@@ -84,7 +113,10 @@ services:
     depends_on:
       db-upgrade:
         condition: service_completed_successfully
+      files-check:
+        condition: service_completed_successfully
     environment:
+      <<: *documents
       NODE_ENV: production
       HOST: 0.0.0.0
       PORT: "3100"
@@ -96,12 +128,6 @@ services:
       # Only the web container reaches the API, over the private network.
       TRUSTED_PROXY_CIDRS: loopback,uniquelocal
       HOSTED_SIGN_UP: ${HOSTED_SIGN_UP:-false}
-      DOCUMENT_STORAGE: ${DOCUMENT_STORAGE:-local}
-      UPLOAD_DIR: /data/uploads
-      R2_ENDPOINT: ${R2_ENDPOINT:-}
-      R2_BUCKET: ${R2_BUCKET:-}
-      R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}
-      R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
       SES_ACCESS_KEY_ID: ${SES_ACCESS_KEY_ID:-}
       SES_SECRET_ACCESS_KEY: ${SES_SECRET_ACCESS_KEY:-}
       SES_REGION: ${SES_REGION:-}
@@ -116,7 +142,7 @@ services:
       UPDATER_URL: http://updater:3200
       SOURCE_COMMIT: selfhost
     volumes:
-      - documents:/data
+      - ${DOCUMENTS_DIR:-documents}:/data
       # The folder of the unpacked ERiC library; without ERIC_DIR an empty volume.
       - ${ERIC_DIR:-eric}:/opt/eric:ro
     healthcheck:
@@ -184,16 +210,11 @@ services:
       db-upgrade:
         condition: service_completed_successfully
     environment:
+      <<: *documents
       NODE_ENV: production
       MIGRATION_DATABASE_URL: postgresql://openfibu_owner:${DB_OWNER_PASSWORD}@postgres:5432/openfibu
-      DOCUMENT_STORAGE: ${DOCUMENT_STORAGE:-local}
-      UPLOAD_DIR: /data/uploads
-      R2_ENDPOINT: ${R2_ENDPOINT:-}
-      R2_BUCKET: ${R2_BUCKET:-}
-      R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}
-      R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
     volumes:
-      - documents:/data
+      - ${DOCUMENTS_DIR:-documents}:/data
     entrypoint: [node, apps/api/dist/scripts/files-move.js]
     healthcheck:
       disable: true

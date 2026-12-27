@@ -17,7 +17,7 @@ fi
 
 cleanup() {
   code=$?
-  docker rm -f openfibu-update openfibu-releases >/dev/null 2>&1
+  docker rm -f openfibu-update openfibu-releases openfibu-s3 >/dev/null 2>&1
   cd "$WORK/openfibu" 2>/dev/null && {
     [ "$code" = 0 ] || { cat .update/update.log .update/status.json 2>/dev/null; docker compose ps -a; docker compose logs --tail 60; }
     docker compose down -v >/dev/null 2>&1
@@ -144,6 +144,36 @@ restart() {
 restart
 expect 'data after a restart' "$(sql 'select name from tenants limit 1')" kept
 healthy
+
+# Documents in an own folder. Docker creates it for root, so the first start
+# has to name the reason. Then in a bucket, at first with a wrong name.
+refused() {
+  if docker compose up -d --wait; then echo "This must not start: $1" >&2; exit 1; fi
+  docker compose logs --no-log-prefix files-check | tail -1 | grep -F "$1"
+}
+echo "DOCUMENTS_DIR=$WORK/documents" >> .env
+refused 'im Ordner für Belege nicht schreiben (EACCES)'
+docker run --rm -v "$WORK/documents:/documents" caddy:2-alpine chown 1000:1000 /documents
+docker compose up -d --wait
+expect 'own folder' "$(docker compose exec -T api ls /data)" uploads
+
+mkdir -p "$WORK/s3/belege"
+docker run -d --name openfibu-s3 --network ${COMPOSE_PROJECT_NAME}_default --network-alias s3 -v "$WORK/s3:/s3" \
+  -e ROOT_ACCESS_KEY=key -e ROOT_SECRET_KEY=secret versity/versitygw:v1.12.0 --port :7070 --region smoke posix /s3 >/dev/null
+cat >> .env <<'ENV'
+DOCUMENT_STORAGE=s3
+S3_ENDPOINT=http://s3:7070
+S3_REGION=smoke
+S3_BUCKET=falsch
+S3_ACCESS_KEY_ID=key
+S3_SECRET_ACCESS_KEY=secret
+ENV
+refused 'keinen Bucket „falsch“'
+echo 'S3_BUCKET=belege' >> .env
+docker compose up -d --wait
+docker logs openfibu-s3 2>&1 | grep '| 200 |' | grep -q '| PUT | /belege/' || { echo 'bucket: nothing was written' >&2; exit 1; }
+healthy
+docker rm -f openfibu-s3 >/dev/null
 docker compose down -v
 
 # The same for Coolify, with the container names and values Coolify would set.
@@ -156,7 +186,7 @@ ZIEL="$WORK/openfibu-sicherung"
 sed 's#\(openfibu-[a-z]*\):latest#\1:candidate#' "$ROOT/compose.coolify.yaml" > compose.yaml
 {
   echo 'services:'
-  for name in postgres db-roles db-upgrade api web; do echo "  $name: { container_name: $name-$ID }"; done
+  for name in postgres db-roles db-upgrade files-check api web; do echo "  $name: { container_name: $name-$ID }"; done
 } > compose.override.yaml
 {
   echo 'COMPOSE_PROJECT_NAME=openfibu-smoke-coolify'
@@ -194,4 +224,4 @@ expect 'data after restoring in Coolify' "$(tenant)" saved
 expect 'documents after restoring in Coolify' "$(docker exec api-$ID sh -c 'cat /data/uploads/smoke.txt && echo more >> /data/uploads/smoke.txt')" saved
 docker exec web-$ID curl -fsS http://127.0.0.1:3000/v1/health
 echo
-echo 'Installation, update, rollback and Coolify work.'
+echo 'Installation, update, rollback, every place for documents and Coolify work.'

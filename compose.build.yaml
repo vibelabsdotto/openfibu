@@ -11,6 +11,7 @@ services:
   db-upgrade: *api-build
   invite: *api-build
   files-move: *api-build
+  files-check: *api-build
   api:
     <<: *api-build
     environment:

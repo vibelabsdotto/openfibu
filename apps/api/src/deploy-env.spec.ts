@@ -36,17 +36,37 @@ function readEnvKeys(): Set<string> {
   return keys;
 }
 
+/** document-storage.ts puts these names together from the provider prefix. */
+function storageKeys(prefix: 'S3' | 'R2'): string[] {
+  return ['ENDPOINT', 'BUCKET', 'ACCESS_KEY_ID', 'SECRET_ACCESS_KEY']
+    .concat(prefix === 'S3' ? 'REGION' : [])
+    .map((name) => `${prefix}_${name}`);
+}
+
 function composeApiKeys(file: string): Set<string> {
   const lines = readFileSync(join(root, file), 'utf8').split('\n');
-  const start = lines.findIndex((l) => l === '  api:');
-  const env = lines.findIndex((l, i) => i > start && l === '    environment:');
   const keys = new Set<string>();
-  for (const line of lines.slice(env + 1)) {
-    if (/^ {6}#/.test(line)) continue;
-    const m = /^ {6}([A-Z][A-Z0-9_]+):/.exec(line);
-    if (!m) break;
-    keys.add(m[1]);
-  }
+  const collect = (from: number, indent: string) => {
+    for (const line of lines.slice(from + 1)) {
+      if (!line.startsWith(indent)) break;
+      const entry = line.slice(indent.length);
+      if (entry.startsWith('#')) continue;
+      const shared = /^<<: \*(\w+)$/.exec(entry);
+      const m = /^([A-Z][A-Z0-9_]+):/.exec(entry);
+      if (shared)
+        collect(
+          lines.findIndex((l) => l.endsWith(`: &${shared[1]}`)),
+          '  ',
+        );
+      else if (m) keys.add(m[1]);
+      else break;
+    }
+  };
+  const start = lines.findIndex((l) => l === '  api:');
+  collect(
+    lines.findIndex((l, i) => i > start && l === '    environment:'),
+    '      ',
+  );
   return keys;
 }
 
@@ -62,16 +82,16 @@ function dockerfileEnvKeys(): Set<string> {
 
 describe('production env forwarding', () => {
   it.each([
-    'docker-compose.yaml',
-    'compose.selfhost.yaml',
-    'compose.coolify.yaml',
-  ])('forwards every env var the API reads through %s', (file) => {
+    ['docker-compose.yaml', storageKeys('R2')],
+    ['compose.selfhost.yaml', [...storageKeys('S3'), ...storageKeys('R2')]],
+    ['compose.coolify.yaml', [...storageKeys('S3'), ...storageKeys('R2')]],
+  ])('forwards every env var the API reads through %s', (file, storage) => {
     const forwarded = new Set([
       ...composeApiKeys(file),
       ...dockerfileEnvKeys(),
     ]);
     expect(forwarded.size).toBeGreaterThan(10);
-    const missing = [...readEnvKeys()]
+    const missing = [...readEnvKeys(), ...storage]
       .filter((key) => !forwarded.has(key) && !(key in IMAGE_DEFAULTS))
       .sort();
     // A variable set in Coolify or in .env only reaches the API container when

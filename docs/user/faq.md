@@ -12,7 +12,7 @@ OpenFibu kostet nichts. Der Quelltext steht unter der MIT-Lizenz, du darfst ihn 
 
 ## Wo liegen meine Daten?
 
-Datenbank und Belege liegen auf dem Rechner, auf dem OpenFibu läuft. Um [Sicherungen](./sichern.md) kümmerst du dich selbst. [Updates](./aktualisieren.md) installierst du mit einem Klick. Was dein Agent liest, geht an den Anbieter deines Agenten. Willst du das nicht, arbeite ohne Agenten. Alles geht auch im Browser.
+Datenbank und Belege liegen auf dem Rechner, auf dem OpenFibu läuft. Belege kannst du auch [woanders ablegen](./belegspeicher.md), zum Beispiel auf einem NAS oder bei Hetzner. Um [Sicherungen](./sichern.md) kümmerst du dich selbst. [Updates](./aktualisieren.md) installierst du mit einem Klick. Was dein Agent liest, geht an den Anbieter deines Agenten. Willst du das nicht, arbeite ohne Agenten. Alles geht auch im Browser.
 
 ## Für wen ist OpenFibu gedacht?
 

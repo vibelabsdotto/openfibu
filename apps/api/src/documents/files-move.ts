@@ -2,8 +2,8 @@ import { sql, type SQL } from 'drizzle-orm';
 import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseService } from '../database/database.service';
 import {
+  checkDocumentStorage,
   isMissingOriginal,
-  probeDocumentStorage,
   putDocumentOriginal,
   readDocumentOriginal,
 } from './document-storage';
@@ -135,7 +135,7 @@ export async function moveFiles(
     frozen_snapshots: { rows: 0, bytes: 0 },
   };
   // A dry run would otherwise promise uploads to a storage nobody can reach.
-  await probeDocumentStorage();
+  await checkDocumentStorage();
   const tenants = await db.execute(sql`select id from tenants order by id`);
   for (const { id } of tenants.rows as { id: string }[])
     await moveTenant(db, id, dryRun, report);

@@ -13,6 +13,7 @@ import { tenantId } from '../common/tenant';
 import { resize } from '../contacts/logo-scale';
 import { LOGO_BOX } from './invoice-pdf';
 import {
+  bucketName,
   putDocumentOriginal,
   readDocumentOriginal,
   validateDocumentStorageConfig,
@@ -26,7 +27,7 @@ const pngSignature = Buffer.from('89504e470d0a1a0a', 'hex');
 type ImageMime = 'image/png' | 'image/jpeg';
 interface LogoReference {
   tenant: string;
-  storage: 'local' | 'r2';
+  storage: 'local' | 'r2' | 's3';
   key: string;
   bucket?: string;
   sha256: string;
@@ -300,13 +301,12 @@ function parseReference(ref: string, tenant: string): LogoReference {
       value.tenant !== tenant ||
       !uuid.test(value.key) ||
       !digest.test(value.sha256) ||
-      !['local', 'r2'].includes(value.storage)
+      !['local', 'r2', 's3'].includes(value.storage)
     )
       throw invalidReference();
     if (
-      value.storage === 'r2' &&
-      (typeof value.bucket !== 'string' ||
-        !/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(value.bucket))
+      value.storage !== 'local' &&
+      (typeof value.bucket !== 'string' || !bucketName.test(value.bucket))
     )
       throw invalidReference();
     return value;
@@ -315,12 +315,9 @@ function parseReference(ref: string, tenant: string): LogoReference {
   }
 }
 async function storagePath(ref: LogoReference): Promise<string> {
-  if (ref.storage === 'r2') {
-    const config = validateDocumentStorageConfig();
-    if (config.mode !== 'r2' || config.bucket !== ref.bucket)
-      throw invalidReference();
-    return `r2://${ref.bucket}/${ref.tenant}/${ref.key}`;
-  }
+  // The reader refuses every bucket but the configured one.
+  if (ref.storage !== 'local')
+    return `${ref.storage}://${ref.bucket}/${ref.tenant}/${ref.key}`;
   // Never accept the upload caller's absolute path. Rebuild from a UUID inside
   // the operator's configured root; realpath rejects escapes, read uses NOFOLLOW.
   const root = await realpath(process.env.UPLOAD_DIR ?? '/data/uploads');
@@ -354,9 +351,9 @@ export async function storeInvoiceLogo(
       key: basename(path),
       sha256: hash(bytes),
     };
-    if (config.mode === 'r2') {
+    if (config.mode !== 'local') {
       ref.bucket = config.bucket;
-      if (path !== `r2://${ref.bucket}/${tenant}/${ref.key}`)
+      if (path !== `${config.mode}://${ref.bucket}/${tenant}/${ref.key}`)
         throw invalidReference();
     } else if (
       path !== resolve(process.env.UPLOAD_DIR ?? '/data/uploads', ref.key)

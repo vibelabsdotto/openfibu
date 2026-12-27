@@ -32,12 +32,16 @@ const OPTIONS = `
 # ERIC_DIR=
 # ELSTER_MANUFACTURER_ID=
 
-# Belege bei Cloudflare R2 statt auf diesem Rechner.
-# DOCUMENT_STORAGE=r2
-# R2_ENDPOINT=
-# R2_BUCKET=
-# R2_ACCESS_KEY_ID=
-# R2_SECRET_ACCESS_KEY=
+# Belege in einem eigenen Ordner statt im Docker-Volume, voller Pfad.
+# DOCUMENTS_DIR=
+
+# Belege in einem S3-Bucket, zum Beispiel bei Hetzner, AWS oder Cloudflare R2.
+# DOCUMENT_STORAGE=s3
+# S3_ENDPOINT=
+# S3_REGION=
+# S3_BUCKET=
+# S3_ACCESS_KEY_ID=
+# S3_SECRET_ACCESS_KEY=
 
 # Links auf Impressum und Datenschutz in der App.
 # IMPRINT_URL=

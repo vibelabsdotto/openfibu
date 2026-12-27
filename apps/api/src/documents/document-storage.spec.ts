@@ -1,5 +1,12 @@
 import { Readable } from 'node:stream';
-import { mkdtemp, readFile, rm, writeFile, symlink } from 'node:fs/promises';
+import {
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+  symlink,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -32,6 +39,119 @@ describe('private document storage', () => {
     process.env = { ...previous };
   });
   afterAll(() => send.mockRestore());
+
+  const s3 = (bucket: string, more: Record<string, string> = {}) =>
+    Object.assign(process.env, {
+      DOCUMENT_STORAGE: 's3',
+      S3_ENDPOINT: 'https://fsn1.your-objectstorage.com',
+      S3_REGION: 'fsn1',
+      S3_BUCKET: bucket,
+      S3_ACCESS_KEY_ID: 'key',
+      S3_SECRET_ACCESS_KEY: 'secret',
+      ...more,
+    });
+  const answer = (httpStatusCode: number, name: string) =>
+    Object.assign(new Error(name), { name, $metadata: { httpStatusCode } });
+
+  it('stores at any S3 provider and still reads what the same bucket got as R2', async () => {
+    s3('smoke-documents');
+    send.mockResolvedValue({} as never);
+    const path = await storage.putDocumentOriginal(Buffer.from('x'), tenant);
+    expect(path).toMatch(new RegExp(`^s3://smoke-documents/${tenant}/`));
+    const { config } = send.mock.contexts[0] as S3Client;
+    expect(await config.region()).toBe('fsn1');
+    expect(await config.endpoint?.()).toMatchObject({
+      hostname: 'fsn1.your-objectstorage.com',
+    });
+    for (const known of [path, ref]) {
+      send.mockResolvedValue({
+        Body: Readable.from([Buffer.from('x')]),
+      } as never);
+      expect(await storage.readDocumentOriginal(known, tenant)).toEqual(
+        Buffer.from('x'),
+      );
+    }
+  });
+  it.each([
+    [{ S3_REGION: '', S3_BUCKET: ' ' }, 'S3_REGION, S3_BUCKET'],
+    [{ S3_ENDPOINT: 'https://host.test/bucket' }, 'S3_BUCKET'],
+    [{ S3_ENDPOINT: 'host.test' }, 'S3_ENDPOINT'],
+    [{ S3_BUCKET: 'Meine Belege' }, 'S3_BUCKET'],
+    [{ DOCUMENT_STORAGE: 'minio' }, 'DOCUMENT_STORAGE'],
+  ])('names the setting to correct in %o', (wrong, named) => {
+    s3('documents', wrong);
+    expect(() => storage.validateDocumentStorageConfig()).toThrow(
+      storage.DocumentStorageError,
+    );
+    expect(() => storage.validateDocumentStorageConfig()).toThrow(named);
+  });
+  it('writes without the condition where the provider refuses it, and remembers', async () => {
+    s3('no-conditions');
+    send.mockRejectedValueOnce(answer(501, 'NotImplemented') as never);
+    send.mockResolvedValue({} as never);
+    await storage.putDocumentOriginal(Buffer.from('x'), tenant);
+    await storage.putDocumentOriginal(Buffer.from('y'), tenant);
+    const inputs = send.mock.calls.map(
+      ([command]) => (command as PutObjectCommand).input,
+    );
+    expect(inputs.map((input) => input.IfNoneMatch)).toEqual([
+      '*',
+      undefined,
+      undefined,
+    ]);
+    expect(inputs[1].Key).toBe(inputs[0].Key);
+  });
+  it('never writes over a file the condition has found', async () => {
+    s3('taken');
+    send.mockRejectedValue(answer(412, 'PreconditionFailed') as never);
+    await expect(
+      storage.putDocumentOriginal(Buffer.from('x'), tenant),
+    ).rejects.toThrow('PreconditionFailed');
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+  it.each([
+    [answer(404, 'NoSuchBucket'), false, 'S3_BUCKET'],
+    [answer(403, 'SignatureDoesNotMatch'), false, 'S3_SECRET_ACCESS_KEY'],
+    [answer(301, 'PermanentRedirect'), false, 'S3_REGION'],
+    [answer(503, 'SlowDown'), true, 'SlowDown'],
+    [
+      Object.assign(new Error('x'), { code: 'ENOTFOUND' }),
+      true,
+      'fsn1.your-objectstorage.com',
+    ],
+  ])(
+    'explains %s before the first document',
+    async (error, temporary, named) => {
+      s3('checked');
+      send.mockRejectedValue(error as never);
+      const problem = await storage.checkDocumentStorage().catch((e) => e);
+      expect(problem).toBeInstanceOf(storage.DocumentStorageError);
+      expect(problem).toMatchObject({
+        temporary,
+        message: expect.stringContaining(named),
+      });
+      expect(problem.message).not.toContain('secret');
+    },
+  );
+  it('checks a folder with a file and leaves nothing behind', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'document-check-'));
+    try {
+      Object.assign(process.env, {
+        DOCUMENT_STORAGE: 'local',
+        UPLOAD_DIR: dir,
+      });
+      await storage.checkDocumentStorage();
+      expect(await readdir(dir)).toEqual([]);
+      await writeFile(join(dir, 'file'), '');
+      process.env.UPLOAD_DIR = join(dir, 'file', 'uploads');
+      await expect(storage.checkDocumentStorage()).rejects.toMatchObject({
+        temporary: false,
+        message: expect.stringContaining('DOCUMENTS_DIR'),
+      });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 
   it('selects R2 and writes unique tenant keys conditionally, then reads and deletes privately', async () => {
     send.mockResolvedValue({} as never);

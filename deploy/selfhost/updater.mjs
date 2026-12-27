@@ -194,7 +194,7 @@ export async function runUpdate({ root, source, from, to, run = docker, now = ()
 
   try {
     if (swapped) {
-      log(await compose(['logs', '--no-color', '--tail', '80', 'db-upgrade', 'api']).catch(String));
+      log(await compose(['logs', '--no-color', '--tail', '80', 'db-upgrade', 'files-check', 'api']).catch(String));
       const id = await web();
       const startedAt = id && id !== oldWeb ? (await run(['inspect', '--format', '{{.State.StartedAt}}', id])).trim() : '';
       if (startedAt && !startedAt.startsWith('0001-')) return finish('failed', 'unhealthy');

@@ -94,7 +94,7 @@ main() {
 
   say "OpenFibu wird geladen und gestartet. Das dauert beim ersten Mal ein paar Minuten."
   $DOCKER compose up -d --wait ||
-    fail "OpenFibu ist nicht gestartet. Den Grund zeigt: cd \"$dir\" && $SHOWN compose logs db-roles db-upgrade api"
+    fail "OpenFibu ist nicht gestartet. Den Grund zeigt: cd \"$dir\" && $SHOWN compose logs db-roles db-upgrade files-check api"
 
   url=$(sed -n 's/^OPENFIBU_URL=//p' .env)
   if [ -n "${SSH_CONNECTION:-}" ] && [ "$url" = http://localhost:3080 ]; then

@@ -93,7 +93,7 @@ Willst du das nicht, trage `OPENFIBU_UPDATER=0` in `.env` ein und starte mit `do
    docker compose up -d --wait
    ```
 
-Scheitert es, bleibt OpenFibu auf diesem Weg aus. Den Grund zeigt `docker compose logs db-roles db-upgrade api`.
+Scheitert es, bleibt OpenFibu auf diesem Weg aus. Den Grund zeigt `docker compose logs db-roles db-upgrade files-check api`.
 
 Welche Version läuft, sieht ein Inhaber auch ohne den Updater ganz unten in der Seitenleiste.
 

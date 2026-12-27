@@ -84,6 +84,7 @@ OpenFibu läuft auf deinem eigenen Rechner oder Server. Du öffnest es im Browse
 
 - [Mit Coolify installieren](./coolify.md) — OpenFibu als Dienst in Coolify anlegen, aktualisieren und sichern.
 - [Domain und HTTPS](./domain-und-https.md) — OpenFibu unter eigener Adresse verschlüsselt erreichbar machen.
+- [Belegspeicher](./belegspeicher.md) — Belege im Docker-Volume, in einem eigenen Ordner oder in einem S3-Bucket ablegen.
 - [E-Mail](./e-mail.md) — Rechnungen und Mahnungen über Amazon SES direkt versenden.
 - [Aktualisieren](./aktualisieren.md) — Eine neue Version mit einem Klick installieren, ohne Daten zu verlieren.
 - [Sichern](./sichern.md) — Datenbank, Belege und Schlüssel sichern und wiederherstellen.
