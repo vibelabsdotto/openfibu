@@ -1,0 +1,100 @@
+# Installs OpenFibu for real when something about the installation changes:
+# the package of this branch, and install.sh on a Linux server without Docker.
+name: Self-hosting
+
+on:
+  pull_request:
+    paths:
+      - deploy/selfhost/**
+      - compose.selfhost.yaml
+      - apps/api/Dockerfile
+      - apps/web/Dockerfile
+      - .github/workflows/selfhost.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: selfhost-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    name: Package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      REPO: ghcr.io/vibelabsdotto
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        run: |
+          docker build -f apps/api/Dockerfile -t "$REPO/openfibu-api:candidate" . &
+          api=$!
+          docker build -f apps/web/Dockerfile -t "$REPO/openfibu-web:candidate" .
+          wait "$api"
+      - name: Install, update and roll back
+        run: sh deploy/selfhost/smoke.sh
+
+  # Uses the images of the latest release, like everyone who runs the script.
+  installer:
+    name: Installer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - *checkout
+      - name: Turn the runner into a new server
+        run: |
+          dpkg-query -W -f '${Package}\n' | grep -E '^(docker|moby|containerd)' | xargs sudo apt-get purge -y
+          sudo rm -rf /usr/libexec/docker /usr/local/lib/docker /var/lib/docker /var/lib/containerd /var/run/docker.sock
+          if command -v docker; then exit 1; fi
+          # May use sudo, but not Docker directly.
+          sudo useradd --create-home --shell /bin/bash person
+          echo 'person ALL=(ALL) NOPASSWD:ALL' | sudo tee /etc/sudoers.d/person
+      - name: Install, and refuse a second folder
+        run: |
+          install() {
+            code=0
+            # shellcheck disable=SC2024
+            sudo -u person -H sh -s -- "$@" < deploy/selfhost/install.sh > out.txt 2>&1 || code=$?
+            cat out.txt
+          }
+          expect() {
+            if [ "$code" != "$1" ] || ! grep -qF "$2" out.txt; then
+              echo "expected exit $1 and: $2" >&2
+              exit 1
+            fi
+          }
+          healthy() { curl -fsS http://localhost:3080/v1/health; }
+
+          # A folder only root can create, given to the person who installs.
+          install /srv/openfibu
+          expect 0 'sudo docker compose run --rm invite'
+          healthy
+          [ "$(stat -c %U /srv/openfibu /srv/openfibu/.env | sort -u)" = person ]
+          before=$(sudo sha256sum /srv/openfibu/.env)
+
+          # The printed command works exactly as printed.
+          invite=$(sed -n 's/^Deinen Zugang legst du so an: //p' out.txt)
+          sudo -u person -H sh -c "$invite owner@example.com Owner" | grep -F '/accept-invitation?code='
+
+          install
+          expect 1 'im Ordner /srv/openfibu.'
+          healthy
+
+          (cd /srv/openfibu && sudo docker compose stop)
+          install
+          expect 1 'im Ordner /srv/openfibu.'
+
+          (cd /srv/openfibu && sudo docker compose down)
+          install
+          expect 1 'in /home/person/openfibu fehlt die Datei .env'
+          sudo test ! -e /home/person/openfibu
+
+          install /srv/openfibu
+          expect 0 'Fertig.'
+          healthy
+          [ "$before" = "$(sudo sha256sum /srv/openfibu/.env)" ]

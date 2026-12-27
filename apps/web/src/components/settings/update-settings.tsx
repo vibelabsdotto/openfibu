@@ -23,7 +23,7 @@ import { useResourceQuery } from "@/lib/resources"
 import { askUpdates, updatesQuery, updateSteps, type Update, type Updates, type UpdateStep } from "@/lib/updates"
 import { useSession, useSignedIn } from "@/lib/use-session"
 
-const GUIDE_URL = "https://github.com/vibelabsdotto/openfibu/blob/main/docs/SELF-HOSTING.md#aktualisieren"
+const GUIDE_URL = "https://openfibu.io/docs/aktualisieren#ohne-den-updater"
 
 const STEP_LABELS: Record<UpdateStep, string> = {
   download: "Neue Version laden",

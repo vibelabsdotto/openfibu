@@ -26,10 +26,12 @@ Das passiert dabei:
 Du kannst das [Skript](https://github.com/vibelabsdotto/openfibu/blob/main/deploy/selfhost/install.sh) vorher lesen. Einen anderen Ordner gibst du am Ende an:
 
 ```sh
-curl -fsSL https://openfibu.io/install.sh | sh -s -- ~/buchhaltung
+curl -fsSL https://openfibu.io/install.sh | sh -s -- /srv/openfibu
 ```
 
-Installiere OpenFibu nur einmal je Rechner. Ein zweiter Ordner greift auf dieselben Daten zu, hat aber andere Passwörter, und dann startet OpenFibu nicht mehr.
+Gehört dir der Ort nicht, zum Beispiel `/srv`, fragt das Skript nach deinem Passwort und legt den Ordner für dich an.
+
+Auf einem Rechner läuft immer nur ein OpenFibu. Gibt es schon eines in einem anderen Ordner, sagt dir das Skript, wo, und ändert nichts. Im selben Ordner kannst du es jederzeit noch einmal ausführen.
 
 ## Unter Windows oder Schritt für Schritt
 
@@ -47,6 +49,8 @@ docker compose run --rm invite
 2. `setup` schreibt die Dateien `.env` und `compose.selfhost.yaml`. Rufst du es noch einmal auf, ergänzt es nur fehlende Werte.
 3. `up` lädt OpenFibu, richtet die Datenbank ein und startet alles.
 4. `invite` fragt nach deiner E-Mail-Adresse und deinem Namen und zeigt dir dann einen Link.
+
+Lief OpenFibu auf diesem Rechner schon in einem anderen Ordner, benutze den weiter. Dieser Weg prüft das nicht für dich. Der neue Ordner hätte andere Passwörter als deine Datenbank, und OpenFibu würde nicht starten.
 
 ## Was im Ordner liegt
 
@@ -114,9 +118,11 @@ Entscheide dich vor dem ersten Beleg, wo Belege liegen sollen. Schaltest du spä
 | --- | --- |
 | „Docker läuft nicht“ | Starte Docker Desktop und führe den Befehl noch einmal aus. |
 | „Die Datei .env fehlt“ oder „no configuration file provided“ | Du bist nicht im Ordner `openfibu`. Wechsle mit `cd` hinein. |
-| `permission denied` bei Docker auf Linux | Setze `sudo` vor den Befehl, zum Beispiel `sudo docker compose ps`. |
+| `permission denied` bei Docker auf Linux | Dein Benutzer darf Docker nicht direkt benutzen. Setze `sudo` vor den Befehl, zum Beispiel `sudo docker compose ps`. |
 | Port 3080 ist belegt | Ändere in `.env` den Wert `OPENFIBU_PORT` und die Zahl in `OPENFIBU_URL`. Danach `docker compose up -d --wait`. |
-| Ein Dienst startet nicht | `docker compose ps -a` zeigt, welcher. Den Grund nennt `docker compose logs db-upgrade api`. |
+| Ein Dienst startet nicht | `docker compose ps -a` zeigt, welcher. Den Grund nennt `docker compose logs db-roles db-upgrade api`. |
+| „OpenFibu ist auf diesem Rechner schon eingerichtet“ | Die Meldung nennt den Ordner. Wechsle dorthin, Updates machst du [in der App](./aktualisieren.md). |
+| „In … fehlt die Datei .env“ oder „Das Passwort in .env passt nicht zur vorhandenen Datenbank“ | Dieser Ordner gehört nicht zu deinen Daten. Wechsle in den Ordner, in dem OpenFibu bisher lag, und gib `docker compose up -d --wait` ein. Gibt es ihn nicht mehr, lege die `.env` aus deiner [Sicherung](./sichern.md) in diesen Ordner. |
 | `invite` meldet, OpenFibu sei schon eingerichtet | Es gibt bereits ein Konto. Melde dich damit an. Weitere Personen [lädst du in der App ein](./benutzer.md). |
 | `invite` kann keinen Link erstellen | OpenFibu läuft noch nicht. Prüfe es mit `docker compose ps`. |
 | Du kommst nach der Anmeldung nicht weiter | Prüfe die Adresse im Browser. Sie muss genau so in `.env` als `OPENFIBU_URL` stehen. |

@@ -86,11 +86,11 @@ export function statusFile(root) {
 /** Writes what a new installation needs. An existing one stays as it is:
  * a newer compose file without a backup would skip the update below. */
 export function install(root, source) {
-  const { created } = setup(root);
+  const { created: first } = setup(root);
   const target = join(root, COMPOSE_FILE);
   const known = existsSync(target);
   if (!known) replaceFile(root, target, readFileSync(join(source, COMPOSE_FILE), 'utf8'));
-  return { created: created || !known };
+  return { first, created: first || !known };
 }
 
 /**
@@ -352,8 +352,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   if (command === 'serve') await serve();
   else if (command === 'request') await request();
   else if (command === 'setup') {
-    const { created } = install('/openfibu', source);
+    const { first, created } = install('/openfibu', source);
     console.log(created ? 'Eingerichtet. Deine Zugangsdaten stehen in der Datei .env.' : 'Schon eingerichtet. Es wurde nichts geändert.');
+    // Without access to Docker this cannot see another installation, so it asks.
+    if (first) console.log('Lief OpenFibu auf diesem Rechner schon in einem anderen Ordner? Dann starte es dort und nicht hier: Dieser Ordner hat neue Passwörter, die nicht zu deinen Daten passen.');
   } else if (command === 'run' && from) {
     const { state } = await runUpdate({ root: process.cwd(), source, from, to: process.env.OPENFIBU_VERSION });
     process.exitCode = state === 'done' ? 0 : 1;
