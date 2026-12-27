@@ -3,6 +3,7 @@ import { openTestSchema } from '../database/pg-schema.testing';
 import { runWithTenant } from '../common/tenant';
 import * as ses from '../common/ses';
 import { ContactsService } from '../contacts/contacts.service';
+import { readDashboardWorklist } from '../dashboard/worklist';
 import { replyToAddress } from '../emails/audited-email';
 import { CompanySetupService } from '../legal-forms/company-setup.service';
 import { LegalFormsService } from '../legal-forms/legal-forms.service';
@@ -99,7 +100,11 @@ describe('hosted sign-up on PostgreSQL', () => {
     const done = await as(a, 'anna@example.test', () =>
       setup.complete({
         profile: { valid_from: '2026-01-01', legal_form: 'gbr' },
-        company: { name: 'Anna & Co GbR', city: 'Leipzig' },
+        company: {
+          name: 'Anna & Co GbR',
+          city: 'Leipzig',
+          tax_number: '231/123/45678',
+        },
         partners: [
           { role: 'general_partner', name: 'Anna' },
           { role: 'general_partner', name: 'Cem' },
@@ -112,6 +117,10 @@ describe('hosted sign-up on PostgreSQL', () => {
         'Cem',
       ]);
       expect((await forms.get()).onboarding_due).toBe(false);
+      // The setup asks for one name; the task list must not wait for a second.
+      expect((await readDashboardWorklist(db)).setup.company_profile).toBe(
+        true,
+      );
       expect(await replyToAddress(db.db)).toBe('anna@example.test');
       expect(
         await code(

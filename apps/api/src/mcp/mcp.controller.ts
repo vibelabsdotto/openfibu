@@ -32,6 +32,7 @@ import {
 import type { AuthContext } from '../auth/auth.types';
 import {
   AuthRateLimiter,
+  PARALLEL_LOOKUPS,
   authRateLimitIpKey,
   authRateLimitKey,
   requestIp,
@@ -172,7 +173,7 @@ export class McpController implements OnModuleDestroy {
     req: HttpRequest,
   ) {
     const ip = authRateLimitIpKey(req);
-    const complete = this.limiter.reserve(`mcp-link:${ip}`, ip);
+    const complete = this.limiter.reserve(`mcp-link:${ip}`, { ipKey: ip });
     const link = readLink(signed, kind, this.secret);
     const auth = link && (await this.users.tokenById(link.tokenId));
     complete(Boolean(auth));
@@ -198,10 +199,10 @@ export class McpController implements OnModuleDestroy {
   }
 
   private async apiToken(req: HttpRequest, bearer: string) {
-    const complete = this.limiter.reserve(
-      authRateLimitKey(req, { bearer }),
-      authRateLimitIpKey(req),
-    );
+    const complete = this.limiter.reserve(authRateLimitKey(req, { bearer }), {
+      ipKey: authRateLimitIpKey(req),
+      parallel: PARALLEL_LOOKUPS,
+    });
     const auth = await this.users.authenticateApiToken(bearer);
     complete(Boolean(auth));
     return auth;

@@ -187,7 +187,7 @@ export async function readDashboardWorklist(
             join contact_type_links l on l.tenant_id = c.tenant_id and l.contact_id = c.id and l.type = 'own'
             join company_details d on d.tenant_id = c.tenant_id and d.contact_id = c.id
             where c.tenant_id = ${tid} and c.entity_type = 'company'
-              and coalesce(d.legal_name, '') <> ''
+              and coalesce(nullif(d.legal_name, ''), c.display_name, '') <> ''
               and (coalesce(d.tax_number, '') <> '' or coalesce(d.tax_id, '') <> '')
               and ${workflowRecordFilter('contact', sql`c.id`)}) as company_profile,
           exists (select 1 from bank_connections where tenant_id = ${tid}

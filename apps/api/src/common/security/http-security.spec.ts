@@ -5,10 +5,10 @@ import supertest from 'supertest';
 import { ConfigService } from '@nestjs/config';
 import { toNodeHandler } from 'better-auth/node';
 import { createAuth } from '../../auth/auth';
-import { AuthRateLimiter } from './auth-rate-limit';
+import { AuthRateLimiter, PARALLEL_LOOKUPS } from './auth-rate-limit';
 import { configureHttpSecurity } from './http-security';
 
-function application() {
+function application(limiter = new AuthRateLimiter()) {
   const app = express();
   const auth = createAuth(
     {} as never,
@@ -22,7 +22,7 @@ function application() {
     app,
     { allowedOrigins: ['https://web.example.test'] },
     toNodeHandler(auth),
-    new AuthRateLimiter(),
+    limiter,
   );
   app.post('/v1/action', (_req, res) => res.json({ ok: true }));
   return app;
@@ -73,6 +73,18 @@ describe('production middleware HTTP boundaries', () => {
     }
     expect(statuses.slice(0, 10)).toEqual(Array(10).fill(400));
     expect(statuses.slice(10)).toEqual(Array(5).fill(429));
+  });
+  it('lets a person sign in again after a sign-out ended their running requests', async () => {
+    const limiter = new AuthRateLimiter();
+    // supertest connects over IPv4 or IPv6 loopback.
+    for (const ip of ['127.0.0.1', '::1', '::ffff:127.0.0.1'])
+      for (let i = 0; i < 60; i++)
+        limiter.reserve(`old session ${ip} ${i % 6}`, {
+          ipKey: `ip:${ip}`,
+          parallel: PARALLEL_LOOKUPS,
+        })(false);
+    const res = await supertest(application(limiter)).get('/api/auth/ok');
+    expect(res.status).toBe(200);
   });
   it('rejects oversized raw auth bodies before Better Auth parses them', async () => {
     const res = await server()

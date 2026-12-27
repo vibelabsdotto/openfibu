@@ -4,7 +4,7 @@ Hier schreibst du eine Rechnung, stellst sie als E-Rechnung aus und schickst sie
 
 ## Bevor du anfängst
 
-- **Firmendaten:** Unter **Einstellungen → Unternehmen** müssen Name, Anschrift und Steuernummer oder USt-IdNr. stehen. Fehlt etwas, zeigt der Editor „Firmenprofil unvollständig“. Siehe [Einrichten](./einrichten.md).
+- **Firmendaten:** Unter **Einstellungen → Unternehmen** müssen Name, Anschrift, Steuernummer oder USt-IdNr., E-Mail-Adresse und Telefon stehen, dazu die IBAN, wenn Kunden überweisen. Fehlt etwas, zeigt der Editor „Firmenprofil unvollständig“. Siehe [Einrichten](./einrichten.md).
 - **E-Mail-Versand:** Zum Senden aus OpenFibu brauchst du einen eingerichteten [E-Mail-Versand](./e-mail.md). Ohne ihn lädst du die Rechnung herunter und verschickst sie selbst.
 
 ## Rechnung schreiben

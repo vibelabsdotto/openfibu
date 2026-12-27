@@ -45,6 +45,7 @@ import {
   type FieldIssue,
   type Invoice,
   type InvoiceContact,
+  sellerProfileGaps,
 } from "@/lib/invoices";
 import {
   currentInvoiceOwner,
@@ -172,7 +173,7 @@ function InvoiceForm({
     ? { ...form, seller_contact_id: sellers[0].id }
     : form;
   const seller = sellers.find((contact) => contact.id === effectiveForm.seller_contact_id);
-  const profileGaps = sellerProfileGaps(seller, sellers.length);
+  const profileGaps = sellerProfileGaps(seller, sellers.length, settings.payment_method);
   // Only a suggestion; without it the editor works as before.
   const lastInvoice = issued.data?.find((row) => row.contact_id === form.contact_id && row.status !== "draft") ?? null;
   const showLastInvoice =
@@ -703,22 +704,4 @@ function copyItem(item: Invoice["items"][number]): ItemForm {
     service_period_end: "",
     tax_exemption_reason: "",
   };
-}
-
-/** Required seller fields (same list the API checks on issuing). */
-function sellerProfileGaps(seller: InvoiceContact | undefined, count: number) {
-  if (!count) return ["Firmenprofil mit Name, Anschrift und Steuernummer"];
-  if (!seller) return [];
-  const details = seller.company_details ?? {};
-  const address =
-    seller.addresses?.find((entry) => entry.kind === "billing") ?? seller.addresses?.[0];
-  const text = (value: unknown) => typeof value === "string" && value.trim() !== "";
-  return [
-    !text(details.legal_name) && !text(seller.display_name) ? "Name" : null,
-    !text(address?.street) ? "Straße" : null,
-    !text(address?.zip) ? "PLZ" : null,
-    !text(address?.city) ? "Ort" : null,
-    !text(address?.country) ? "Land" : null,
-    !text(details.tax_number) && !text(details.tax_id) ? "Steuernummer oder USt-IdNr." : null,
-  ].filter((gap): gap is string => !!gap);
 }
