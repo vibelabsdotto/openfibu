@@ -28,7 +28,8 @@ import {
   currentInvoiceOwner,
   type InvoiceOwner,
 } from "@/lib/invoice-api"
-import { isGermany, todayIso, type Invoice, type InvoiceFormat } from "@/lib/invoices"
+import Link from "@/lib/navigation"
+import { isGermany, sellerDataGaps, todayIso, type Invoice, type InvoiceFormat } from "@/lib/invoices"
 import { useSession } from "@/lib/use-session"
 
 /** Gleiche Adresse wie die Server-Policy (apps/api/src/emails/email-policy.ts). */
@@ -325,8 +326,12 @@ export function InvoiceSendDialog({
       ? "Gib eine Empfängeradresse ein."
       : null)
 
+  // A plain PDF needs less; the server checks what applies to it.
+  const profileGaps = isDraft && format !== "pdf"
+    ? sellerDataGaps(invoice.seller_snapshot ?? {}, invoice.document_settings?.payment_method) : []
   const formatIssue = !isDraft ? null
     : formatIssues[format]
+      ?? (profileGaps.length ? `Im Firmenprofil fehlt: ${profileGaps.join(", ")}.` : null)
       ?? (format === "pdf" && domestic.state === "unknown" && !domesticConfirmed ? "Bestätige den Inlandsfall unter dem Format." : null)
       ?? (format === "pdf" && !consent ? "Bestätige die Zustimmung des Empfängers zur PDF-Rechnung." : null)
 
@@ -541,7 +546,10 @@ export function InvoiceSendDialog({
             {(issue || formatIssue) && (to || cc || bcc || formatIssue) && (
               <Alert role="note">
                 <AlertTitle>Noch nicht bereit</AlertTitle>
-                <AlertDescription>{formatIssue || issue}</AlertDescription>
+                <AlertDescription>
+                  <p>{formatIssue || issue}</p>
+                  {profileGaps.length > 0 && !formatIssues[format] && <Link href="/settings/company" className="underline underline-offset-4">Firmenprofil ergänzen</Link>}
+                </AlertDescription>
               </Alert>
             )}
             {error && (

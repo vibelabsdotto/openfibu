@@ -348,7 +348,7 @@ function Done({ result, form, heading }: { result: Result; form: LegalForm | und
   ]
   const next = [
     { icon: LandmarkIcon, title: "Bank verbinden", text: "Danach holst du alle Umsätze mit einem Klick.", href: "/transactions?tab=connections" },
-    { icon: ReceiptIcon, title: "Rechnung schreiben", text: "Deine Angaben stehen schon drin.", href: "/invoices" },
+    { icon: ReceiptIcon, title: "Rechnung schreiben", text: "Fehlt dafür noch etwas, sagt es dir der Editor.", href: "/invoices" },
     { icon: UploadIcon, title: "Beleg hochladen", text: "Foto oder PDF genügt.", href: "/documents" },
   ]
   return <Frame footer={<Link href="/" className={buttonVariants({ size: "lg", className: "ml-auto" })}>Zur Übersicht</Link>}>

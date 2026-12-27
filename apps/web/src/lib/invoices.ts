@@ -220,17 +220,24 @@ export function sellerProfileGaps(
   if (!seller) return []
   const details = seller.company_details ?? {}
   const address = seller.addresses?.find((entry) => entry.kind === "billing") ?? seller.addresses?.[0]
-  const text = (value: unknown) => typeof value === "string" && value.trim() !== ""
+  return sellerDataGaps({ ...address, ...details, name: details.legal_name || seller.display_name, email: seller.email, phone: seller.phone }, payment)
+}
+/** The same for the seller data a draft has taken over from the profile. */
+export function sellerDataGaps(
+  seller: Record<string, unknown>,
+  payment: DocumentSettings["payment_method"] = "bank_transfer",
+): string[] {
+  const missing = (key: string) => typeof seller[key] !== "string" || !seller[key].trim()
   return [
-    !text(details.legal_name) && !text(seller.display_name) ? "Name" : null,
-    !text(address?.street) ? "Straße" : null,
-    !text(address?.zip) ? "PLZ" : null,
-    !text(address?.city) ? "Ort" : null,
-    !text(address?.country) ? "Land" : null,
-    !text(details.tax_number) && !text(details.tax_id) ? "Steuernummer oder USt-IdNr." : null,
-    !text(seller.email) ? "E-Mail-Adresse" : null,
-    !text(seller.phone) ? "Telefon" : null,
-    payment === "bank_transfer" && !text(details.iban) ? "IBAN für Überweisungen" : null,
+    missing("name") ? "Name" : null,
+    missing("street") ? "Straße" : null,
+    missing("zip") ? "PLZ" : null,
+    missing("city") ? "Ort" : null,
+    missing("country") ? "Land" : null,
+    missing("tax_number") && missing("tax_id") ? "Steuernummer oder USt-IdNr." : null,
+    missing("email") ? "E-Mail-Adresse" : null,
+    missing("phone") ? "Telefon" : null,
+    payment === "bank_transfer" && missing("iban") ? "IBAN für Überweisungen" : null,
   ].filter((gap): gap is string => !!gap)
 }
 export const statusLabels: Record<InvoiceStatus, string> = {

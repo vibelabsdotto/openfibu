@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { createHash } from "node:crypto"
-import { changeTaxRegime, draftForm, draftPayload, duePreview, InvoiceFieldError, matchesDraft, previewTotals, sellerProfileGaps, type DraftPayload, type Invoice, type InvoiceContact } from "@/lib/invoices"
+import { changeTaxRegime, draftForm, draftPayload, duePreview, InvoiceFieldError, matchesDraft, previewTotals, sellerDataGaps, sellerProfileGaps, type DraftPayload, type Invoice, type InvoiceContact } from "@/lib/invoices"
 import { invoiceCountries } from "@/lib/invoice-countries"
 import { downloadInvoiceAttachment, invoiceAttachmentIssue, InvoiceAttachmentUploadError, listInvoiceAttachments, MAX_INVOICE_ATTACHMENT_BYTES, readAttempt, readConfirmedDraft, readInvoiceAttachment, uploadInvoiceAttachment, type InvoiceAttachment } from "@/lib/invoice-api"
 
@@ -42,6 +42,12 @@ describe("company profile before the first invoice", () => {
       ...seller, email: "info@example.com", phone: "0351 123456",
       company_details: { ...seller.company_details, iban: "DE89370400440532013000" },
     }, 1)).toEqual([])
+  })
+  it("finds the same gaps in the seller data of a draft", () => {
+    const snapshot = { name: "Musterfirma", street: "Musterweg 1", zip: "01067", city: "Dresden", country: "DE", tax_id: "DE123456789", email: "", phone: "0351 123456", iban: "" }
+    expect(sellerDataGaps(snapshot)).toEqual(["E-Mail-Adresse", "IBAN für Überweisungen"])
+    expect(sellerDataGaps({ ...snapshot, email: "info@example.com" }, "cash")).toEqual([])
+    expect(sellerDataGaps({})).toHaveLength(9)
   })
 })
 

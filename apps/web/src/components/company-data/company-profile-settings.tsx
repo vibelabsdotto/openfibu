@@ -270,7 +270,7 @@ function ProfileFields({ session, onSaved }: { session: EditorSession; onSaved: 
             <FieldSeparator />
             <FieldSet disabled={locked}>
               <FieldLegend>Konto auf Rechnungen</FieldLegend>
-              <FieldDescription>Steht auf jeder Rechnung als Zahlungsziel.</FieldDescription>
+              <FieldDescription>Steht auf jeder Rechnung. Hierhin überweisen deine Kunden.</FieldDescription>
               <FieldGroup className="grid gap-5 @xl:grid-cols-2">
                 {accounts.length > 0 && <div className="min-w-0 @xl:col-span-2">
                   <EditorSelect label="Aus Bankkonto übernehmen" value={account?.id ?? "manual"} disabled={locked}
