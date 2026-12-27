@@ -11,7 +11,7 @@ Hier bringst du OpenFibu auf einen Server, den du mit [Coolify](https://coolify.
 
 1. Öffne in Coolify ein Projekt oder lege eines an.
 2. Wähle **+ New** und dann **Docker Compose Empty**.
-3. Öffne [compose.coolify.yaml](https://github.com/vibelabsdotto/openfibu/blob/main/compose.coolify.yaml), kopiere den ganzen Inhalt in das Feld und klicke auf **Save**.
+3. Öffne [compose.coolify.yaml](https://github.com/vibelabsdotto/openfibu/blob/release/compose.coolify.yaml), kopiere den ganzen Inhalt in das Feld und klicke auf **Save**.
 4. Öffne bei `web` die Einstellung **Domains** und trage deine Adresse mit `https://` ein, zum Beispiel `https://buch.example.de:3000`. Steht dort schon eine Adresse von Coolify, ersetze sie. Die `:3000` am Ende sagt Coolify nur, wo OpenFibu im Container lauscht. Im Browser lässt du sie weg.
 5. Klicke auf **Deploy**. Beim ersten Mal dauert das ein paar Minuten.
 
@@ -73,7 +73,7 @@ Selten braucht eine neue Version auch eine neue `compose.coolify.yaml`. Das steh
 
 ## Update per Klick einschalten
 
-Damit OpenFibu ein Update auslösen kann, braucht es von Coolify eine Adresse und einen Schlüssel. Hast du OpenFibu vor Version 0.1.3 angelegt, ersetze zuerst über **Edit Compose File** den Inhalt durch die heutige [compose.coolify.yaml](https://github.com/vibelabsdotto/openfibu/blob/main/compose.coolify.yaml).
+Damit OpenFibu ein Update auslösen kann, braucht es von Coolify eine Adresse und einen Schlüssel. Hast du OpenFibu vor Version 0.1.3 angelegt, ersetze zuerst über **Edit Compose File** den Inhalt durch die heutige [compose.coolify.yaml](https://github.com/vibelabsdotto/openfibu/blob/release/compose.coolify.yaml).
 
 1. Öffne beim Dienst **Webhooks** und kopiere die **Deploy webhook URL**. Steht dort, dass der Zugriff über die API aus ist, schalte ihn mit **Enable API access** ein.
 2. Öffne in Coolify **Keys & Tokens → API Tokens** und lege mit **New API token** einen Schlüssel an. Er braucht nur **Read** und **Deploy**. Wähle bei **Resources** nur deinen Dienst aus.
