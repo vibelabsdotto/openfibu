@@ -67,6 +67,8 @@ Den Speicherplatz gibt PostgreSQL erst nach `VACUUM FULL` an das Betriebssystem 
 
 ## Betrieb mit Coolify
 
+Für eine neue Installation nimm [`compose.coolify.yaml`](../compose.coolify.yaml) mit dem [Handbuch](../docs/user/coolify.md). Sie bringt Datenbank und Web-App mit und braucht nichts von dem, was hier folgt. Dieser Abschnitt gilt für `docker-compose.yaml` mit eigener Datenbank und einem Build aus Git.
+
 Die API-Ressource verwendet den Git-Build-Pack `dockercompose`, `/docker-compose.yaml` und **Raw Compose**. Web und Datenbank sind eigene Ressourcen. Raw Compose ist notwendig, weil Coolify im normalen Compose-Modus seine vollständige `.env` in jeden Dienst einbindet. Das würde die getrennte Credential-Zuweisung aufheben.
 
 Nur nicht geheime Docker-/Routingwerte als Build- und Runtime-Variablen markieren. Verbindungs- und Auth-/Storage-Secrets bleiben runtime-only. Keine `env_file`-Einträge ergänzen und keine Owner-Variablen im HTTP-Environment. Compose verwendet gewöhnliche Interpolation, keine `${SECRET:?…}`-Prüfung, da Coolify beim Build noch keine Runtime-Secrets bereitstellt. Die Programme prüfen Pflichtwerte vor dem Betrieb.
@@ -87,6 +89,8 @@ Die relativen Dateiangaben verweisen im Coolify-Helper auf dessen vorbereitete C
 
 Nach dem Deployment das tatsächliche Commit, beide Container, den erfolgreichen Job-Exitcode und `/health` prüfen. Den kompletten Migrationsledger und die Runtime-Rolle gegen den ausgelieferten Stand lesen. Ein erneutes Deployment muss den Job erneut ausführen, ohne Finanzdaten umzuschreiben oder Seeds zu verdoppeln.
 
+`db-upgrade` nennt den Grund nach `database_upgrade_failed:`, zum Beispiel die abgelehnte Anmeldung oder den Namen der Migration, dazu nur den Fehlercode. Texte des Datenbanktreibers gibt der Job nie aus, sie können Zugangsdaten oder Buchungen enthalten.
+
 Wenn eine Migration scheitert, wird ihre SQL-Datei samt Ledger-Eintrag zurückgerollt. Zuvor erfolgreich angewendete Dateien bleiben angewendet. Nicht manuell Einträge ergänzen, Schutzprüfungen entfernen oder das alte Image als automatischen Rollback starten. Das alte Image kann wegen seines abweichenden Migrationsstands nicht mehr startfähig sein.
 
 `0050_tax_case_model.sql` ist ein ausdrücklich bestandsbeschränkter Übergang. Automatische Ausführung macht daraus keine bestandserhaltende Übernahme. Ein Reset bleibt ein separater, ausdrücklich genehmigter Operator-Eingriff und gehört nicht in den Startjob. Verlustrisiken vorher benennen und eine geprüfte Sicherung bereithalten.
@@ -100,6 +104,8 @@ git tag v1.2.3
 git push origin v1.2.3
 ```
 
-[`release.yml`](../.github/workflows/release.yml) baut die Images für Intel/AMD und ARM und fährt damit [`smoke.sh`](selfhost/smoke.sh): installieren, aktualisieren und ein absichtlich defektes Update zurücknehmen. Erst danach lädt es die Images hoch und legt als Letztes das Release an. Scheitert ein Schritt, sieht keine Installation etwas davon.
+[`release.yml`](../.github/workflows/release.yml) baut die Images für Intel/AMD und ARM und fährt damit [`smoke.sh`](selfhost/smoke.sh): installieren, aktualisieren, ein absichtlich defektes Update zurücknehmen und `compose.coolify.yaml` starten, sichern und wiederherstellen. Erst danach lädt es die Images hoch und legt als Letztes das Release an. Scheitert ein Schritt, sieht keine Installation etwas davon.
+
+Hat sich `compose.coolify.yaml` seit dem letzten Release geändert, schreib das in den Text des Release. Coolify lädt nur neue Images und behält die eingefügte Datei.
 
 Nach dem allerersten Lauf einmalig die drei Pakete `openfibu-api`, `openfibu-web` und `openfibu-updater` in den Paketeinstellungen der Organisation auf öffentlich stellen. GitHub legt sie privat an, und ohne diesen Schritt kann niemand installieren.

@@ -20,10 +20,13 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { formatDate, formatDateTime } from "@/lib/format"
 import { useResourceQuery } from "@/lib/resources"
-import { askUpdates, updatesQuery, updateSteps, type Update, type Updates, type UpdateStep } from "@/lib/updates"
+import { askUpdates, updatesQuery, updateSteps, versionLabel, type Update, type UpdateGuide, type Updates, type UpdateStep } from "@/lib/updates"
 import { useSession, useSignedIn } from "@/lib/use-session"
 
-const GUIDE_URL = "https://openfibu.io/docs/aktualisieren#ohne-den-updater"
+const GUIDES: Record<UpdateGuide, { text: string; url: string }> = {
+  coolify: { text: "Neue Versionen holst du in Coolify.", url: "https://openfibu.io/docs/coolify#aktualisieren" },
+  terminal: { text: "Hier gibt es kein Update per Klick.", url: "https://openfibu.io/docs/aktualisieren#ohne-den-updater" },
+}
 
 const STEP_LABELS: Record<UpdateStep, string> = {
   download: "Neue Version laden",
@@ -117,15 +120,7 @@ function UpdateManagement() {
       </div>
     )
   }
-  if (!status.available) {
-    return (
-      <Alert>
-        <AlertDescription>
-          Hier gibt es kein Update per Klick. <a href={GUIDE_URL} target="_blank" rel="noopener noreferrer">So aktualisierst du selbst</a>
-        </AlertDescription>
-      </Alert>
-    )
-  }
+  if (!status.available) return <WithoutUpdater current={status.current} guide={status.guide} />
   if (running) return <Progress update={status.update!} />
 
   const release = status.update_available ? status.latest : null
@@ -134,7 +129,7 @@ function UpdateManagement() {
       {status.update && <LastUpdate update={status.update} />}
       <Item className="rounded-xl bg-card px-4 ring-1 ring-foreground/10">
         <ItemContent className="min-w-0">
-          <ItemTitle>{release ? `Version ${release.version} ist da` : `Version ${status.current}`}</ItemTitle>
+          <ItemTitle>{release ? `Version ${release.version} ist da` : versionLabel(status.current)}</ItemTitle>
           <ItemDescription className="line-clamp-none">
             {release ? (
               <>
@@ -181,6 +176,21 @@ function UpdateManagement() {
         </AlertDialogContent>
       </AlertDialog>
     </>
+  )
+}
+
+export function WithoutUpdater({ current, guide }: { current: string | null; guide: UpdateGuide | null }) {
+  return (
+    <Item className="rounded-xl bg-card px-4 ring-1 ring-foreground/10">
+      <ItemContent className="min-w-0">
+        <ItemTitle>{versionLabel(current)}</ItemTitle>
+        <ItemDescription className="line-clamp-none">
+          {guide
+            ? <>{GUIDES[guide].text} <a href={GUIDES[guide].url} target="_blank" rel="noopener noreferrer">So geht es</a></>
+            : "Um neue Versionen kümmert sich der Betreiber."}
+        </ItemDescription>
+      </ItemContent>
+    </Item>
   )
 }
 

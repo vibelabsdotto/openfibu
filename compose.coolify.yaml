@@ -1,0 +1,175 @@
+# OpenFibu as a service in Coolify: paste this file into "Docker Compose Empty".
+# Guide: https://openfibu.io/docs/coolify
+#
+# The same installation as compose.selfhost.yaml. Coolify creates the SERVICE_
+# values, serves HTTPS and pulls new images, so the updater, the https service
+# and the tools are missing here. deploy/selfhost/selfhost.test.mjs compares
+# both files. No variable may carry an error text for a missing value: Coolify
+# would take that text for the value.
+x-api-image: &api-image
+  image: ghcr.io/vibelabsdotto/openfibu-api:latest
+
+services:
+  postgres:
+    image: postgres:16-bookworm
+    restart: unless-stopped
+    networks: [database]
+    environment:
+      POSTGRES_DB: openfibu
+      POSTGRES_PASSWORD: ${SERVICE_HEX_64_POSTGRES}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      # Over TCP: the temporary server of the first start only listens on its socket.
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres, -d, openfibu]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 30s
+    stop_grace_period: 30s
+
+  # Creates the two database roles, or sets their passwords again.
+  db-roles:
+    image: postgres:16-bookworm
+    restart: "no"
+    networks: [database]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGUSER: postgres
+      PGDATABASE: openfibu
+      PGPASSWORD: ${SERVICE_HEX_64_POSTGRES}
+      DB_OWNER_PASSWORD: ${SERVICE_HEX_64_OWNER}
+      DB_RUNTIME_PASSWORD: ${SERVICE_HEX_64_RUNTIME}
+    configs: [roles.sql]
+    # The image declares a volume here. Unused, it would stay behind after every start.
+    tmpfs: [/var/lib/postgresql/data]
+    command:
+      - sh
+      - -c
+      - |
+        # PostgreSQL is healthy here, so a refused login means another password.
+        psql --no-psqlrc --quiet --command 'SELECT 1' >/dev/null || {
+          echo 'Das Passwort passt nicht zur vorhandenen Datenbank. Deine Daten sind unverändert. Trage in Coolify unter Environment Variables bei SERVICE_HEX_64_POSTGRES wieder den alten Wert ein.' >&2
+          exit 1
+        }
+        exec psql --no-psqlrc --quiet --set ON_ERROR_STOP=1 --file /roles.sql
+
+  # Migrations, start data and the rights of the runtime role. Runs before
+  # every API start; the API stays off when it fails.
+  db-upgrade:
+    <<: *api-image
+    restart: "no"
+    networks: [database]
+    depends_on:
+      db-roles:
+        condition: service_completed_successfully
+    environment:
+      NODE_ENV: production
+      MIGRATION_DATABASE_URL: postgresql://openfibu_owner:${SERVICE_HEX_64_OWNER}@postgres:5432/openfibu
+      DB_RUNTIME_ROLE: openfibu_runtime
+    command: [node, apps/api/dist/scripts/db-upgrade.js]
+    tmpfs: [/data]
+    healthcheck:
+      disable: true
+
+  api:
+    <<: *api-image
+    restart: unless-stopped
+    networks: [database, default]
+    depends_on:
+      db-upgrade:
+        condition: service_completed_successfully
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "3100"
+      DATABASE_URL: postgresql://openfibu_runtime:${SERVICE_HEX_64_RUNTIME}@postgres:5432/openfibu
+      BETTER_AUTH_SECRET: ${SERVICE_HEX_64_AUTH}
+      BETTER_AUTH_URL: ${SERVICE_URL_WEB}
+      CORS_ORIGIN: ${SERVICE_URL_WEB}
+      WEB_BASE_URL: ${SERVICE_URL_WEB}
+      # Only the web container reaches the API, over the private network.
+      TRUSTED_PROXY_CIDRS: loopback,uniquelocal
+      HOSTED_SIGN_UP: ${HOSTED_SIGN_UP:-false}
+      DOCUMENT_STORAGE: ${DOCUMENT_STORAGE:-local}
+      UPLOAD_DIR: /data/uploads
+      R2_ENDPOINT: ${R2_ENDPOINT:-}
+      R2_BUCKET: ${R2_BUCKET:-}
+      R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}
+      R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
+      SES_ACCESS_KEY_ID: ${SES_ACCESS_KEY_ID:-}
+      SES_SECRET_ACCESS_KEY: ${SES_SECRET_ACCESS_KEY:-}
+      SES_REGION: ${SES_REGION:-}
+      SES_FROM: ${SES_FROM:-}
+      EMAIL_ALLOW_FREE_RECIPIENTS: ${EMAIL_ALLOW_FREE_RECIPIENTS:-false}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      FINTS_PRODUCT_ID: ${FINTS_PRODUCT_ID:-}
+      FINTS_CREDENTIALS_KEY: ${SERVICE_REALBASE64_32_FINTS}
+      ERIC_HOME: ${ERIC_DIR:+/opt/eric}
+      ELSTER_MANUFACTURER_ID: ${ELSTER_MANUFACTURER_ID:-}
+      OPENFIBU_PLATFORM: coolify
+      SOURCE_COMMIT: selfhost
+    volumes:
+      - documents:/data
+      # The folder of the unpacked ERiC library; without ERIC_DIR an empty volume.
+      - ${ERIC_DIR:-eric}:/opt/eric:ro
+    healthcheck:
+      interval: 10s
+      start_period: 60s
+    stop_grace_period: 30s
+
+  web:
+    image: ghcr.io/vibelabsdotto/openfibu-web:latest
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      # Tells Coolify which port gets the address.
+      SERVICE_URL_WEB_3000:
+      API_URL: http://api:3100
+      IMPRINT_URL: ${IMPRINT_URL:-}
+      PRIVACY_URL: ${PRIVACY_URL:-}
+    healthcheck:
+      interval: 10s
+      start_period: 30s
+
+networks:
+  database:
+    internal: true
+
+volumes:
+  postgres-data:
+  documents:
+  eric:
+
+configs:
+  roles.sql:
+    content: |
+      -- The two database roles of docs/SELF-HOSTING.md, see
+      -- apps/api/src/database/runtime-role-contract.md for what each may do.
+      -- Runs before every start: a missing role is created, attributes and
+      -- passwords follow the settings, data stays untouched.
+      \getenv owner_password DB_OWNER_PASSWORD
+      \getenv runtime_password DB_RUNTIME_PASSWORD
+
+      BEGIN;
+
+      SELECT format('CREATE ROLE %I', name)
+      FROM unnest(ARRAY['openfibu_owner', 'openfibu_runtime']) AS name
+      WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = name)
+      \gexec
+
+      ALTER ROLE openfibu_owner LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE
+        NOINHERIT NOREPLICATION NOBYPASSRLS PASSWORD :'owner_password';
+      ALTER ROLE openfibu_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE
+        NOINHERIT NOREPLICATION NOBYPASSRLS PASSWORD :'runtime_password';
+
+      SELECT format('ALTER DATABASE %I OWNER TO openfibu_owner', current_database())
+      \gexec
+
+      COMMIT;

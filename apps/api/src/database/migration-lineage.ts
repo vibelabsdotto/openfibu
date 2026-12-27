@@ -121,31 +121,62 @@ async function assertEmptyApplicationSchema(client: PoolClient): Promise<void> {
   if (objects.rowCount) throw new Error('database_fresh_requires_empty_schema');
 }
 
+/** Names the file. The cause is a driver error and may carry rows. */
+export class MigrationFailed extends Error {
+  constructor(
+    readonly migration: string,
+    cause: unknown,
+  ) {
+    super('database_migration_failed', { cause });
+  }
+}
+
+async function applyMigrations(
+  client: PoolClient,
+  migrationsFolder: string,
+  pending: MigrationFile[],
+): Promise<void> {
+  try {
+    await migrate(drizzle(client), {
+      migrationsFolder,
+      migrationsTable: '__drizzle_migrations',
+      migrationsSchema: 'public',
+    });
+  } catch (error) {
+    // Drizzle does not say which file it was in, only which statement failed.
+    const { query } = error as { query?: unknown };
+    const file =
+      typeof query === 'string' &&
+      pending.find(({ sql }) => sql.includes(query));
+    throw file ? new MigrationFailed(file.name, error) : error;
+  }
+}
+
 /** Caller holds the operator advisory lock. Only Drizzle writes its ledger. */
 export async function migrateDatabase(
   client: PoolClient,
   directory: string,
 ): Promise<void> {
   // Validate all deployed assets before any DDL, including the fresh cutoff.
-  loadMigrationLineages(directory);
+  const [, fresh] = loadMigrationLineages(directory);
   const applied = await readMigrationLedger(client);
+  let pending: MigrationFile[];
   if (applied === null) {
     await assertEmptyApplicationSchema(client);
-    await migrate(drizzle(client), {
-      migrationsFolder: join(directory, '..', 'drizzle-fresh'),
-      migrationsTable: '__drizzle_migrations',
-      migrationsSchema: 'public',
-    });
+    pending = fresh.files;
+    await applyMigrations(
+      client,
+      join(directory, '..', 'drizzle-fresh'),
+      pending,
+    );
   } else {
-    recognizeMigrationLineage(directory, applied, false);
+    pending = recognizeMigrationLineage(directory, applied, false).files.slice(
+      applied.length,
+    );
   }
   // Drizzle skips historical timestamps at/below the baseline cutoff. Both
   // lineages therefore apply the identical future journal suffix officially.
-  await migrate(drizzle(client), {
-    migrationsFolder: directory,
-    migrationsTable: '__drizzle_migrations',
-    migrationsSchema: 'public',
-  });
+  await applyMigrations(client, directory, pending);
   recognizeMigrationLineage(
     directory,
     (await readMigrationLedger(client)) ?? [],

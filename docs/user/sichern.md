@@ -2,6 +2,8 @@
 
 Hier legst du eine vollständige Kopie deiner Buchhaltung an und spielst sie wieder ein. Von selbst sichert OpenFibu nur vor einem [Update](./aktualisieren.md), und dann nur die Datenbank ohne Belege.
 
+Läuft OpenFibu bei dir in Coolify, gelten andere Befehle: [Sichern mit Coolify](./coolify.md#sichern).
+
 ## Was zur Sicherung gehört
 
 Drei Teile, immer vom selben Zeitpunkt:

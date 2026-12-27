@@ -44,6 +44,8 @@ describe('updates of the self-hosted package', () => {
     });
     await new Promise<void>((done) => updater.listen(0, '127.0.0.1', done));
     process.env.UPDATER_URL = `http://127.0.0.1:${(updater.address() as AddressInfo).port}`;
+    process.env.OPENFIBU_VERSION = '1.0.0';
+    delete process.env.OPENFIBU_PLATFORM;
     delete process.env.HOSTED_SIGN_UP;
     execute.mockClear();
   });
@@ -77,16 +79,31 @@ describe('updates of the self-hosted package', () => {
   });
 
   it.each([
-    ['without an updater', { UPDATER_URL: '' }],
+    ['without an updater', { UPDATER_URL: '' }, 'terminal'],
     [
       'with an updater that does not answer',
       { UPDATER_URL: 'http://127.0.0.1:1' },
+      'terminal',
     ],
-    ['on a server with many companies', { HOSTED_SIGN_UP: 'true' }],
-  ])('offers nothing %s', async (_name, change) => {
+    [
+      'in Coolify',
+      { UPDATER_URL: '', OPENFIBU_PLATFORM: 'coolify' },
+      'coolify',
+    ],
+    ['on a server with many companies', { HOSTED_SIGN_UP: 'true' }, null],
+  ])('names version and guide %s', async (_name, change, guide) => {
     Object.assign(process.env, change);
-    await expect(service.status()).resolves.toEqual({ available: false });
+    await expect(service.status()).resolves.toEqual({
+      available: false,
+      current: '1.0.0',
+      guide,
+    });
     await expect(start(owner)).rejects.toMatchObject({ status: 409 });
     expect(asked).toEqual([]);
+  });
+
+  it('admits that an own build belongs to no release', async () => {
+    Object.assign(process.env, { UPDATER_URL: '', OPENFIBU_VERSION: '' });
+    await expect(service.status()).resolves.toMatchObject({ current: null });
   });
 });

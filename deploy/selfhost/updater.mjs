@@ -130,9 +130,15 @@ export async function runUpdate({ root, source, from, to, run = docker, now = ()
 
   writeFileSync(logPath, `OpenFibu ${from} -> ${to}\n`, { mode: 0o600 });
   own(root, logPath);
-  const composePath = join(root, COMPOSE_FILE);
-  const oldFile = readFileSync(composePath, 'utf8');
   let saved = null;
+  const composePath = join(root, COMPOSE_FILE);
+  if (!existsSync(composePath)) {
+    const text = `Hier fehlt die Datei ${COMPOSE_FILE}, es wurde nichts geändert. Ein Update geht nur im Ordner, in dem OpenFibu installiert ist. Mit Coolify geht es so: https://openfibu.io/docs/coolify`;
+    console.error(text);
+    log(text);
+    return finish('rolled_back', 'folder');
+  }
+  const oldFile = readFileSync(composePath, 'utf8');
   let swapped = false;
   let reason = 'download';
   let oldWeb = '';
@@ -308,6 +314,9 @@ export function listen(updater, port = PORT) {
 }
 
 async function serve() {
+  // The first process of a container ignores SIGTERM unless it handles it. An
+  // update runs in a container of its own, so there is nothing to wait for.
+  process.once('SIGTERM', () => process.exit(0));
   const updater = createUpdater({ root: '/openfibu', current: process.env.OPENFIBU_VERSION });
   await listen(updater);
   const look = () => updater.check().catch((error) => console.error(error.message));

@@ -14,8 +14,9 @@ export type Update = {
   started_at: string
   finished_at?: string
 }
+export type UpdateGuide = "coolify" | "terminal"
 export type Updates =
-  | { available: false }
+  | { available: false; current: string | null; guide: UpdateGuide | null }
   | {
       available: true
       current: string
@@ -47,9 +48,18 @@ export const updatesQuery = (owner: SessionOwner): ResourceQuery<Updates> => ({
   staleTime: fixedCatalogue,
 })
 
-/** Whether the signed-in owner can install a new release right now. */
-export function useUpdateAvailable(): boolean {
+/** An image built without a release has no number. */
+export const versionLabel = (current: string | null) => (current ? `Version ${current}` : "Selbst gebaute Version")
+
+/** Only owners may ask; for everyone else this stays empty. */
+export function useUpdates() {
   const isOwner = useSession().data?.user.role === "owner"
   const { data } = useResourceQuery(updatesQuery(useSignedIn()), String, { enabled: isOwner })
-  return data?.available === true && data.update_available
+  return { isOwner, updates: data }
+}
+
+/** Whether the signed-in owner can install a new release right now. */
+export function useUpdateAvailable(): boolean {
+  const { updates } = useUpdates()
+  return updates?.available === true && updates.update_available
 }

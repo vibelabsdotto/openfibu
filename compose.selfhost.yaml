@@ -46,6 +46,8 @@ services:
       DB_OWNER_PASSWORD: "${DB_OWNER_PASSWORD:?Die Datei .env fehlt oder ist unvollständig, siehe docs/SELF-HOSTING.md}"
       DB_RUNTIME_PASSWORD: "${DB_RUNTIME_PASSWORD:?Die Datei .env fehlt oder ist unvollständig, siehe docs/SELF-HOSTING.md}"
     configs: [roles.sql]
+    # The image declares a volume here. Unused, it would stay behind after every start.
+    tmpfs: [/var/lib/postgresql/data]
     command:
       - sh
       - -c
@@ -71,6 +73,7 @@ services:
       MIGRATION_DATABASE_URL: postgresql://openfibu_owner:${DB_OWNER_PASSWORD}@postgres:5432/openfibu
       DB_RUNTIME_ROLE: openfibu_runtime
     command: [node, apps/api/dist/scripts/db-upgrade.js]
+    tmpfs: [/data]
     healthcheck:
       disable: true
 
@@ -168,7 +171,6 @@ services:
       DATABASE_URL: postgresql://openfibu_runtime:${DB_RUNTIME_PASSWORD}@postgres:5432/openfibu
       BETTER_AUTH_URL: ${OPENFIBU_URL:-http://localhost:3080}
     entrypoint: [node, apps/api/dist/src/auth/first-owner.cli.js]
-    command: []
     healthcheck:
       disable: true
 
@@ -193,7 +195,6 @@ services:
     volumes:
       - documents:/data
     entrypoint: [node, apps/api/dist/scripts/files-move.js]
-    command: []
     healthcheck:
       disable: true
 
@@ -228,7 +229,7 @@ configs:
       -- The two database roles of docs/SELF-HOSTING.md, see
       -- apps/api/src/database/runtime-role-contract.md for what each may do.
       -- Runs before every start: a missing role is created, attributes and
-      -- passwords follow .env, data stays untouched.
+      -- passwords follow the settings, data stays untouched.
       \getenv owner_password DB_OWNER_PASSWORD
       \getenv runtime_password DB_RUNTIME_PASSWORD
 
