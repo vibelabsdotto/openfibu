@@ -20,6 +20,7 @@ import {
   SettingsIcon,
   UsersIcon,
 } from "lucide-react"
+import { InstalledVersion } from "@/components/installed-version"
 import { LegalLinks } from "@/components/legal-links"
 import { NavUser } from "@/components/nav-user"
 import { OpenFibuLogo } from "@/components/openfibu-logo"
@@ -210,6 +211,7 @@ export function AppSidebar({ user, ...props }: React.ComponentProps<typeof Sideb
           </SidebarMenu>
           <NavUser user={user} />
           <LegalLinks newTab className="justify-start px-2 pb-1 group-data-[collapsible=icon]:hidden" />
+          <InstalledVersion onNavigate={() => setOpenMobile(false)} />
         </SidebarFooter>
         <SidebarRail />
       </Sidebar>

@@ -95,7 +95,7 @@ Willst du das nicht, trage `OPENFIBU_UPDATER=0` in `.env` ein und starte mit `do
 
 Scheitert es, bleibt OpenFibu auf diesem Weg aus. Den Grund zeigt `docker compose logs db-roles db-upgrade api`.
 
-Welche Version läuft, steht auch ohne den Updater unter **Einstellungen → Updates**.
+Welche Version läuft, sieht ein Inhaber auch ohne den Updater ganz unten in der Seitenleiste.
 
 Hast du `compose.selfhost.yaml` selbst geändert, ersetzt ein Update per Klick deine Änderungen. Wie du sie in eine eigene Datei legst, steht unter [Selbst hosten](https://github.com/vibelabsdotto/openfibu/blob/main/docs/SELF-HOSTING.md#aktualisieren). Dort steht auch, wie du OpenFibu aus dem Quelltext baust.
 

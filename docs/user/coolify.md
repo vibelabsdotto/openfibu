@@ -43,7 +43,7 @@ Werte, die mit `SERVICE_` beginnen, hat Coolify erzeugt. Ändere sie nicht. Mit 
 
 ## Aktualisieren
 
-Welche Version läuft, steht in OpenFibu unter **Einstellungen → Updates**. Was neu ist, liest du bei den [Releases](https://github.com/vibelabsdotto/openfibu/releases).
+Welche Version läuft, steht in OpenFibu ganz unten in der Seitenleiste. Was neu ist, liest du bei den [Releases](https://github.com/vibelabsdotto/openfibu/releases).
 
 1. Mach zuerst eine [Sicherung](#sichern). Anders als beim Update per Klick legt Coolify keine an und kehrt nicht von selbst zur alten Version zurück.
 2. Öffne beim Dienst das Menü neben **Restart** und wähle **Pull latest and restart**. Je nach Ansicht heißt es auch **Restart (pull latest)**.

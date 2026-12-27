@@ -20,7 +20,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { formatDate, formatDateTime } from "@/lib/format"
 import { useResourceQuery } from "@/lib/resources"
-import { askUpdates, updatesQuery, updateSteps, type Update, type UpdateGuide, type Updates, type UpdateStep } from "@/lib/updates"
+import { askUpdates, updatesQuery, updateSteps, versionLabel, type Update, type UpdateGuide, type Updates, type UpdateStep } from "@/lib/updates"
 import { useSession, useSignedIn } from "@/lib/use-session"
 
 const GUIDES: Record<UpdateGuide, { text: string; url: string }> = {
@@ -120,7 +120,7 @@ function UpdateManagement() {
       </div>
     )
   }
-  if (!status.available) return <InstalledVersion current={status.current} guide={status.guide} />
+  if (!status.available) return <WithoutUpdater current={status.current} guide={status.guide} />
   if (running) return <Progress update={status.update!} />
 
   const release = status.update_available ? status.latest : null
@@ -129,7 +129,7 @@ function UpdateManagement() {
       {status.update && <LastUpdate update={status.update} />}
       <Item className="rounded-xl bg-card px-4 ring-1 ring-foreground/10">
         <ItemContent className="min-w-0">
-          <ItemTitle>{release ? `Version ${release.version} ist da` : `Version ${status.current}`}</ItemTitle>
+          <ItemTitle>{release ? `Version ${release.version} ist da` : versionLabel(status.current)}</ItemTitle>
           <ItemDescription className="line-clamp-none">
             {release ? (
               <>
@@ -179,11 +179,11 @@ function UpdateManagement() {
   )
 }
 
-export function InstalledVersion({ current, guide }: { current: string | null; guide: UpdateGuide | null }) {
+export function WithoutUpdater({ current, guide }: { current: string | null; guide: UpdateGuide | null }) {
   return (
     <Item className="rounded-xl bg-card px-4 ring-1 ring-foreground/10">
       <ItemContent className="min-w-0">
-        <ItemTitle>{current ? `Version ${current}` : "Selbst gebaute Version"}</ItemTitle>
+        <ItemTitle>{versionLabel(current)}</ItemTitle>
         <ItemDescription className="line-clamp-none">
           {guide
             ? <>{GUIDES[guide].text} <a href={GUIDES[guide].url} target="_blank" rel="noopener noreferrer">So geht es</a></>
