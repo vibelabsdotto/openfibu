@@ -63,6 +63,18 @@ describe('updates of the self-hosted package', () => {
     expect(execute).toHaveBeenCalledTimes(1);
   });
 
+  it('says where the installation runs, because the log lies elsewhere', async () => {
+    await expect(service.status()).resolves.toMatchObject({
+      available: true,
+      guide: 'terminal',
+    });
+    process.env.OPENFIBU_PLATFORM = 'coolify';
+    await expect(service.status()).resolves.toMatchObject({
+      available: true,
+      guide: 'coolify',
+    });
+  });
+
   it('never starts or searches with an API token', async () => {
     await expect(start(token)).rejects.toMatchObject({ status: 403 });
     expect(() => service.check(token)).toThrow();
@@ -100,6 +112,15 @@ describe('updates of the self-hosted package', () => {
     });
     await expect(start(owner)).rejects.toMatchObject({ status: 409 });
     expect(asked).toEqual([]);
+  });
+
+  it('offers nothing when the updater reaches no installation', async () => {
+    reply = { code: 200, body: { available: false } };
+    await expect(service.status()).resolves.toEqual({
+      available: false,
+      current: '1.0.0',
+      guide: 'terminal',
+    });
   });
 
   it('admits that an own build belongs to no release', async () => {

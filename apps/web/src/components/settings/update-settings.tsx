@@ -38,7 +38,7 @@ const STEP_LABELS: Record<UpdateStep, string> = {
 const REFUSALS: Record<string, string> = {
   update_running: "Es läuft schon ein Update. Lade die Seite neu.",
   update_changed: "Inzwischen gibt es eine andere Version. Suche noch einmal nach Updates.",
-  updates_unavailable: "Der Updater antwortet nicht. Prüfe mit „docker compose ps“, ob er läuft.",
+  updates_unavailable: "Der Updater antwortet nicht. Prüfe auf dem Server, ob der Dienst „updater“ läuft.",
   updater_failed: "GitHub ist gerade nicht erreichbar. Versuche es später noch einmal.",
 }
 const refusal = (error: unknown) =>
@@ -126,7 +126,7 @@ function UpdateManagement() {
   const release = status.update_available ? status.latest : null
   return (
     <>
-      {status.update && <LastUpdate update={status.update} />}
+      {status.update && <LastUpdate update={status.update} guide={status.guide} />}
       <Item className="rounded-xl bg-card px-4 ring-1 ring-foreground/10">
         <ItemContent className="min-w-0">
           <ItemTitle>{release ? `Version ${release.version} ist da` : versionLabel(status.current)}</ItemTitle>
@@ -157,7 +157,8 @@ function UpdateManagement() {
           <AlertDialogHeader>
             <AlertDialogTitle>Auf Version {release?.version} aktualisieren?</AlertDialogTitle>
             <AlertDialogDescription>
-              OpenFibu ist für alle ein paar Minuten nicht erreichbar. Speichere vorher, was offen ist. Die Datenbank wird gesichert, und wenn die neue Version nicht startet, kommt die jetzige zurück.
+              OpenFibu ist für alle ein paar Minuten nicht erreichbar. Speichere vorher, was offen ist. Die Datenbank
+              wird gesichert, und wenn die neue Version nicht startet, kommt die jetzige zurück.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -220,7 +221,7 @@ function Progress({ update }: { update: Update }) {
   )
 }
 
-function LastUpdate({ update }: { update: Update }) {
+function LastUpdate({ update, guide }: { update: Update; guide: UpdateGuide }) {
   if (update.state === "done") {
     return (
       <Alert>
@@ -229,7 +230,13 @@ function LastUpdate({ update }: { update: Update }) {
       </Alert>
     )
   }
-  const log = <>Den Grund findest du auf dem Server im Ordner von OpenFibu in <code>.update/update.log</code>.</>
+  const log = update.reason === "pinned"
+    ? <>In deiner Compose-Datei steht eine feste Version. Trage dort wieder <code>latest</code> ein und starte OpenFibu neu.</>
+    : update.reason === "settings"
+      ? <>In deiner Compose-Datei stehen andere Werte, als gerade benutzt werden. Starte OpenFibu einmal neu und versuche es dann noch einmal.</>
+      : guide === "coolify"
+        ? <>Den Grund zeigt in Coolify das Terminal des Containers <code>updater</code> mit <code>cat /openfibu/.update/update.log</code>.</>
+        : <>Den Grund findest du auf dem Server im Ordner von OpenFibu in <code>.update/update.log</code>.</>
   return (
     <Alert variant="destructive">
       <AlertTitle>Das Update auf {update.to} hat nicht geklappt</AlertTitle>
@@ -241,7 +248,9 @@ function LastUpdate({ update }: { update: Update }) {
               ? <>Es wurde unterbrochen, zum Beispiel durch einen Neustart des Servers. {log}</>
               : <>
                   {update.reason === "restore" ? "Auch die vorherige Version ließ sich nicht von selbst wiederherstellen. " : "Die neue Version läuft, meldet aber nicht überall Bereitschaft. "}
-                  {update.backup && <>Die Sicherung liegt in <code>{update.backup}</code>. </>}{log}
+                  {update.backup && <>Die Sicherung liegt {guide === "coolify"
+                    ? <>im Container <code>updater</code> in <code>/openfibu/{update.backup}</code></>
+                    : <>in <code>{update.backup}</code></>}. </>}{log}
                 </>}
         </p>
       </AlertDescription>

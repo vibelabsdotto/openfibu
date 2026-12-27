@@ -2,10 +2,13 @@
 
 Für eine neue eigene Installation nimm das [Selbsthost-Paket](../docs/SELF-HOSTING.md). Diese Seite beschreibt `docker-compose.yaml` für Umgebungen, in denen Datenbank, Netzwerk und Proxy schon laufen.
 
-`docker-compose.yaml` startet zwei Dienste aus demselben API-Quellstand:
+`docker-compose.yaml` startet die Images des neuesten Release:
 
+- `db-backup` sichert die Datenbank in das Volume `backups`, bevor sie jemand ändert. Die zehn neuesten Kopien bleiben.
 - `db-upgrade` führt `node apps/api/dist/scripts/db-upgrade.js` aus und beendet sich. Nur dieser Dienst bekommt `MIGRATION_DATABASE_URL` und `DB_RUNTIME_ROLE`.
 - `api` startet erst nach einem erfolgreichen Job. Sie bekommt ausschließlich den eingeschränkten Zugang in `DATABASE_URL`. Ihr Produktionsstart prüft weiterhin Schema, Migrationsstand und effektive Rechte.
+- `web` startet, sobald die API bereit ist.
+- `updater` installiert ein neues Release, siehe [Update per Klick](#update-per-klick). Nur er hat Zugriff auf Docker.
 
 PostgreSQL, das private Docker-Netz und das Upload-Volume bleiben extern. Der Compose-Stack erstellt keine Datenbank und löscht keine vorhandenen Daten. Erstinstallation und Updates verwenden dieselbe nummerierte Migrationskette. Ein Advisory Lock serialisiert Migrationen, Kataloginitialisierung, Rechtevergabe und Rücklesung. Bei einem Fehler bleibt die API aus. Kein automatischer Reset oder Rücksprung auf ein altes Image.
 
@@ -17,11 +20,11 @@ Die geschützte Deployment-Konfiguration benötigt:
 
 - Operator: `MIGRATION_DATABASE_URL`, `DB_RUNTIME_ROLE`.
 - HTTP: `DATABASE_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `CORS_ORIGIN`, `WEB_BASE_URL` und die tatsächlich benötigten Storage-/Mail-/OAuth-Werte aus dem API-Environment.
-- Docker: `MIGRATION_NETWORK_MODE`, `APP_DOCKER_NETWORK`, `APP_DATA_VOLUME`, `APP_ROUTE_NAME`, `API_DOMAIN`.
+- Docker: `MIGRATION_NETWORK_MODE`, `APP_DOCKER_NETWORK`, `APP_DATA_VOLUME`, `APP_ROUTE_NAME`, `API_DOMAIN`, `WEB_DOMAIN`.
 
 `MIGRATION_NETWORK_MODE` bestimmt das Netzwerk ausschließlich des Operator-Jobs. `MIGRATION_NETWORK_MODE=container:<db-container>` setzen; ohne Einstellung gilt der in `docker-compose.yaml` hinterlegte Container. Der Job erreicht PostgreSQL weiterhin über `127.0.0.1`. Externe Datenbanken benötigen einen erreichbaren, geschützten Owner-Zugang mit passenden TLS-Einstellungen. Der HTTP-Dienst erhält diese Einstellung nicht.
 
-`APP_DATA_VOLUME` benennt das vorhandene Docker-Volume, `APP_DOCKER_NETWORK` das vorhandene Netzwerk. Der interne API-Alias ist `vibeaccounting-api`; die separat betriebene Web-App verwendet `http://vibeaccounting-api:3100`. `API_DOMAIN` ist nur der API-Hostname, ohne Schema oder Pfad. Traefik benötigt die EntryPoints `http`/`https` und den Resolver `letsencrypt`.
+`APP_DATA_VOLUME` benennt das vorhandene Docker-Volume, `APP_DOCKER_NETWORK` das vorhandene Netzwerk. Der interne API-Alias ist `vibeaccounting-api`; die Web-App verwendet `http://vibeaccounting-api:3100`. `API_DOMAIN` und `WEB_DOMAIN` sind nur die Hostnamen, ohne Schema oder Pfad. Traefik benötigt die EntryPoints `http`/`https` und den Resolver `letsencrypt`.
 
 ## E-Bilanz einrichten
 
@@ -43,7 +46,7 @@ Nach Aktualisierung des Checkouts und einem geprüften Backup nach eigenem Siche
 ACCOUNTING_DEPLOY_ENV=/geschuetzter/pfad/production.env sh deploy/update-api.sh
 ```
 
-Die Env-Datei nur für den Betreiber lesbar halten. Optional setzt `ACCOUNTING_COMPOSE_PROJECT` einen installationsspezifischen Projektnamen. Das Script baut vor der Unterbrechung, stoppt die alte API, prüft den Stopp und erzeugt den Migrationsjob bei jedem Update neu. `--no-build --pull never` bindet den Start an die zuvor gebauten Images. Der Start wartet auf die API-Bereitschaft. Ein bloßes `docker compose up` ersetzt diesen Upgrade-Ablauf nicht, da es die alte API nicht zwingend vor der Migration stoppt.
+Die Env-Datei nur für den Betreiber lesbar halten. Optional setzt `ACCOUNTING_COMPOSE_PROJECT` einen installationsspezifischen Projektnamen. Das Script lädt das neueste Release vor der Unterbrechung, stoppt die alte API, prüft den Stopp und erzeugt den Migrationsjob bei jedem Update neu. `--pull never` bindet den Start an die zuvor geladenen Images. Der Start wartet auf die API-Bereitschaft. Ein bloßes `docker compose up` ersetzt diesen Upgrade-Ablauf nicht, da es die alte API nicht zwingend vor der Migration stoppt.
 
 ## Dateien aus der Datenbank umziehen
 
@@ -67,19 +70,37 @@ Den Speicherplatz gibt PostgreSQL erst nach `VACUUM FULL` an das Betriebssystem 
 
 ## Betrieb mit Coolify
 
-Für eine neue Installation nimm [`compose.coolify.yaml`](../compose.coolify.yaml) mit dem [Handbuch](../docs/user/coolify.md). Sie bringt Datenbank und Web-App mit und braucht nichts von dem, was hier folgt. Dieser Abschnitt gilt für `docker-compose.yaml` mit eigener Datenbank und einem Build aus Git.
+Für eine neue Installation nimm [`compose.coolify.yaml`](../compose.coolify.yaml) mit dem [Handbuch](../docs/user/coolify.md). Sie bringt Datenbank und Web-App mit und braucht nichts von dem, was hier folgt. Dieser Abschnitt gilt für `docker-compose.yaml` mit eigener Datenbank.
 
-Die API-Ressource verwendet den Git-Build-Pack `dockercompose`, `/docker-compose.yaml` und **Raw Compose**. Web und Datenbank sind eigene Ressourcen. Raw Compose ist notwendig, weil Coolify im normalen Compose-Modus seine vollständige `.env` in jeden Dienst einbindet. Das würde die getrennte Credential-Zuweisung aufheben.
+Die Ressource verwendet den Git-Build-Pack `dockercompose`, `/docker-compose.yaml` und **Raw Compose**. Sie enthält API und Web, die Datenbank ist eine eigene Ressource. `IMPRINT_URL` und `PRIVACY_URL` trägst du als Runtime-Werte ein. Raw Compose ist notwendig, weil Coolify im normalen Compose-Modus seine vollständige `.env` in jeden Dienst einbindet. Das würde die getrennte Credential-Zuweisung aufheben.
 
 Nur nicht geheime Docker-/Routingwerte als Build- und Runtime-Variablen markieren. Verbindungs- und Auth-/Storage-Secrets bleiben runtime-only. Keine `env_file`-Einträge ergänzen und keine Owner-Variablen im HTTP-Environment. Compose verwendet gewöhnliche Interpolation, keine `${SECRET:?…}`-Prüfung, da Coolify beim Build noch keine Runtime-Secrets bereitstellt. Die Programme prüfen Pflichtwerte vor dem Betrieb.
 
-Coolify baut den neuen Stand vor dem Stoppen der alten API. Sein Stop-Versuch kann jedoch trotz eines Fehlers fortgesetzt werden. Deshalb muss der Custom-Start den erfolgreichen Writer-Stopp explizit prüfen. Für jede Installation die echte numerische `coolify.applicationId` und die Ressourcen-UUID aus dem bestehenden Container übernehmen:
+### Nur feste Releases
+
+Die Ressource folgt dem Branch `release` statt `main`, und **Auto Deploy** ist aus. `release.yml` setzt den Branch bei jedem Release auf dessen Commit. Alles läuft mit den fertigen Images. So kommt nichts Unfertiges in die Installation, auch nicht bei einem erneuten Deploy.
+
+### Update per Klick
+
+Der `updater` hat Zugriff auf Docker und liest an seinem eigenen Container, wo Coolify die Compose-Datei und die `.env` abgelegt hat. Er lädt die neuen Images, sichert die Datenbank und startet dort neu, siehe [`updater.mjs`](selfhost/updater.mjs). Wo die Datenbank liegt und wem sie gehört, steht beim Dienst `db-upgrade`: `network_mode: container:…` und `MIGRATION_DATABASE_URL`. Startet das Release nicht, kommen Images und Datenbank von vorher zurück.
+
+Eine Kopie von `db-backup` spielst du in dieselbe Datenbank zurück. Vorher API und Web anhalten:
+
+```sh
+docker run --rm -v <resource-uuid>_backups:/backups:ro postgres:16-alpine ls /backups
+docker run --rm -v <resource-uuid>_backups:/backups:ro --network container:<db-container> postgres:16-alpine \
+  pg_restore -h 127.0.0.1 -U va_accounting_owner -d vibeaccounting --clean --if-exists --single-transaction /backups/<kopie>
+```
+
+### Start
+
+Coolify lädt den neuen Stand vor dem Stoppen der alten API. Sein Stop-Versuch kann jedoch trotz eines Fehlers fortgesetzt werden. Deshalb muss der Custom-Start den erfolgreichen Writer-Stopp explizit prüfen. Für jede Installation die echte numerische `coolify.applicationId` und die Ressourcen-UUID aus dem bestehenden Container übernehmen:
 
 ```sh
 sh -ec 'running=$(docker ps -q --filter label=coolify.applicationId=<application-id>); test -z "$running"' && docker compose --project-name <resource-uuid> --file docker-compose.yaml --env-file .env up -d --force-recreate --no-build --pull never
 ```
 
-Die relativen Dateiangaben verweisen im Coolify-Helper auf dessen vorbereitete Compose-/Runtime-Konfiguration. Pre-/Post-Deployment-Hooks bleiben leer. Beide Dienste haben ein `build`-Feld, damit Coolifys `pull --ignore-buildable` keine lokal gebauten Images aus einer Registry ziehen will.
+Die relativen Dateiangaben verweisen im Coolify-Helper auf dessen vorbereitete Compose-/Runtime-Konfiguration. Pre-/Post-Deployment-Hooks bleiben leer.
 
 `restart: "no"` nimmt den beendeten Migrationsjob aus Coolifys aggregierter Dauerbetriebsgesundheit heraus. Das beweist keinen erfolgreichen Lauf: Der Exitcode muss null sein, und `service_completed_successfully` muss den API-Start sperren, wenn der Job scheitert.
 
@@ -104,7 +125,7 @@ git tag v1.2.3
 git push origin v1.2.3
 ```
 
-[`release.yml`](../.github/workflows/release.yml) baut die Images für Intel/AMD und ARM und fährt damit [`smoke.sh`](selfhost/smoke.sh): installieren, aktualisieren, ein absichtlich defektes Update zurücknehmen und `compose.coolify.yaml` starten, sichern und wiederherstellen. Erst danach lädt es die Images hoch und legt als Letztes das Release an. Scheitert ein Schritt, sieht keine Installation etwas davon.
+[`release.yml`](../.github/workflows/release.yml) baut die Images für Intel/AMD und ARM und fährt damit [`smoke.sh`](selfhost/smoke.sh): installieren, aktualisieren, ein absichtlich defektes Update zurücknehmen und `compose.coolify.yaml` starten, aktualisieren, sichern und wiederherstellen. Erst danach lädt es die Images hoch, setzt den Branch `release` und legt als Letztes das Release an. Scheitert ein Schritt, sieht keine Installation etwas davon.
 
 Hat sich `compose.coolify.yaml` seit dem letzten Release geändert, schreib das in den Text des Release. Coolify lädt nur neue Images und behält die eingefügte Datei.
 

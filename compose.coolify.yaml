@@ -2,10 +2,10 @@
 # Guide: https://openfibu.io/docs/coolify
 #
 # The same installation as compose.selfhost.yaml. Coolify creates the SERVICE_
-# values, serves HTTPS and pulls new images, so the updater, the https service
-# and the tools are missing here. deploy/selfhost/selfhost.test.mjs compares
-# both files. No variable may carry an error text for a missing value: Coolify
-# would take that text for the value.
+# values and serves HTTPS, so the https service and the tools are missing here.
+# It can also pull new images itself, so db-backup saves the database.
+# deploy/selfhost/selfhost.test.mjs compares both files. No variable may carry
+# an error text for a missing value: Coolify would take that text for the value.
 x-api-image: &api-image
   image: ghcr.io/vibelabsdotto/openfibu-api:latest
 
@@ -34,6 +34,8 @@ services:
       POSTGRES_PASSWORD: ${SERVICE_HEX_64_POSTGRES}
     volumes:
       - postgres-data:/var/lib/postgresql/data
+      # Only for restoring a copy that db-backup made.
+      - backups:/backups:ro
     healthcheck:
       # Over TCP: the temporary server of the first start only listens on its socket.
       test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres, -d, openfibu]
@@ -72,6 +74,31 @@ services:
         }
         exec psql --no-psqlrc --quiet --set ON_ERROR_STOP=1 --file /roles.sql
 
+  # Saves the database before anything changes it: every start can bring a new
+  # version. The ten latest copies stay. No dollar sign here, see above.
+  db-backup:
+    image: postgres:16-bookworm
+    restart: "no"
+    networks: [database]
+    depends_on:
+      db-roles:
+        condition: service_completed_successfully
+    environment:
+      PGHOST: postgres
+      PGUSER: postgres
+      PGDATABASE: openfibu
+      PGPASSWORD: ${SERVICE_HEX_64_POSTGRES}
+    tmpfs: [/var/lib/postgresql/data]
+    volumes:
+      - backups:/backups
+    command:
+      - sh
+      - -ec
+      - |
+        cd /backups
+        date +openfibu-%Y-%m-%d-%H%M%S.dump | xargs pg_dump --format custom --file
+        ls | sort -r | tail -n +11 | xargs -r rm
+
   # Migrations, start data and the rights of the runtime role. Runs before
   # every API start; the API stays off when it fails.
   db-upgrade:
@@ -79,7 +106,7 @@ services:
     restart: "no"
     networks: [database]
     depends_on:
-      db-roles:
+      db-backup:
         condition: service_completed_successfully
     environment:
       NODE_ENV: production
@@ -107,7 +134,7 @@ services:
   api:
     <<: *api-image
     restart: unless-stopped
-    networks: [database, default]
+    networks: [database, default, updates]
     depends_on:
       db-upgrade:
         condition: service_completed_successfully
@@ -138,6 +165,7 @@ services:
       ERIC_HOME: ${ERIC_DIR:+/opt/eric}
       ELSTER_MANUFACTURER_ID: ${ELSTER_MANUFACTURER_ID:-}
       OPENFIBU_PLATFORM: coolify
+      UPDATER_URL: http://updater:3200
       SOURCE_COMMIT: selfhost
     volumes:
       - documents:/data
@@ -164,14 +192,34 @@ services:
       interval: 10s
       start_period: 30s
 
+  # Installs a new release when an owner asks for it in the settings. The only
+  # service with access to Docker, which equals administrator rights on this
+  # server. Only the API reaches it, and it takes nothing but "install the
+  # latest release". Without the line docker.sock Coolify has the only button.
+  updater:
+    image: ghcr.io/vibelabsdotto/openfibu-updater:latest
+    restart: unless-stopped
+    networks: [updates]
+    security_opt: ["label=disable"]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - updates:/openfibu
+    healthcheck:
+      test: [CMD, wget, -qO, /dev/null, http://127.0.0.1:3200/]
+      interval: 30s
+      start_period: 30s
+
 networks:
   database:
     internal: true
+  updates:
 
 volumes:
   postgres-data:
   documents:
   eric:
+  backups:
+  updates:
 
 configs:
   roles.sql:

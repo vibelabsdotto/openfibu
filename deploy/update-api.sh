@@ -10,14 +10,14 @@ if [ -n "$(compose ps --quiet --status running db-upgrade)" ]; then
   printf '%s\n' 'An upgrade job is already running; no changes made.' >&2
   exit 1
 fi
-# Build first, while the old release is still serving.
-compose build --pull
-compose stop api
+# Load first, while the old release is still serving.
+compose pull
+compose stop web api
 if [ -n "$(compose ps --quiet --status running api)" ]; then
   printf '%s\n' 'The old API is still running; migration refused.' >&2
   exit 1
 fi
 # Force the completed one-shot job to run again, even for same-image redeploys.
 # A failed job prevents API startup through service_completed_successfully.
-compose up --detach --force-recreate --no-build --pull never --wait --wait-timeout 180
+compose up --detach --force-recreate --pull never --wait --wait-timeout 180
 compose ps --all

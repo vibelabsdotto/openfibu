@@ -1,5 +1,6 @@
 // The only part of OpenFibu with access to Docker, see docs/SELF-HOSTING.md.
 // It belongs to exactly one release and carries the compose file of that release.
+// Where Coolify or somebody else owns the compose file, that file stays as it is.
 //
 //   setup    writes .env and the compose file of a new installation
 //   serve    answers the API on the private network "updates"
@@ -8,7 +9,7 @@
 import { spawn } from 'node:child_process';
 import {
   appendFileSync, chownSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync,
-  readFileSync, renameSync, statSync, writeFileSync,
+  readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync,
 } from 'node:fs';
 import { createServer } from 'node:http';
 import { hostname } from 'node:os';
@@ -17,11 +18,14 @@ import { fileURLToPath } from 'node:url';
 import { setup } from './setup.mjs';
 
 const IMAGE = 'ghcr.io/vibelabsdotto/openfibu-updater';
+const OURS = /\/openfibu-(api|web|updater)(?=[:@]|$)/;
 const RELEASE_URL = 'https://api.github.com/repos/vibelabsdotto/openfibu/releases/latest';
 const COMPOSE_FILE = 'compose.selfhost.yaml';
 const JOB = 'openfibu-update';
 const PORT = 3200;
 const CHECK_EVERY = 12 * 60 * 60 * 1000;
+/** Copies in a volume are easily forgotten, so only the latest ones stay there. */
+const KEPT_BACKUPS = 10;
 
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 
@@ -43,6 +47,9 @@ export function docker(args, { cwd, input = 'ignore', output = 'pipe', log } = {
     });
   });
 }
+
+/** "docker compose config" writes every dollar sign of a value twice. */
+const plain = (value) => String(value).replaceAll('$$', '$');
 
 const parts = (version) => /^v?(\d+)\.(\d+)\.(\d+)$/.exec(version ?? '')?.slice(1).map(Number);
 /** Whether `a` is a later release than `b`. Anything but x.y.z never is. */
@@ -96,17 +103,20 @@ export function install(root, source) {
 /**
  * One update, from the running release to the one `source` belongs to.
  *
- * Until the new compose file is in place nothing has changed. After that a
- * failure brings back the old file and the database of the backup, but only
- * when the new web app never started: nobody can have entered anything since.
+ * Our own compose file names the version, so the one of the new release takes
+ * its place. An `external` one in `project` belongs to Coolify or somebody
+ * else and names "latest": it stays, and only the images behind it change.
+ *
+ * Until then nothing has changed. After that a failure brings back the old
+ * file or images and the database of the backup, but only when the new web app
+ * never started: nobody can have entered anything since.
  */
-export async function runUpdate({ root, source, from, to, run = docker, now = () => new Date() }) {
+export async function runUpdate({ root, source, project = root, external = false, from, to, run = docker, now = () => new Date() }) {
   const status = statusFile(root);
   const logPath = join(folder(root, join(root, '.update')), 'update.log');
   const log = (text) => appendFileSync(logPath, text.endsWith('\n') ? text : `${text}\n`);
-  const compose = (args, options) => run(['compose', ...args], { cwd: root, log, ...options });
-  const exec = (args, options) => compose(['exec', '-T', 'postgres', ...args], options);
-  const psql = (...sql) => exec(['psql', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', ...sql.flatMap((text) => ['-c', text])]);
+  const compose = (args, options) =>
+    run(['compose', ...(external ? ['--project-directory', project] : []), ...args], { cwd: project, log, ...options });
   const web = async () => (await compose(['ps', '--all', '--quiet', 'web'])).trim();
 
   const started_at = now().toISOString();
@@ -132,60 +142,113 @@ export async function runUpdate({ root, source, from, to, run = docker, now = ()
   own(root, logPath);
   let saved = null;
   const composePath = join(root, COMPOSE_FILE);
-  if (!existsSync(composePath)) {
-    const text = `Hier fehlt die Datei ${COMPOSE_FILE}, es wurde nichts geändert. Ein Update geht nur im Ordner, in dem OpenFibu installiert ist. Mit Coolify geht es so: https://openfibu.io/docs/coolify`;
+  if (!external && !existsSync(composePath)) {
+    const text = `Hier fehlt die Datei ${COMPOSE_FILE}, es wurde nichts geändert. Ein Update geht nur im Ordner, in dem OpenFibu installiert ist.`;
     console.error(text);
     log(text);
     return finish('rolled_back', 'folder');
   }
-  const oldFile = readFileSync(composePath, 'utf8');
+  const oldFile = external ? null : readFileSync(composePath, 'utf8');
+  /** Name and id of every image of the running release, for the way back. */
+  let oldImages = [];
+  let services = {};
+  let database = null;
+  let stopped = false;
   let swapped = false;
   let reason = 'download';
   let oldWeb = '';
+
+  /** An external file only helps when it still describes what is running. Some
+   * platforms hand over the settings without a file: they would be empty here. */
+  async function downloadImages() {
+    const ours = Object.keys(services).filter((name) => OURS.test(services[name].image));
+    reason = 'pinned';
+    if (ours.some((name) => !services[name].image.endsWith(':latest'))) throw new Error('the compose file names a fixed version');
+    reason = 'settings';
+    const ids = (await compose(['ps', '--all', '--quiet'])).split('\n').filter(Boolean);
+    const containers = JSON.parse(await run(['inspect', ...ids]))
+      .filter(({ Config: { Labels: labels } }) => labels['com.docker.compose.oneoff'] !== 'True');
+    for (const { Config: { Env: env, Labels: labels } } of containers) {
+      const name = labels['com.docker.compose.service'];
+      const changed = Object.entries(services[name]?.environment ?? {})
+        .filter(([key, value]) => value !== null && !env.includes(`${key}=${plain(value)}`)).map(([key]) => key);
+      if (changed.length) throw new Error(`${name} runs with other values than the compose file has: ${changed.join(', ')}`);
+    }
+    reason = 'download';
+    oldImages = containers.map(({ Image: id, Config: { Image: name } }) => [name, id]).filter(([name]) => OURS.test(name));
+    await compose(['pull', '--quiet', ...ours]);
+  }
+
+  /** The job that upgrades the database knows where it is and who owns it. */
+  async function findDatabase() {
+    const { environment, network_mode = '' } = services['db-upgrade'];
+    const url = new URL(plain(environment.MIGRATION_DATABASE_URL));
+    const container = /^container:(.+)$/.exec(network_mode)?.[1];
+    const exec = (args, options) => (container
+      ? run(['exec', '--interactive', container, ...args], { log, ...options })
+      : compose(['exec', '-T', 'postgres', ...args], options));
+    const admin = (await exec(['sh', '-c', 'echo "${POSTGRES_USER:-postgres}"'])).trim();
+    const psql = (...sql) => exec(['psql', '-U', admin, '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', ...sql.flatMap((text) => ['-c', text])]);
+    return { name: url.pathname.slice(1), owner: url.username, admin, exec, psql };
+  }
 
   async function backup() {
     const name = `backups/${started_at.slice(0, 19).replaceAll(':', '-')}-${from}`;
     folder(root, join(root, 'backups'));
     const path = folder(root, join(root, name));
     const dump = join(path, 'openfibu.dump');
-    await withFile(dump, 'w', (file) => exec(['pg_dump', '-U', 'postgres', '-Fc', 'openfibu'], { output: file }));
-    const list = await withFile(dump, 'r', (file) => exec(['pg_restore', '--list'], { input: file }));
+    await withFile(dump, 'w', (file) => database.exec(['pg_dump', '-U', database.admin, '-Fc', database.name], { output: file }));
+    const list = await withFile(dump, 'r', (file) => database.exec(['pg_restore', '--list'], { input: file }));
     if (!list.includes('TABLE DATA')) throw new Error('the backup holds no tables');
-    for (const [file, copy] of [['.env', 'openfibu.env'], [COMPOSE_FILE, COMPOSE_FILE]]) {
+    for (const [file, copy] of external ? [] : [['.env', 'openfibu.env'], [COMPOSE_FILE, COMPOSE_FILE]]) {
       copyFileSync(join(root, file), join(path, copy));
       own(root, join(path, copy));
     }
     own(root, dump);
+    if (external)
+      for (const old of readdirSync(join(root, 'backups')).sort().slice(0, -KEPT_BACKUPS)) rmSync(join(root, 'backups', old), { recursive: true });
     return { name, dump };
   }
 
   /** Reads the backup into a second database first, so the data is never missing in between. */
   async function restore() {
-    await psql('DROP DATABASE IF EXISTS openfibu_restore', 'CREATE DATABASE openfibu_restore OWNER openfibu_owner');
+    const { name, owner, admin, exec, psql } = database;
+    await psql(`DROP DATABASE IF EXISTS "${name}_restore"`, `CREATE DATABASE "${name}_restore" OWNER "${owner}"`);
     await withFile(saved.dump, 'r', (file) =>
-      exec(['pg_restore', '-U', 'postgres', '-d', 'openfibu_restore', '--exit-on-error'], { input: file }));
+      exec(['pg_restore', '-U', admin, '-d', `${name}_restore`, '--exit-on-error'], { input: file }));
+    // Who may connect belongs to the database itself, not to its content.
+    const script = await withFile(saved.dump, 'r', (file) => exec(['pg_restore', '--create', '--schema-only', '--file', '-'], { input: file }));
+    const rights = script.split('\n').filter((line) => /^(GRANT|REVOKE) .* ON DATABASE /.test(line));
     await psql(
-      'DROP DATABASE IF EXISTS openfibu_failed',
-      'ALTER DATABASE openfibu RENAME TO openfibu_failed; ALTER DATABASE openfibu_restore RENAME TO openfibu',
-      'DROP DATABASE openfibu_failed',
+      `DROP DATABASE IF EXISTS "${name}_failed"`,
+      `SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE datname = '${name}'`,
+      `ALTER DATABASE "${name}" RENAME TO "${name}_failed"; ALTER DATABASE "${name}_restore" RENAME TO "${name}"`,
+      ...rights,
+      `DROP DATABASE "${name}_failed"`,
     );
   }
 
   try {
     step('download');
-    await compose(['--env-file', '.env', '--project-directory', '.', '-f', join(source, COMPOSE_FILE), 'pull', '--quiet', '--policy', 'missing']);
+    services = JSON.parse(await compose(['config', '--format', 'json'])).services;
+    if (external) await downloadImages();
+    else await compose(['--env-file', '.env', '--project-directory', '.', '-f', join(source, COMPOSE_FILE), 'pull', '--quiet', '--policy', 'missing']);
 
     reason = 'backup';
     step('backup');
+    database = await findDatabase();
     oldWeb = await web();
+    stopped = true;
     await compose(['stop', 'web', 'api']);
     saved = await backup();
 
     reason = 'start';
     step('install');
     swapped = true;
-    setup(root);
-    replaceFile(root, composePath, readFileSync(join(source, COMPOSE_FILE), 'utf8'));
+    if (!external) {
+      setup(root);
+      replaceFile(root, composePath, readFileSync(join(source, COMPOSE_FILE), 'utf8'));
+    }
     await compose(['up', '--detach', '--wait']);
     return finish('done');
   } catch (error) {
@@ -194,16 +257,19 @@ export async function runUpdate({ root, source, from, to, run = docker, now = ()
 
   try {
     if (swapped) {
-      log(await compose(['logs', '--no-color', '--tail', '80', 'db-upgrade', 'files-check', 'api']).catch(String));
+      const jobs = ['db-upgrade', 'files-check', 'api'].filter((name) => name in services);
+      log(await compose(['logs', '--no-color', '--tail', '80', ...jobs]).catch(String));
       const id = await web();
       const startedAt = id && id !== oldWeb ? (await run(['inspect', '--format', '{{.State.StartedAt}}', id])).trim() : '';
       if (startedAt && !startedAt.startsWith('0001-')) return finish('failed', 'unhealthy');
       step('restore');
       await compose(['stop', 'web', 'api', 'db-upgrade']);
       await restore();
-      replaceFile(root, composePath, oldFile);
+      if (!external) replaceFile(root, composePath, oldFile);
     }
-    await compose(['up', '--detach', '--wait']);
+    // Also after a failed download, or the next start would mix two releases.
+    for (const [name, id] of oldImages) await run(['tag', id, name]);
+    if (stopped) await compose(['up', '--detach', '--wait']);
     return finish('rolled_back', reason);
   } catch (error) {
     log(String(error?.message ?? error));
@@ -213,30 +279,76 @@ export async function runUpdate({ root, source, from, to, run = docker, now = ()
 
 const refused = (code) => Object.assign(new Error(code), { code });
 
+/**
+ * Where this installation lies. Compose writes it on every container it starts,
+ * no matter who called it. Fails where the files are out of reach for Docker,
+ * as in Portainer, which keeps them in a volume of its own.
+ */
+export async function locate(run = docker) {
+  const [{ Image: id, Config: { Image: image, Labels: labels }, Mounts: mounts }] = JSON.parse(await run(['inspect', hostname()]));
+  const label = (name) => labels[`com.docker.compose.project${name}`] ?? '';
+  const mounted = (target) => mounts.find((mount) => mount.Destination === target);
+  const bind = (source, target = source) => ['--mount', `type=bind,source=${source},target=${target}`];
+  const socket = mounted('/var/run/docker.sock');
+  const state = mounted('/openfibu');
+  if (!socket) throw new Error('no access to Docker');
+  const files = label('.config_files').split(',');
+
+  if (files.some((file) => file.endsWith(COMPOSE_FILE))) {
+    // Same path inside and outside keeps relative paths in .env and in own
+    // compose files valid. A Windows path has no counterpart in here.
+    const inside = state.Source.startsWith('/') ? state.Source : '/openfibu';
+    return {
+      job: JOB, image: IMAGE, command: [],
+      options: [...bind(socket.Source, '/var/run/docker.sock'), ...bind(state.Source, inside), '--workdir', inside, '--env', `OPENFIBU_DIR=${state.Source}`],
+    };
+  }
+
+  const values = label('.environment_file').split(',').filter(Boolean);
+  const folders = [...new Set([label('.working_dir'), ...[...files, ...values].map((file) => dirname(file))])].flatMap((path) => bind(path));
+  await run(['run', '--rm', '--network', 'none', '--security-opt', 'label=disable', ...folders, '--entrypoint', 'ls', id, ...files, ...values]);
+  return {
+    job: `${JOB}-${label('')}`, image: image.replace(/:[^:/]*$/, ''), command: ['--external'],
+    options: [
+      ...bind(socket.Source, '/var/run/docker.sock'), ...folders,
+      '--mount', `type=${state.Type},source=${state.Name ?? state.Source},target=/openfibu`,
+      '--workdir', label('.working_dir'),
+      '--env', `COMPOSE_PROJECT_NAME=${label('')}`, '--env', `COMPOSE_FILE=${files.join(':')}`,
+      ...(values.length ? ['--env', `COMPOSE_ENV_FILES=${values.join(',')}`] : []),
+    ],
+  };
+}
+
 /** What the API may ask for: read, look for a release, install exactly the
  * latest one. It names a version only to confirm what the person has seen. */
 export function createUpdater({ root, current, run = docker, release = fetchRelease }) {
   const status = statusFile(root);
+  let place = null;
   let latest = null;
   let checked_at = null;
   let starting = false;
 
-  const jobExists = () => run(['inspect', JOB]).then(() => true, () => false);
+  const jobExists = () => run(['inspect', place.job]).then(() => true, () => false);
 
   async function lastUpdate() {
     const running = (update) => update?.state === 'running';
-    if (!running(status.read()) || starting || (await jobExists())) return status.read();
+    if (!running(status.read()) || starting) return status.read();
+    if (await jobExists()) return status.read();
     // The job writes its result before it ends, so read once more.
     const update = status.read();
     if (!running(update)) return update;
     return status.write({ ...update, state: 'failed', reason: 'interrupted', finished_at: new Date().toISOString() });
   }
 
+  /** Without a place there is no button, and the settings name another way. */
   async function read() {
+    if (!place) return { available: false };
     return { current, latest, update_available: newer(latest?.version, current), checked_at, update: await lastUpdate() };
   }
 
   async function check() {
+    place ??= await locate(run).catch((error) => console.error(`Kein Update per Klick: ${error.message}`)) ?? null;
+    if (!place) return read();
     latest = await release();
     checked_at = new Date().toISOString();
     return read();
@@ -245,24 +357,15 @@ export function createUpdater({ root, current, run = docker, release = fetchRele
   /** The new release does its own update. Its container is no part of the
    * installation, so it survives the restart of everything else. */
   async function launch(to) {
-    const mounts = JSON.parse(await run(['inspect', '--format', '{{json .Mounts}}', hostname()]));
-    const source = (target) => mounts.find((mount) => mount.Destination === target)?.Source;
-    const folderOnHost = source('/openfibu');
-    // Same path inside and outside keeps relative paths in .env and in own
-    // compose files valid. A Windows path has no counterpart in here.
-    const inside = folderOnHost.startsWith('/') ? folderOnHost : '/openfibu';
     await run([
-      'run', '--detach', '--rm', '--name', JOB, '--security-opt', 'label=disable',
-      '--mount', `type=bind,source=${source('/var/run/docker.sock')},target=/var/run/docker.sock`,
-      '--mount', `type=bind,source=${folderOnHost},target=${inside}`,
-      '--workdir', inside, '--env', `OPENFIBU_DIR=${folderOnHost}`,
-      `${IMAGE}:${to}`, 'run', current,
+      'run', '--detach', '--rm', '--name', place.job, '--security-opt', 'label=disable',
+      ...place.options, `${place.image}:${to}`, 'run', current, ...place.command,
     ]);
   }
 
   async function start(version) {
+    if (!place || !latest || version !== latest.version || !newer(version, current)) throw refused('update_changed');
     if (starting || (await lastUpdate())?.state === 'running') throw refused('update_running');
-    if (!latest || version !== latest.version || !newer(version, current)) throw refused('update_changed');
     starting = true;
     const begun = { from: current, to: version, started_at: new Date().toISOString() };
     status.write({ ...begun, state: 'running', step: 'download' });
@@ -338,7 +441,8 @@ async function request() {
     if (!response.ok) throw refused(answer.error);
     return answer;
   };
-  const { current, latest, update_available } = await ask('POST', '/check');
+  const { available = true, current, latest, update_available } = await ask('POST', '/check');
+  if (!available) return console.log('Hier geht kein Update per Klick. Andere Wege: https://openfibu.io/docs/aktualisieren#andere-umgebungen');
   if (!update_available) return console.log(`OpenFibu ${current} ist aktuell.`);
   console.log(`OpenFibu ${current} wird auf ${latest.version} aktualisiert.`);
   await ask('POST', '/update', { version: latest.version });
@@ -357,7 +461,7 @@ async function request() {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const source = dirname(fileURLToPath(import.meta.url));
-  const [command, from] = process.argv.slice(2);
+  const [command, from, kind] = process.argv.slice(2);
   if (command === 'serve') await serve();
   else if (command === 'request') await request();
   else if (command === 'setup') {
@@ -366,7 +470,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     // Without access to Docker this cannot see another installation, so it asks.
     if (first) console.log('Lief OpenFibu auf diesem Rechner schon in einem anderen Ordner? Dann starte es dort und nicht hier: Dieser Ordner hat neue Passwörter, die nicht zu deinen Daten passen.');
   } else if (command === 'run' && from) {
-    const { state } = await runUpdate({ root: process.cwd(), source, from, to: process.env.OPENFIBU_VERSION });
+    const external = kind === '--external';
+    const project = process.cwd();
+    const { state } = await runUpdate({ root: external ? '/openfibu' : project, project, external, source, from, to: process.env.OPENFIBU_VERSION });
     process.exitCode = state === 'done' ? 0 : 1;
   } else {
     console.error('setup | serve | run <version> | request');

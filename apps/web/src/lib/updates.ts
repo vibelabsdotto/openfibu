@@ -19,6 +19,7 @@ export type Updates =
   | { available: false; current: string | null; guide: UpdateGuide | null }
   | {
       available: true
+      guide: UpdateGuide
       current: string
       latest: { version: string; url: string; published_at: string } | null
       update_available: boolean

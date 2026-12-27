@@ -71,7 +71,11 @@ jobs:
             image=$REPO/openfibu-$name
             docker buildx imagetools create -t "$image:$version" -t "$image:latest" "$image:$version-amd64" "$image:$version-arm64"
           done
+      # Installations that Coolify builds from Git follow this branch, so they
+      # get the files of a release and never those of main.
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes deploy/selfhost/install.sh
+        run: |
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/release" -f sha="$GITHUB_SHA" -F force=true --silent
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes deploy/selfhost/install.sh
