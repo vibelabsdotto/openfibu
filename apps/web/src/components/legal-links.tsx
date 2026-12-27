@@ -1,23 +1,15 @@
+import { getRouteApi } from "@tanstack/react-router"
 import { cn } from "cn"
 
-// Rechtstexte des Betreibers: NEXT_PUBLIC_IMPRINT_URL und NEXT_PUBLIC_PRIVACY_URL
-// beim Build setzen. Ohne Adresse erscheint kein Link.
-function legalUrl(value: string | undefined): string | null {
-  const trimmed = value?.trim()
-  return trimmed && /^https?:\/\//i.test(trimmed) ? trimmed : null
-}
-
-const links = [
-  { href: legalUrl(import.meta.env.PUBLIC_IMPRINT_URL), label: "Impressum" },
-  { href: legalUrl(import.meta.env.PUBLIC_PRIVACY_URL), label: "Datenschutz" },
-].flatMap(({ href, label }) => (href ? [{ href, label }] : []))
+const root = getRouteApi("__root__")
 
 export function LegalLinks({
   newTab = false,
   className,
   ...props
 }: React.ComponentProps<"nav"> & { newTab?: boolean }) {
-  if (!links.length) return null
+  const links = root.useLoaderData()
+  if (!links?.length) return null
   return (
     <nav
       aria-label="Rechtliches"

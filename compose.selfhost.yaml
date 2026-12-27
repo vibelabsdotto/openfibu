@@ -1,13 +1,14 @@
-# OpenFibu on your own machine: PostgreSQL, upgrade job, API and web.
+# OpenFibu on your own machine: PostgreSQL, upgrade job, API, web and updater.
 # Guide: docs/SELF-HOSTING.md. The generated .env selects this file, so every
 # later command is a plain "docker compose ...".
+#
+# A release ships this file with its own version instead of "latest", and an
+# update replaces it. Own changes belong in a second file, named in .env:
+# COMPOSE_FILE=compose.selfhost.yaml:compose.own.yaml
 name: openfibu
 
 x-api-image: &api-image
-  build:
-    context: .
-    dockerfile: apps/api/Dockerfile
-  image: openfibu-selfhost-api
+  image: ghcr.io/vibelabsdotto/openfibu-api:latest
 
 services:
   postgres:
@@ -16,7 +17,7 @@ services:
     networks: [database]
     environment:
       POSTGRES_DB: openfibu
-      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Zuerst einrichten: docker compose -f deploy/selfhost/setup.yaml run --rm setup}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Die Datei .env fehlt oder ist unvollständig, siehe docs/SELF-HOSTING.md}"
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
@@ -42,11 +43,9 @@ services:
       PGUSER: postgres
       PGDATABASE: openfibu
       PGPASSWORD: ${POSTGRES_PASSWORD}
-      DB_OWNER_PASSWORD: "${DB_OWNER_PASSWORD:?Zuerst einrichten: docker compose -f deploy/selfhost/setup.yaml run --rm setup}"
-      DB_RUNTIME_PASSWORD: "${DB_RUNTIME_PASSWORD:?Zuerst einrichten: docker compose -f deploy/selfhost/setup.yaml run --rm setup}"
-    security_opt: ["label=disable"]
-    volumes:
-      - ./deploy/selfhost/roles.sql:/roles.sql:ro
+      DB_OWNER_PASSWORD: "${DB_OWNER_PASSWORD:?Die Datei .env fehlt oder ist unvollständig, siehe docs/SELF-HOSTING.md}"
+      DB_RUNTIME_PASSWORD: "${DB_RUNTIME_PASSWORD:?Die Datei .env fehlt oder ist unvollständig, siehe docs/SELF-HOSTING.md}"
+    configs: [roles.sql]
     command: [psql, --no-psqlrc, --quiet, --set, ON_ERROR_STOP=1, --file, /roles.sql]
 
   # Migrations, start data and the rights of the runtime role. Runs before
@@ -69,7 +68,7 @@ services:
   api:
     <<: *api-image
     restart: unless-stopped
-    networks: [database, default]
+    networks: [database, default, updates]
     depends_on:
       db-upgrade:
         condition: service_completed_successfully
@@ -78,7 +77,7 @@ services:
       HOST: 0.0.0.0
       PORT: "3100"
       DATABASE_URL: postgresql://openfibu_runtime:${DB_RUNTIME_PASSWORD}@postgres:5432/openfibu
-      BETTER_AUTH_SECRET: "${BETTER_AUTH_SECRET:?Zuerst einrichten: docker compose -f deploy/selfhost/setup.yaml run --rm setup}"
+      BETTER_AUTH_SECRET: "${BETTER_AUTH_SECRET:?Die Datei .env fehlt oder ist unvollständig, siehe docs/SELF-HOSTING.md}"
       BETTER_AUTH_URL: ${OPENFIBU_URL:-http://localhost:3080}
       CORS_ORIGIN: ${OPENFIBU_URL:-http://localhost:3080}
       WEB_BASE_URL: ${OPENFIBU_URL:-http://localhost:3080}
@@ -102,6 +101,7 @@ services:
       FINTS_CREDENTIALS_KEY: ${FINTS_CREDENTIALS_KEY:-}
       ERIC_HOME: ${ERIC_DIR:+/opt/eric}
       ELSTER_MANUFACTURER_ID: ${ELSTER_MANUFACTURER_ID:-}
+      UPDATER_URL: http://updater:3200
       SOURCE_COMMIT: selfhost
     volumes:
       - documents:/data
@@ -113,25 +113,37 @@ services:
     stop_grace_period: 30s
 
   web:
-    build:
-      context: .
-      dockerfile: apps/web/Dockerfile
-      args:
-        API_URL: http://api:3100
-        NEXT_PUBLIC_IMPRINT_URL: ${IMPRINT_URL:-}
-        NEXT_PUBLIC_PRIVACY_URL: ${PRIVACY_URL:-}
-    image: openfibu-selfhost-web
+    image: ghcr.io/vibelabsdotto/openfibu-web:latest
     restart: unless-stopped
     depends_on:
       api:
         condition: service_healthy
     environment:
       API_URL: http://api:3100
+      IMPRINT_URL: ${IMPRINT_URL:-}
+      PRIVACY_URL: ${PRIVACY_URL:-}
     ports:
       - "127.0.0.1:${OPENFIBU_PORT:-3080}:3000"
     healthcheck:
       interval: 10s
       start_period: 30s
+
+  # Installs a new release when an owner asks for it in the settings. The only
+  # service with access to Docker, which equals administrator rights on this
+  # machine. Only the API reaches it, and it takes nothing but "install the
+  # latest release". OPENFIBU_UPDATER=0 in .env runs OpenFibu without it.
+  updater:
+    image: ghcr.io/vibelabsdotto/openfibu-updater:latest
+    restart: unless-stopped
+    scale: ${OPENFIBU_UPDATER:-1}
+    networks: [updates]
+    security_opt: ["label=disable"]
+    environment:
+      OPENFIBU_RELEASE_URL: ${OPENFIBU_RELEASE_URL:-}
+    volumes:
+      - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
+      # Set by the updater itself, which sees this folder under another path.
+      - ${OPENFIBU_DIR:-.}:/openfibu
 
   # docker compose run --rm invite
   # Prints the one-time link for the first owner of an empty installation.
@@ -193,9 +205,37 @@ services:
 networks:
   database:
     internal: true
+  updates:
 
 volumes:
   postgres-data:
   documents:
   eric:
   certificates:
+
+configs:
+  roles.sql:
+    content: |
+      -- The two database roles of docs/SELF-HOSTING.md, see
+      -- apps/api/src/database/runtime-role-contract.md for what each may do.
+      -- Runs before every start: a missing role is created, attributes and
+      -- passwords follow .env, data stays untouched.
+      \getenv owner_password DB_OWNER_PASSWORD
+      \getenv runtime_password DB_RUNTIME_PASSWORD
+
+      BEGIN;
+
+      SELECT format('CREATE ROLE %I', name)
+      FROM unnest(ARRAY['openfibu_owner', 'openfibu_runtime']) AS name
+      WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = name)
+      \gexec
+
+      ALTER ROLE openfibu_owner LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE
+        NOINHERIT NOREPLICATION NOBYPASSRLS PASSWORD :'owner_password';
+      ALTER ROLE openfibu_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE
+        NOINHERIT NOREPLICATION NOBYPASSRLS PASSWORD :'runtime_password';
+
+      SELECT format('ALTER DATABASE %I OWNER TO openfibu_owner', current_database())
+      \gexec
+
+      COMMIT;

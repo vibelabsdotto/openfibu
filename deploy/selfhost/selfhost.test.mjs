@@ -52,6 +52,12 @@ test('the administrator and owner logins never reach the API', (t) => {
   assert.deepEqual(holders('DB_RUNTIME_PASSWORD'), ['api', 'db-roles', 'invite']);
   assert.equal(services.api.depends_on['db-upgrade'].condition, 'service_completed_successfully');
 
+  // Docker equals administrator rights: one service has it, and only the API reaches that one.
+  const users = (part) => Object.keys(services).filter((name) => JSON.stringify(services[name]).includes(part));
+  assert.deepEqual(users('docker.sock'), ['updater']);
+  assert.deepEqual(Object.keys(services.updater.networks), ['updates']);
+  assert.deepEqual(Object.keys(services).filter((name) => 'updates' in (services[name].networks ?? {})), ['api', 'updater']);
+
   // Without the https profile only the web app is reachable, and only from this machine.
   const { https, ...local } = services;
   assert.deepEqual(https.profiles, ['https']);

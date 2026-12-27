@@ -10,7 +10,7 @@ const HEAD = `# OpenFibu, eigene Installation. Diese Datei enthält Geheimnisse.
 
 const OPTIONS = `
 # Alles ab hier ist freiwillig. Zeile einschalten, Wert eintragen, dann:
-# docker compose up -d --build --wait
+# docker compose up -d --wait
 
 # Eigene Domain mit HTTPS: dazu oben OPENFIBU_URL auf https://... ändern.
 # COMPOSE_PROFILES=https
@@ -42,6 +42,9 @@ const OPTIONS = `
 # Links auf Impressum und Datenschutz in der App.
 # IMPRINT_URL=
 # PRIVACY_URL=
+
+# Ohne Updates in der App. Dann hat kein Dienst Zugriff auf Docker.
+# OPENFIBU_UPDATER=0
 `;
 
 const hex = () => randomBytes(32).toString('hex');
@@ -84,5 +87,5 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         ? `Die Datei .env gab es schon. Ergänzt: ${added.join(', ')}. Alles andere ist unverändert.`
         : 'Schon eingerichtet. Die Datei .env ist unverändert.',
   );
-  console.log('Weiter mit: docker compose up -d --build --wait');
+  console.log('Weiter mit: docker compose -f compose.selfhost.yaml -f compose.build.yaml up -d --build --wait');
 }

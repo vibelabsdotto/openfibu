@@ -44,6 +44,7 @@ import { TokensController } from './tokens/tokens.controller';
 import { McpApi } from './mcp/api';
 import { McpController } from './mcp/mcp.controller';
 import { McpRequests } from './mcp/requests';
+import { UpdatesModule } from './updates/updates.module';
 import { UsersModule } from './users/users.module';
 import { UstvaModule } from './ustva/ustva.module';
 import { ReadCacheInterceptor } from './common/read-cache.interceptor';
@@ -84,6 +85,7 @@ import { TenantInterceptor } from './common/tenant.interceptor';
     RemindersModule,
     SkrModule,
     StatsModule,
+    UpdatesModule,
     UsersModule,
     UstvaModule,
   ],

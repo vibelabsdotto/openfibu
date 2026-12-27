@@ -2,6 +2,7 @@ import { createRootRouteWithContext, HeadContent, Scripts } from "@tanstack/reac
 import type { QueryClient } from "@tanstack/react-query"
 import type { CheckedSession } from "@/lib/server-auth"
 import { Toaster } from "@/components/ui/toast"
+import { loadLegalLinks } from "@/lib/legal"
 import { themeScript } from "@/lib/theme"
 import ErrorPage from "@/components/error-page"
 import "@fontsource-variable/geist"
@@ -20,6 +21,9 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient; veri
       { rel: "apple-touch-icon", href: "/apple-touch-icon.png" },
     ],
   }),
+  // Set by the operator, so once per page load is enough.
+  loader: () => loadLegalLinks(),
+  staleTime: Infinity,
   errorComponent: ErrorPage,
   notFoundComponent: () => (
     <main className="grid min-h-svh place-content-center gap-4">

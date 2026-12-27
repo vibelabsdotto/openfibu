@@ -49,9 +49,12 @@ export class AuthGuard implements CanActivate {
     assertTenantContext(auth);
     const route = Reflect.getMetadata(PATH_METADATA, context.getClass()) as
       string | undefined;
-    const ownerOnly = ['v1/users', 'v1/periods', 'v1/export'].includes(
-      route ?? '',
-    );
+    const ownerOnly = [
+      'v1/users',
+      'v1/periods',
+      'v1/export',
+      'v1/updates',
+    ].includes(route ?? '');
     if (ownerOnly && auth.role !== 'owner')
       throw new ForbiddenException({ error: 'owner_only' });
     if (auth.via === 'token') {

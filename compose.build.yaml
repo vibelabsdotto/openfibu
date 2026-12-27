@@ -1,0 +1,24 @@
+# Builds OpenFibu from this checkout instead of using the released images:
+# docker compose -f compose.selfhost.yaml -f compose.build.yaml up -d --build --wait
+# Such an installation is updated with git, so it runs without the updater.
+x-api-build: &api-build
+  image: openfibu-selfhost-api
+  build:
+    context: .
+    dockerfile: apps/api/Dockerfile
+
+services:
+  db-upgrade: *api-build
+  invite: *api-build
+  files-move: *api-build
+  api:
+    <<: *api-build
+    environment:
+      UPDATER_URL: ""
+  web:
+    image: openfibu-selfhost-web
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+  updater:
+    scale: 0

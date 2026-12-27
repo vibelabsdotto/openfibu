@@ -2165,4 +2165,13 @@ export const OPERATIONS: readonly Operation[] = [
       'Benutzer, Einladungen und API-Tokens verwaltet der Inhaber in der Weboberfläche unter Einstellungen.',
     ),
   ),
+
+  // Updates
+  ...['GET /v1/updates', 'POST /v1/updates/check', 'POST /v1/updates'].map(
+    (route) =>
+      blocked(
+        route,
+        'Neue Versionen installiert ein Inhaber in der Weboberfläche unter Einstellungen, Updates.',
+      ),
+  ),
 ];

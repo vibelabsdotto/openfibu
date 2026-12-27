@@ -90,3 +90,16 @@ Nach dem Deployment das tatsächliche Commit, beide Container, den erfolgreichen
 Wenn eine Migration scheitert, wird ihre SQL-Datei samt Ledger-Eintrag zurückgerollt. Zuvor erfolgreich angewendete Dateien bleiben angewendet. Nicht manuell Einträge ergänzen, Schutzprüfungen entfernen oder das alte Image als automatischen Rollback starten. Das alte Image kann wegen seines abweichenden Migrationsstands nicht mehr startfähig sein.
 
 `0050_tax_case_model.sql` ist ein ausdrücklich bestandsbeschränkter Übergang. Automatische Ausführung macht daraus keine bestandserhaltende Übernahme. Ein Reset bleibt ein separater, ausdrücklich genehmigter Operator-Eingriff und gehört nicht in den Startjob. Verlustrisiken vorher benennen und eine geprüfte Sicherung bereithalten.
+
+## Release veröffentlichen
+
+Installationen aus dem [Selbsthost-Paket](../docs/SELF-HOSTING.md) bekommen eine neue Version, sobald es auf GitHub ein Release gibt. Ein Tag auf `main` löst es aus:
+
+```sh
+git tag v1.2.3
+git push origin v1.2.3
+```
+
+[`release.yml`](../.github/workflows/release.yml) baut die Images für Intel/AMD und ARM und fährt damit [`smoke.sh`](selfhost/smoke.sh): installieren, aktualisieren und ein absichtlich defektes Update zurücknehmen. Erst danach lädt es die Images hoch und legt als Letztes das Release an. Scheitert ein Schritt, sieht keine Installation etwas davon.
+
+Nach dem allerersten Lauf einmalig die drei Pakete `openfibu-api`, `openfibu-web` und `openfibu-updater` in den Paketeinstellungen der Organisation auf öffentlich stellen. GitHub legt sie privat an, und ohne diesen Schritt kann niemand installieren.

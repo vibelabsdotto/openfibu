@@ -72,7 +72,7 @@ Acht Werkzeuge statt eines je Endpunkt. So bleibt die Liste klein, und trotzdem 
 
 `read`, `write` und `commit` sind getrennt, damit dein Client Lesen ohne Nachfrage erlauben und vor `commit` fragen kann. `commit` ist als nicht umkehrbar gekennzeichnet. Ob dein Client nachfragt, stellst du dort ein.
 
-Nur im Web gehen: Benutzer, Einladungen und Tokens verwalten, Banken mit PIN und TAN verbinden, Bankimporte zurücknehmen und die E-Bilanz mit ELSTER-Zertifikat senden.
+Nur im Web gehen: Benutzer, Einladungen und Tokens verwalten, Banken mit PIN und TAN verbinden, Bankimporte zurücknehmen, die E-Bilanz mit ELSTER-Zertifikat senden und Updates installieren.
 
 ### Wiederholen ohne doppelte Buchung
 
