@@ -43,7 +43,7 @@ docker compose stop web api
 docker compose up -d --wait
 ```
 
-Datenbank, Belege und `.env` bleiben, wie sie sind. Ab dann aktualisierst du per Klick und brauchst `git pull` für OpenFibu nicht mehr. Benutze für den Umstieg nicht den Befehl mit `install.sh`. Er würde einen zweiten Ordner mit anderen Passwörtern anlegen.
+Datenbank, Belege und `.env` bleiben, wie sie sind. Ab dann aktualisierst du per Klick und brauchst `git pull` für OpenFibu nicht mehr. Den Befehl mit `install.sh` brauchst du dafür nicht.
 
 ## Einmalig bei älteren Daten
 
@@ -91,7 +91,7 @@ Willst du das nicht, trage `OPENFIBU_UPDATER=0` in `.env` ein und starte mit `do
    docker compose up -d --wait
    ```
 
-Scheitert es, bleibt OpenFibu auf diesem Weg aus. Den Grund zeigt `docker compose logs db-upgrade api`.
+Scheitert es, bleibt OpenFibu auf diesem Weg aus. Den Grund zeigt `docker compose logs db-roles db-upgrade api`.
 
 Hast du `compose.selfhost.yaml` selbst geändert, ersetzt ein Update per Klick deine Änderungen. Wie du sie in eine eigene Datei legst, steht unter [Selbst hosten](https://github.com/vibelabsdotto/openfibu/blob/main/docs/SELF-HOSTING.md#aktualisieren). Dort steht auch, wie du OpenFibu aus dem Quelltext baust.
 

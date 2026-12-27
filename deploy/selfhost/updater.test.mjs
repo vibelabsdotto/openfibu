@@ -157,7 +157,7 @@ test('the API can only install the latest release, once at a time', async (t) =>
 
 test('setup writes the compose file once and never replaces it', (t) => {
   const { root, source, compose } = installation(t);
-  assert.equal(install(root, source).created, false);
+  assert.deepEqual(install(root, source), { first: false, created: false });
   assert.equal(compose(), OLD);
   rmSync(join(root, 'compose.selfhost.yaml'));
   assert.equal(install(root, source).created, true);

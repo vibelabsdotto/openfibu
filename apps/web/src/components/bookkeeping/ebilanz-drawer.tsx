@@ -180,7 +180,7 @@ function Sending({ yearKey, data, closing, busy, setBusy, reload, onSent }: { ye
     <h3 className="font-medium">Prüfen und senden</h3>
     {!data.sending.ready ? <div className="flex flex-col gap-2 text-sm">
       <p>{data.valid ? "Die Prüfung in OpenFibu ist ohne Fehler. Es fehlt nur die amtliche Prüfung, sie ist auf diesem Server nicht eingerichtet, ebenso das Senden." : "Erst die offenen Punkte oben klären. Die amtliche Prüfung und das Senden sind auf diesem Server nicht eingerichtet."}</p>
-      <p>Lade die XBRL-Datei herunter und sende sie mit einem Programm, das E-Bilanzen übermittelt, oder gib sie der Steuerberatung. Lege das Protokoll danach beim Jahresabschluss ab. <SetupGuideLink /></p>
+      <p>Lade die XBRL-Datei herunter und sende sie mit einem Programm, das E-Bilanzen übermittelt, oder gib sie der Steuerberatung. Lege das Protokoll danach beim Jahresabschluss ab. <SetupGuideLink page="e-bilanz#eric-einrichten" /></p>
       <ul className="flex list-disc flex-col gap-1 pl-4 text-muted-foreground">{data.sending.missing.map((text) => <li key={text}>{text}</li>)}</ul>
     </div> : <>
       <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">

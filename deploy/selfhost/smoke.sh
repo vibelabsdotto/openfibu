@@ -94,5 +94,18 @@ expect 'data after the broken update' "$(sql 'select name from tenants limit 1')
 expect 'leftovers of the broken update' "$(sql "select to_regclass('public.left_behind') is null")" t
 expect 'other databases' "$(sql "select count(*) from pg_database where datname like 'openfibu_%'")" 0
 healthy
+
+# A second folder has other passwords for the same data. It has to say so, and
+# the first folder has to bring everything back.
+mkdir "$WORK/second"
+cd "$WORK/second"
+docker run --rm -v "$PWD:/openfibu" $REPO/openfibu-updater:0.0.2 setup | grep -q 'in einem anderen Ordner'
+if docker compose up -d --wait; then echo 'A second folder must not start' >&2; exit 1; fi
+docker compose logs db-roles | grep -q 'Das Passwort in .env passt nicht'
+cd "$WORK/openfibu"
+docker compose up -d --wait
+expect 'data after a second folder' "$(sql 'select name from tenants limit 1')" kept
+healthy
+
 docker compose run --rm -T invite owner@example.com Owner | grep -q '/accept-invitation?code='
 echo 'Installation, update and rollback work.'

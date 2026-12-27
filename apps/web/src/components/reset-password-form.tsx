@@ -238,7 +238,7 @@ export function ResetUnavailable() {
       description="Auf diesem Server ist das Zurücksetzen per E-Mail nicht eingerichtet."
     >
       <p className="text-sm text-muted-foreground">
-        OpenFibu kann dir deshalb keinen Link schicken. Wer OpenFibu bei euch betreibt, kann den E-Mail-Versand einrichten. <SetupGuideLink />
+        OpenFibu kann dir deshalb keinen Link schicken. Wer OpenFibu bei euch betreibt, kann den E-Mail-Versand einrichten. <SetupGuideLink page="e-mail" />
       </p>
     </ResetCard>
   )

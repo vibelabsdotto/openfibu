@@ -46,7 +46,16 @@ services:
       DB_OWNER_PASSWORD: "${DB_OWNER_PASSWORD:?Die Datei .env fehlt oder ist unvollständig, siehe docs/SELF-HOSTING.md}"
       DB_RUNTIME_PASSWORD: "${DB_RUNTIME_PASSWORD:?Die Datei .env fehlt oder ist unvollständig, siehe docs/SELF-HOSTING.md}"
     configs: [roles.sql]
-    command: [psql, --no-psqlrc, --quiet, --set, ON_ERROR_STOP=1, --file, /roles.sql]
+    command:
+      - sh
+      - -c
+      - |
+        # PostgreSQL is healthy here, so a refused login means another password.
+        psql --no-psqlrc --quiet --command 'SELECT 1' >/dev/null || {
+          echo 'Das Passwort in .env passt nicht zur vorhandenen Datenbank. Deine Daten sind unverändert. Liegt OpenFibu schon in einem anderen Ordner, starte es dort mit: docker compose up -d --wait' >&2
+          exit 1
+        }
+        exec psql --no-psqlrc --quiet --set ON_ERROR_STOP=1 --file /roles.sql
 
   # Migrations, start data and the rights of the runtime role. Runs before
   # every API start; the API stays off when it fails.

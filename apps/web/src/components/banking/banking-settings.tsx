@@ -835,7 +835,7 @@ function NotConfigured({ reason }: { reason: string | null }) {
     <Alert role="status">
       <AlertTitle>{bankingConfigurationMessage(reason)}</AlertTitle>
       <AlertDescription>
-        <p><SetupGuideLink />. Kontoauszüge kannst du auch ohne Bankabruf als Datei hochladen.</p>
+        <p><SetupGuideLink page="bankzugang-fints#produktnummer-eintragen" />. Kontoauszüge kannst du auch ohne Bankabruf als Datei hochladen.</p>
         <p>Bestehende Bankzugänge kannst du weiter umbenennen, zurücksetzen oder trennen.</p>
         {detail && (
           <Collapsible>

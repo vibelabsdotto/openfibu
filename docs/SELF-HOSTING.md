@@ -10,7 +10,7 @@ Auf einem Linux-Server oder Mac genügt ein Befehl:
 curl -fsSL https://openfibu.io/install.sh | sh
 ```
 
-Er installiert auf Linux Docker, falls es fehlt, legt den Ordner `~/openfibu` an, startet OpenFibu und fragt nach deiner E-Mail-Adresse und deinem Namen. Einen anderen Ordner gibst du so an: `… | sh -s -- /srv/openfibu`. Auf dem Mac installierst und startest du vorher [Docker Desktop](https://docs.docker.com/get-started/get-docker/). Das [Skript](../deploy/selfhost/install.sh) kannst du vorher lesen.
+Er installiert auf Linux Docker, falls es fehlt, legt den Ordner `~/openfibu` an, startet OpenFibu und fragt nach deiner E-Mail-Adresse und deinem Namen. Einen anderen Ordner gibst du so an: `… | sh -s -- /srv/openfibu`. Darfst du dort nichts anlegen, fragt das Skript nach deinem Passwort und legt den Ordner für dich an. Auf dem Mac installierst und startest du vorher [Docker Desktop](https://docs.docker.com/get-started/get-docker/). Läuft OpenFibu schon in einem anderen Ordner, nennt das Skript ihn und ändert nichts. Du kannst das [Skript](../deploy/selfhost/install.sh) vorher lesen.
 
 Unter Windows, oder wenn du lieber jeden Schritt selbst machst, brauchst du Docker mit Compose ab 2.24. Diese Befehle sind in der PowerShell und auf Linux und macOS gleich:
 
@@ -25,7 +25,7 @@ docker compose run --rm invite
 OpenFibu läuft auf Intel, AMD und ARM mit 64 Bit, zum Beispiel auf einem Mac mit Apple-Chip.
 
 1. `setup` erzeugt zufällige Passwörter und Schlüssel und schreibt sie in die Datei `.env`. Daneben legt es `compose.selfhost.yaml` ab. Ein zweiter Lauf ergänzt nur, was fehlt, und ändert nie einen vorhandenen Wert.
-2. `up` lädt OpenFibu, richtet die Datenbank ein und startet alles. Beim ersten Mal dauert das ein paar Minuten.
+2. `up` lädt OpenFibu, richtet die Datenbank ein und startet alles. Beim ersten Mal dauert das ein paar Minuten. Auf einem Rechner läuft nur ein OpenFibu: Ein zweiter Ordner hätte andere Passwörter als die Datenbank und startet nicht.
 3. `invite` fragt nach deiner E-Mail-Adresse und deinem Namen und zeigt einen Link. Öffne ihn, lege dein Passwort fest, danach beginnt die Einrichtung deines Unternehmens. Der Link gilt 15 Minuten und nur einmal. Ist er abgelaufen, führe den Befehl noch einmal aus.
 
 OpenFibu läuft dann auf <http://localhost:3080>. Nutze genau diese Adresse, mit `127.0.0.1` klappt die Anmeldung nicht. Von außen ist nichts erreichbar.
@@ -172,7 +172,8 @@ Eine Sicherung aus `backups` spielst du genauso zurück, nur ohne die Zeile mit 
 | „Die Datei .env fehlt“ | Bist du im Ordner von OpenFibu? Sonst den Befehl mit `setup` von oben ausführen |
 | Nach einem abgebrochenen Update ist OpenFibu aus | `docker compose up -d --wait`. Was passiert ist, steht in `.update/update.log` |
 | Port 3080 ist belegt | In `.env` `OPENFIBU_PORT` und den Port in `OPENFIBU_URL` ändern, dann `docker compose up -d --wait` |
-| Etwas startet nicht | `docker compose ps -a` zeigt, was steht. `docker compose logs db-upgrade api` zeigt den Grund |
+| Etwas startet nicht | `docker compose ps -a` zeigt, was steht. `docker compose logs db-roles db-upgrade api` zeigt den Grund |
+| „Das Passwort in .env passt nicht zur vorhandenen Datenbank“ | Du bist in einem zweiten Ordner. Führe `docker compose up -d --wait` in dem Ordner aus, in dem OpenFibu bisher lag, oder nimm die `.env` aus deiner Sicherung |
 | `invite` sagt, OpenFibu ist schon eingerichtet | Melde dich mit deinem Konto an. Es wurde nichts geändert |
 | Passwort vergessen, ohne E-Mail-Versand | Richte den E-Mail-Versand ein und nutze „Passwort vergessen“ |
 
