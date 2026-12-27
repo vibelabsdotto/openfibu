@@ -135,13 +135,15 @@ export function createAuth(
       },
     },
     // Reset requests are limited in every environment (3 per 15 min per IP).
-    // Outside production all other auth paths keep their previous behaviour:
-    // Better Auth's limiter stays off there, the process-local limiter in
-    // http-security.ts still applies.
+    // Signing in follows only the limiter in http-security.ts, ten attempts per
+    // minute. Better Auth's own rule of three per ten seconds also counts right
+    // passwords and would lock out a person after three typos. Outside
+    // production Better Auth's limiter stays off for all other paths as well.
     rateLimit: {
       enabled: true,
       customRules: {
         '/request-password-reset': { window: 900, max: 3 },
+        '/sign-in/*': false as const,
         ...(nodeEnv === 'production' ? {} : { '/**': false as const }),
       },
     },

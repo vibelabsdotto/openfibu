@@ -8,7 +8,7 @@ import { createAuth } from '../../auth/auth';
 import { AuthRateLimiter, PARALLEL_LOOKUPS } from './auth-rate-limit';
 import { configureHttpSecurity } from './http-security';
 
-function application(limiter = new AuthRateLimiter()) {
+function application(limiter = new AuthRateLimiter(), env = 'test') {
   const app = express();
   const auth = createAuth(
     {} as never,
@@ -16,6 +16,7 @@ function application(limiter = new AuthRateLimiter()) {
       BETTER_AUTH_SECRET: 'synthetic-http-test-secret-with-thirty-two-bytes',
       BETTER_AUTH_URL: 'http://localhost:3120',
       CORS_ORIGIN: 'https://web.example.test',
+      NODE_ENV: env,
     }),
   );
   configureHttpSecurity(
@@ -73,6 +74,20 @@ describe('production middleware HTTP boundaries', () => {
     }
     expect(statuses.slice(0, 10)).toEqual(Array(10).fill(400));
     expect(statuses.slice(10)).toEqual(Array(5).fill(429));
+  });
+  it('leaves ten sign-in attempts per minute in production, not three', async () => {
+    const req = supertest(application(undefined, 'production'));
+    const statuses: number[] = [];
+    for (let i = 0; i < 11; i++)
+      statuses.push(
+        (
+          await req
+            .post('/api/auth/sign-in/email')
+            .set('Origin', 'https://web.example.test')
+            .send({ email: 'nobody@example.test' })
+        ).status,
+      );
+    expect(statuses).toEqual([...Array(10).fill(400), 429]);
   });
   it('lets a person sign in again after a sign-out ended their running requests', async () => {
     const limiter = new AuthRateLimiter();

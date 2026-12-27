@@ -944,7 +944,7 @@ export function recheckInvoice(
         {
           ...issue('seller_snapshot.tax_number', 'required', 'legal'),
           message:
-            'Bitte die erteilte Steuernummer oder USt-IdNr. angeben oder einen tatsächlich unterstützten Sonderweg wählen.',
+            'Bitte im Firmenprofil die Steuernummer oder USt-IdNr. angeben.',
         },
       ]);
     }

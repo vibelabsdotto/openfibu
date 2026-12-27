@@ -5,6 +5,7 @@ import { masterdataWrite } from '../common/masterdata-history';
 import { currentTenant, tenantId } from '../common/tenant';
 import { ContactsService } from '../contacts/contacts.service';
 import { DatabaseService } from '../database/database.service';
+import { findLegalForm } from './catalogue';
 import type { CompanySetupDto, SetupCompanyDto } from './dto';
 import { type CompanyProfile, LegalFormsService } from './legal-forms.service';
 import { registerText } from './letterhead';
@@ -29,10 +30,16 @@ export class CompanySetupService {
           message:
             'Die Unternehmensform ist schon festgelegt. Änderungen gehen unter Einstellungen > Unternehmen.',
         });
+      // Only forms with a registered office name one on their invoices.
+      const hasOffice = findLegalForm(
+        dto.profile.legal_form,
+      )?.letterhead.fields.includes('registered_office');
       const saved = await this.legalForms.saveProfile(tx, {
         ...dto.profile,
         registered_office:
-          dto.profile.registered_office || dto.company.city || '',
+          dto.profile.registered_office ||
+          (hasOffice && dto.company.city) ||
+          '',
       });
       const accounts = [...saved.accounts_created];
       const partners = [];

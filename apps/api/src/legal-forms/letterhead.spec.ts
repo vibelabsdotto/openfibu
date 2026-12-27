@@ -110,6 +110,10 @@ describe('letterhead', () => {
         owner,
       ]).lines,
     ).toEqual([]);
+    // The setup stores no owner, it asks for the full name in the company name.
+    expect(
+      letterhead(form('sole_trader'), profile(), company('Erika Muster'), []),
+    ).toMatchObject({ lines: [], missing: [] });
     expect(
       letterhead(form('ug'), profile(), company('Muster UG'), []).missing,
     ).toEqual([

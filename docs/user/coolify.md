@@ -12,8 +12,10 @@ Hier bringst du OpenFibu auf einen Server, den du mit [Coolify](https://coolify.
 1. Öffne in Coolify ein Projekt oder lege eines an.
 2. Wähle **+ New** und dann **Docker Compose Empty**.
 3. Öffne [compose.coolify.yaml](https://github.com/vibelabsdotto/openfibu/blob/main/compose.coolify.yaml), kopiere den ganzen Inhalt in das Feld und klicke auf **Save**.
-4. Öffne bei `web` die Einstellung **Domains** und trage deine Adresse mit `https://` ein, zum Beispiel `https://buch.example.de:3000`. Die `:3000` am Ende sagt Coolify nur, wo OpenFibu im Container lauscht. Im Browser lässt du sie weg.
+4. Öffne bei `web` die Einstellung **Domains** und trage deine Adresse mit `https://` ein, zum Beispiel `https://buch.example.de:3000`. Steht dort schon eine Adresse von Coolify, ersetze sie. Die `:3000` am Ende sagt Coolify nur, wo OpenFibu im Container lauscht. Im Browser lässt du sie weg.
 5. Klicke auf **Deploy**. Beim ersten Mal dauert das ein paar Minuten.
+
+Warnt der Browser direkt danach vor dem Zertifikat, warte eine halbe Minute und lade neu. Coolify holt es erst beim Start.
 
 `db-roles` und `db-upgrade` beenden sich danach von selbst. Das ist richtig so. `postgres`, `api` und `web` laufen weiter.
 

@@ -90,9 +90,11 @@ export function letterhead(
     lines.push(form.liquidation.addition);
 
   if (needs.has('owner_name')) {
+    // Without an entry the owner's name is part of the company name, as the
+    // setup asks for it.
     const owner = partners.find((p) => p.role === 'owner')?.name.trim();
-    if (!owner) miss('owner_name', 'Der Name des Inhabers fehlt.');
-    else if (!bare(company.name).includes(bare(owner))) line('Inhaber', owner);
+    if (owner && !bare(company.name).includes(bare(owner)))
+      line('Inhaber', owner);
   }
   if (needs.has('legal_form') && !namesForm(company.name, form))
     miss('legal_form', `Im Firmennamen fehlt „${form.suffix}“.`);
