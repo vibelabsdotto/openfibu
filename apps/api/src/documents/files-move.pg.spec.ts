@@ -1,8 +1,21 @@
+import {
+  GetObjectCommand,
+  HeadObjectCommand,
+  PutObjectCommand,
+  S3Client,
+} from '@aws-sdk/client-s3';
 import { createHash, randomUUID } from 'node:crypto';
-import { readdir, writeFile } from 'node:fs/promises';
+import { readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { basename, join } from 'node:path';
+import { Readable } from 'node:stream';
 import type { DatabaseService } from '../database/database.service';
 import { openTestSchema } from '../database/pg-schema.testing';
-import { putDocumentOriginal } from './document-storage';
+import { runWithTenant } from '../common/tenant';
+import {
+  loadInvoiceLogoOriginal,
+  storeInvoiceLogo,
+} from '../invoices/invoice-logo';
+import { putDocumentOriginal, readDocumentOriginal } from './document-storage';
 import { moveFiles } from './files-move';
 import { openIssuedFile } from './stored-files';
 
@@ -224,6 +237,174 @@ run('files that move from the database into the document storage', () => {
       openIssuedFile(db.db, 'invoice_pdf', invoice, undefined, tenant),
     ).rejects.toMatchObject({
       response: { error: 'invoice_original_corrupt' },
+    });
+  });
+
+  describe('from one storage to another', () => {
+    const bucket = new Map<string, Buffer>();
+    const notFound = () =>
+      Object.assign(new Error('NoSuchKey'), {
+        name: 'NoSuchKey',
+        $metadata: { httpStatusCode: 404 },
+      });
+    const send = jest.spyOn(S3Client.prototype, 'send');
+    const s3 = {
+      S3_ENDPOINT: 'https://s3.test',
+      S3_REGION: 'test',
+      S3_BUCKET: 'belege',
+      S3_ACCESS_KEY_ID: 'key',
+      S3_SECRET_ACCESS_KEY: 'secret',
+    };
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+      'base64',
+    );
+    const context = {
+      tenantId: tenant,
+      email: 'owner@example.test',
+      role: 'owner',
+    } as const;
+    let logo: string;
+    const paths = async () =>
+      query<{ path: string; hash: string }>(
+        `select path,content_sha256 as hash from documents union all select path,sha256 from stored_files order by 1`,
+      );
+    const allReadable = async () => {
+      for (const { path, hash: expected } of await paths())
+        expect(hash(await readDocumentOriginal(path, tenant))).toBe(expected);
+      const shown = await runWithTenant(context, () =>
+        loadInvoiceLogoOriginal({ logo_path: logo }),
+      );
+      expect(shown?.bytes).toEqual(png);
+    };
+
+    beforeAll(async () => {
+      // The test before this one changed a file on purpose.
+      const [{ path }] = await query<{ path: string }>(
+        'select path from stored_files where sha256=$1',
+        [hash(pdf)],
+      );
+      await writeFile(path, pdf);
+      logo = await runWithTenant(context, () =>
+        storeInvoiceLogo(png, 'image/png'),
+      );
+      await query(
+        `insert into invoices(id,tenant_id,number,seller_snapshot,buyer_snapshot) values($1,$2,'RE-4',$3,'{}')`,
+        [randomUUID(), tenant, JSON.stringify({ logo_path: logo })],
+      );
+      send.mockImplementation(((command: { input: object }) => {
+        const { Key, Body } = command.input as { Key: string; Body?: Buffer };
+        if (command instanceof PutObjectCommand) bucket.set(Key, Body!);
+        else if (command instanceof GetObjectCommand) {
+          const content = bucket.get(Key);
+          return content
+            ? Promise.resolve({ Body: Readable.from([content]) })
+            : Promise.reject(notFound());
+        } else if (command instanceof HeadObjectCommand) {
+          if (!bucket.has(Key)) return Promise.reject(notFound());
+        } else bucket.delete(Key);
+        return Promise.resolve({});
+      }) as never);
+      Object.assign(process.env, s3);
+    });
+    afterAll(() => {
+      send.mockRestore();
+      for (const key of Object.keys(s3)) delete process.env[key];
+      process.env.DOCUMENT_STORAGE = 'local';
+    });
+
+    it('copies every file into the bucket and leaves the old ones and all references', async () => {
+      process.env.DOCUMENT_STORAGE = 's3';
+      const before = await state();
+      const preview = await moveFiles(db.db, { dryRun: true });
+      expect(bucket.size).toBe(0);
+      const report = await moveFiles(db.db, { dryRun: false });
+      expect(report.copied).toEqual(preview.copied);
+      // Three uploads, three issued files and the logo of an issued invoice.
+      expect(report.copied.files).toBe(before.files.length);
+      expect([...bucket.keys()].sort()).toEqual(
+        before.files.map((name) => `${tenant}/${name}`).sort(),
+      );
+      expect(await state()).toEqual(before);
+      expect(await moveFiles(db.db, { dryRun: false })).toMatchObject({
+        copied: { files: 0, bytes: 0 },
+        in_place: before.files.length,
+      });
+      for (const name of before.files) await rm(join(dir, name));
+      await allReadable();
+    });
+
+    it('brings them back, also what was new in the bucket, and names what is lost', async () => {
+      const late = Buffer.from('uploaded while the bucket was in use');
+      const path = await putDocumentOriginal(late, tenant);
+      const [lost, old] = [randomUUID(), randomUUID()];
+      for (const [id, number, place, content] of [
+        [randomUUID(), 'B3', path, late],
+        [lost, 'B4', `s3://belege/${tenant}/${randomUUID()}`, xml],
+        [old, 'B5', path.replace(/[^/]+$/, randomUUID()), late],
+      ] as const)
+        await query(
+          `insert into documents(id,tenant_id,number,date,path,content_sha256,bytes) values($1,$2,$3,'2026-01-15',$4,$5,$6)`,
+          [id, tenant, number, place, hash(content), content.length],
+        );
+      const [{ path: exchanged }] = await query<{ path: string }>(
+        'select path from documents where id=$1',
+        [old],
+      );
+      bucket.set(`${tenant}/${basename(exchanged)}`, Buffer.from('exchanged'));
+
+      process.env.DOCUMENT_STORAGE = 'local';
+      const report = await moveFiles(db.db, { dryRun: false });
+      expect(report.problems).toEqual(
+        expect.arrayContaining([
+          { table: 'documents', id: lost, reason: 'file_missing' },
+          { table: 'documents', id: old, reason: 'content_differs_from_hash' },
+        ]),
+      );
+      expect(await readFile(join(dir, basename(path)))).toEqual(late);
+      expect(await readdir(dir)).toHaveLength(report.copied.files);
+
+      // Nothing of the bucket is needed any more.
+      for (const key of Object.keys(s3)) delete process.env[key];
+      send.mockClear();
+      await query('delete from documents where id=any($1)', [[lost, old]]);
+      await allReadable();
+      expect(send).not.toHaveBeenCalled();
+    });
+
+    it('says what is wrong with the bucket it has to read from', async () => {
+      Object.assign(process.env, s3, { DOCUMENT_STORAGE: 'local' });
+      const id = randomUUID();
+      await query(
+        `insert into documents(id,tenant_id,number,date,path,content_sha256,bytes) values($1,$2,'B7','2026-01-15',$3,$4,$5)`,
+        [id, tenant, `s3://belege/${tenant}/${id}`, hash(xml), xml.length],
+      );
+      send.mockRejectedValueOnce(
+        Object.assign(new Error('x'), {
+          name: 'SignatureDoesNotMatch',
+          $metadata: { httpStatusCode: 403 },
+        }) as never,
+      );
+      await expect(moveFiles(db.db, { dryRun: false })).rejects.toThrow(
+        'S3_SECRET_ACCESS_KEY',
+      );
+      await query('delete from documents where id=$1', [id]);
+    });
+
+    it('reports a name a bucket cannot hold', async () => {
+      Object.assign(process.env, s3, { DOCUMENT_STORAGE: 's3' });
+      await writeFile(join(dir, 'beleg.pdf'), receipt);
+      const id = randomUUID();
+      await query(
+        `insert into documents(id,tenant_id,number,date,path,content_sha256,bytes) values($1,$2,'B6','2026-01-15',$3,$4,$5)`,
+        [id, tenant, join(dir, 'beleg.pdf'), hash(receipt), receipt.length],
+      );
+      const { problems } = await moveFiles(db.db, { dryRun: true });
+      expect(problems).toContainEqual({
+        table: 'documents',
+        id,
+        reason: 'name_not_movable',
+      });
     });
   });
 });

@@ -5,8 +5,7 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { createHash } from 'node:crypto';
-import { realpath } from 'node:fs/promises';
-import { basename, join, resolve } from 'node:path';
+import { basename, resolve } from 'node:path';
 import { crc32, inflateSync } from 'node:zlib';
 import { PNG } from 'pngjs';
 import { tenantId } from '../common/tenant';
@@ -16,6 +15,7 @@ import {
   bucketName,
   putDocumentOriginal,
   readDocumentOriginal,
+  uploadDir,
   validateDocumentStorageConfig,
 } from '../documents/document-storage';
 
@@ -314,16 +314,17 @@ function parseReference(ref: string, tenant: string): LogoReference {
     throw invalidReference();
   }
 }
-async function storagePath(ref: LogoReference): Promise<string> {
-  // The reader refuses every bucket but the configured one.
-  if (ref.storage !== 'local')
-    return `${ref.storage}://${ref.bucket}/${ref.tenant}/${ref.key}`;
-  // Never accept the upload caller's absolute path. Rebuild from a UUID inside
-  // the operator's configured root; realpath rejects escapes, read uses NOFOLLOW.
-  const root = await realpath(process.env.UPLOAD_DIR ?? '/data/uploads');
-  const path = join(root, ref.key);
-  if ((await realpath(path)) !== path) throw invalidReference();
-  return path;
+/** Never accept the upload caller's absolute path: rebuild it from a UUID
+ * inside the operator's folder. The reader follows no symbolic links. */
+const storagePath = (ref: LogoReference) =>
+  ref.storage === 'local'
+    ? resolve(uploadDir(), ref.key)
+    : `${ref.storage}://${ref.bucket}/${ref.tenant}/${ref.key}`;
+
+/** The stored file behind a logo reference, for moving it. */
+export function invoiceLogoFile(reference: string, tenant: string) {
+  const ref = parseReference(reference, tenant);
+  return { path: storagePath(ref), hash: ref.sha256 };
 }
 
 /** Only trusted uploads produce references. Original bytes and prior versions
@@ -355,13 +356,10 @@ export async function storeInvoiceLogo(
       ref.bucket = config.bucket;
       if (path !== `${config.mode}://${ref.bucket}/${tenant}/${ref.key}`)
         throw invalidReference();
-    } else if (
-      path !== resolve(process.env.UPLOAD_DIR ?? '/data/uploads', ref.key)
-    )
-      throw invalidReference();
+    } else if (path !== resolve(uploadDir(), ref.key)) throw invalidReference();
     if (!uuid.test(ref.key)) throw invalidReference();
     const verified = await readDocumentOriginal(
-      await storagePath(ref),
+      storagePath(ref),
       tenant,
       INVOICE_LOGO_MAX_BYTES,
     );
@@ -386,7 +384,7 @@ export async function loadInvoiceLogoOriginal(
   const ref = parseReference(path, tenant);
   try {
     const bytes = await readDocumentOriginal(
-      await storagePath(ref),
+      storagePath(ref),
       tenant,
       INVOICE_LOGO_MAX_BYTES,
     );

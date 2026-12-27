@@ -185,8 +185,8 @@ describe('private document storage', () => {
     expect(send.mock.calls[2][0]).toBeInstanceOf(DeleteObjectCommand);
   });
   it.each([
-    `r2://production/${tenant}/${uuid}`,
     `r2://smoke-documents/other/${uuid}`,
+    `r2://smoke-documents/${uuid}/${uuid}`,
     `r2://smoke-documents/${tenant}/../${uuid}`,
     `r2://smoke-documents/${tenant}/%2e%2e`,
     `${ref}?url=x`,
@@ -197,6 +197,59 @@ describe('private document storage', () => {
     await expect(storage.readDocumentOriginal(path, tenant)).rejects.toThrow();
     await expect(
       storage.deleteDocumentOriginal(path, tenant),
+    ).rejects.toThrow();
+    expect(send).not.toHaveBeenCalled();
+  });
+  it('finds a file by tenant and name, wherever it lies now', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'document-moved-'));
+    const moved = `s3://former-bucket/${tenant}/${uuid}`;
+    const keys = () =>
+      send.mock.calls.map(
+        ([command]) => (command as GetObjectCommand).input.Key,
+      );
+    const inBucket = () =>
+      send.mockResolvedValueOnce({
+        Body: Readable.from([Buffer.from('bucket')]),
+      } as never);
+    try {
+      process.env.UPLOAD_DIR = dir;
+      // Into another bucket, and from the disk into a bucket.
+      for (const path of [moved, join(dir, uuid)]) {
+        inBucket();
+        expect(await storage.readDocumentOriginal(path, tenant)).toEqual(
+          Buffer.from('bucket'),
+        );
+      }
+      // DOCUMENT_STORAGE is local again, the former bucket still set.
+      process.env.DOCUMENT_STORAGE = 'local';
+      inBucket();
+      expect(await storage.readDocumentOriginal(moved, tenant)).toEqual(
+        Buffer.from('bucket'),
+      );
+      expect(keys()).toEqual(Array(3).fill(`${tenant}/${uuid}`));
+      // The disk holds it now, so the bucket is no longer asked.
+      await writeFile(join(dir, uuid), 'disk');
+      expect(await storage.readDocumentOriginal(moved, tenant)).toEqual(
+        Buffer.from('disk'),
+      );
+      await rm(join(dir, uuid));
+      for (const key of Object.keys(env))
+        if (key.startsWith('R2_')) delete process.env[key];
+      const gone = await storage
+        .readDocumentOriginal(moved, tenant)
+        .catch((error: unknown) => error);
+      expect(storage.isMissingOriginal(gone)).toBe(true);
+      expect(send).toHaveBeenCalledTimes(3);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+  it('deletes only in the bucket that is set now', async () => {
+    await expect(
+      storage.deleteDocumentOriginal(
+        `r2://production/${tenant}/${uuid}`,
+        tenant,
+      ),
     ).rejects.toThrow();
     expect(send).not.toHaveBeenCalled();
   });
