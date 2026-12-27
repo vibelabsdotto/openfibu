@@ -112,6 +112,8 @@ describe('private document storage', () => {
   it.each([
     [answer(404, 'NoSuchBucket'), false, 'S3_BUCKET'],
     [answer(403, 'SignatureDoesNotMatch'), false, 'S3_SECRET_ACCESS_KEY'],
+    // What R2 says to a key for one bucket if the bucket's name is wrong.
+    [answer(403, 'AccessDenied'), false, 'S3_BUCKET und S3_ENDPOINT'],
     [answer(301, 'PermanentRedirect'), false, 'S3_REGION'],
     [answer(503, 'SlowDown'), true, 'SlowDown'],
     [

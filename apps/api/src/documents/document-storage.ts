@@ -296,7 +296,7 @@ function bucketError(
     );
   if (status === 401 || status === 403)
     return new DocumentStorageError(
-      `${host} lehnt den Zugang zum Bucket „${bucket}“ ab (${reason}). Prüfe ${prefix}_ACCESS_KEY_ID und ${prefix}_SECRET_ACCESS_KEY. Der Schlüssel muss in diesem Bucket lesen und schreiben dürfen.`,
+      `${host} lehnt den Zugang zum Bucket „${bucket}“ ab (${reason}). Prüfe ${prefix}_ACCESS_KEY_ID, ${prefix}_SECRET_ACCESS_KEY, ${prefix}_BUCKET und ${prefix}_ENDPOINT. Der Schlüssel muss in diesem Bucket lesen und schreiben dürfen.`,
     );
   if (status >= 300 && status < 500 && status !== 408 && status !== 429)
     return new DocumentStorageError(
