@@ -139,7 +139,7 @@ Das geht noch nicht. OpenFibu findet Dateien aus einem Bucket nur, solange genau
 | „Für den Belegspeicher fehlt: …“ | Trage die genannten Werte in `.env` ein. Für S3 brauchst du alle fünf. |
 | „… ist nur die Adresse des Anbieters“ | Lösche in `S3_ENDPOINT` alles nach dem Namen des Servers. Der Bucket gehört in `S3_BUCKET`. |
 | „… gibt es keinen Bucket …“ | Vergleiche Schreibweise und Standort mit den Angaben beim Anbieter. |
-| „… lehnt den Zugang … ab“ | Kopiere beide Schlüssel neu. Prüfe, ob der Schlüssel in diesem Bucket lesen und schreiben darf. |
+| „… lehnt den Zugang … ab“ | Vergleiche Bucket und Adresse mit den Angaben beim Anbieter und kopiere beide Schlüssel neu. Prüfe, ob der Schlüssel in diesem Bucket lesen und schreiben darf. |
 | „OpenFibu darf im Ordner für Belege nicht schreiben“ | Gib den Ordner unter Linux mit `sudo chown -R 1000:1000 <ordner>` frei. |
 | „… antwortet gerade nicht“ | Warte ab oder sieh auf der Statusseite des Anbieters nach. Bleibt es dabei, prüfe `S3_ENDPOINT` auf Tippfehler. |
 
