@@ -38,7 +38,7 @@ Kontrolliere danach, ob im Ordner `sicherung` die Datei `openfibu.dump`, der Ord
 
 Das gilt auch, wenn du einen [eigenen Ordner](./belegspeicher.md#eigener-ordner) für Belege eingetragen hast.
 
-**Liegen deine Belege in einem [S3-Bucket](./belegspeicher.md#s3-bucket),** sichere zusätzlich den Bucket beim Anbieter. Der Ordner `belege` enthält nur, was vor dem Wechsel gespeichert wurde, und darf leer sein.
+**Liegen deine Belege in einem [S3-Bucket](./belegspeicher.md#s3-bucket),** sichere zusätzlich den Bucket beim Anbieter. Der Ordner `belege` enthält nur, was noch auf deinem Rechner liegt, und darf leer sein.
 
 ## Gut aufbewahren
 

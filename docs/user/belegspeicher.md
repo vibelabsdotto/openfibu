@@ -124,13 +124,48 @@ sudo chown -R 1000:1000 /mnt/nas/openfibu
 
 Trage dann `DOCUMENTS_DIR` ein, starte neu und öffne ein paar alte Belege. Das Docker-Volume bleibt unverändert liegen.
 
-### Vom Docker-Volume oder Ordner in einen S3-Bucket
+### In einen S3-Bucket oder zurück
 
-Trage die Werte für S3 ein und starte neu. Neue Dateien gehen ab jetzt in den Bucket. Die alten bleiben, wo sie sind, und du öffnest sie weiter wie gewohnt. Lass `DOCUMENTS_DIR` stehen, wenn du es benutzt hast, und sichere ab jetzt beide Orte.
+1. Trage den neuen Ort in `.env` ein:
+   - **In den Bucket:** die sechs Zeilen für S3. Lass `DOCUMENTS_DIR` stehen, wenn du es benutzt.
+   - **Zurück auf deinen Rechner:** `DOCUMENT_STORAGE=local`. Lass die Zeilen mit `S3_` noch stehen, damit OpenFibu die Dateien dort abholen kann.
+2. Starte neu:
 
-### Aus einem Bucket heraus oder in einen anderen
+   ```sh
+   docker compose up -d --wait
+   ```
 
-Das geht noch nicht. OpenFibu findet Dateien aus einem Bucket nur, solange genau dieser Bucket eingetragen ist.
+   Neue Dateien gehen ab jetzt an den neuen Ort. Die alten öffnest du weiter wie gewohnt.
+3. Kopiere die alten Dateien hinterher:
+
+   ```sh
+   docker compose run --rm files-move --dry-run
+   docker compose run --rm files-move
+   ```
+
+Der erste Aufruf zeigt nur, was passieren würde. Der zweite kopiert. OpenFibu vergleicht dabei jede Datei mit ihrer Prüfsumme und liest sie am neuen Ort noch einmal. Du kannst den Befehl abbrechen und wiederholen und dabei weiterarbeiten.
+
+Am Ende steht unter `copied`, wie viele Dateien kopiert wurden, und unter `in_place`, wie viele schon am neuen Ort lagen. Ist `problems` leer, ist alles umgezogen. Sonst steht dort je Datei der Grund:
+
+| Grund | Bedeutung |
+| --- | --- |
+| `file_missing` | Die Datei liegt an keinem der beiden Orte. Hole sie aus einer Sicherung. |
+| `content_differs_from_hash` | Die Datei wurde nach dem Speichern verändert oder beschädigt. OpenFibu kopiert sie nicht. Hole sie aus einer Sicherung. |
+| `name_not_movable` | Eine Datei aus einer sehr alten Version. Sie bleibt auf deinem Rechner und lesbar. |
+
+Die Dateien am alten Ort löscht OpenFibu nie:
+
+- **Nach dem Wechsel in den Bucket** liest OpenFibu sie weiter vom Rechner, solange sie dort liegen. Brauchst du den Platz, ist `problems` leer und hast du eine Sicherung, dann lösche sie:
+
+  ```sh
+  docker compose exec api sh -c "rm -rf /data/uploads/*"
+  ```
+
+- **Nach dem Wechsel zurück** kannst du die Zeilen mit `S3_` entfernen, neu starten und den Bucket beim Anbieter löschen.
+
+### In einen anderen Bucket
+
+Hole die Dateien erst zurück auf deinen Rechner und bringe sie dann in den neuen Bucket. Das sind zwei Durchgänge wie oben.
 
 ## Wenn etwas nicht klappt
 

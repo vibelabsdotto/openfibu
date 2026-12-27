@@ -5,8 +5,9 @@ import {
 } from '../src/documents/document-storage';
 import { moveFiles } from '../src/documents/files-move';
 
-/** Moves files from the database into the document storage; `--dry-run` only
- * shows what would happen. Run it after `db-upgrade` and the new API. */
+/** Brings every file from the database and from a former folder or bucket to
+ * where DOCUMENT_STORAGE points; `--dry-run` only shows what would happen. Run
+ * it after `db-upgrade` and the new API. */
 export async function runFilesMove(): Promise<void> {
   let database: DatabaseService | undefined;
   try {

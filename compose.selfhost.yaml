@@ -201,7 +201,8 @@ services:
       disable: true
 
   # docker compose run --rm files-move [--dry-run]
-  # Moves files that older versions kept in the database to the documents.
+  # Brings files from the database and from a former folder or bucket to where
+  # DOCUMENT_STORAGE points.
   files-move:
     <<: *api-image
     profiles: [tools]

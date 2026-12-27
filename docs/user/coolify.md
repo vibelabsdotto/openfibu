@@ -49,6 +49,14 @@ Coolify legt beim ersten Deploy ein Volume mit dem Namen `documents` an. Darin s
 
 Sollen die Belege stattdessen in einem S3-Bucket liegen, trage die sechs Werte aus [Belegspeicher](./belegspeicher.md#s3-bucket) unter **Environment Variables** ein und klicke auf **Restart**. Stimmt ein Wert nicht, startet `api` nicht. Den Grund liest du unter **Logs** bei `files-check`. Einen eigenen Ordner über `DOCUMENTS_DIR` gibt es in Coolify nicht.
 
+Liegen schon Belege im Volume, bleiben sie lesbar. Mit diesem Befehl kopierst du sie hinterher. Öffne dafür **Terminal** und wähle den Container, der mit `api-` beginnt:
+
+```sh
+MIGRATION_DATABASE_URL="postgresql://openfibu_owner:$SERVICE_HEX_64_OWNER@postgres:5432/openfibu" node apps/api/dist/scripts/files-move.js --dry-run
+```
+
+So zeigt er nur, was passieren würde. Lass `--dry-run` weg, um wirklich zu kopieren. Zurück geht es genauso, und was die Ausgabe bedeutet, steht unter [Belegspeicher](./belegspeicher.md#in-einen-s3-bucket-oder-zurück).
+
 ## Aktualisieren
 
 Welche Version läuft, steht in OpenFibu ganz unten in der Seitenleiste. Was neu ist, liest du bei den [Releases](https://github.com/vibelabsdotto/openfibu/releases).

@@ -1,8 +1,11 @@
 import { sql, type SQL } from 'drizzle-orm';
 import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseService } from '../database/database.service';
+import { invoiceLogoFile } from '../invoices/invoice-logo';
 import {
   checkDocumentStorage,
+  currentPlace,
+  explainStorageError,
   isMissingOriginal,
   putDocumentOriginal,
   readDocumentOriginal,
@@ -91,7 +94,10 @@ export interface MoveProblem {
   reason:
     | 'content_differs_from_hash'
     | 'hash_missing'
-    | 'file_not_confirmed_in_storage';
+    | 'file_not_confirmed_in_storage'
+    | 'file_missing'
+    | 'name_not_movable'
+    | 'reference_invalid';
 }
 export interface MoveReport {
   dry_run: boolean;
@@ -99,6 +105,10 @@ export interface MoveReport {
   moved: Record<string, { rows: number; bytes: number }>;
   /** Files that had to be put into the storage; the rest was there already. */
   uploaded: { files: number; bytes: number };
+  /** Files that lay in a former storage and are now in the current one too. */
+  copied: { files: number; bytes: number };
+  /** Files that already lie where DOCUMENT_STORAGE points. */
+  in_place: number;
   problems: MoveProblem[];
   /** Files inside frozen closing and filing snapshots stay as they are. */
   frozen_snapshots: { rows: number; bytes: number };
@@ -117,9 +127,11 @@ const sha256 = (bytes: Buffer) =>
   createHash('sha256').update(bytes).digest('hex');
 
 /**
- * Moves the files old releases kept in the database into the document storage.
+ * Brings every file to where DOCUMENT_STORAGE points: first those old releases
+ * kept in the database, then those that lie in a former folder or bucket.
  * Can be stopped and repeated at any time: a file is uploaded and registered
  * first, read back once and compared, and only then its copies are emptied.
+ * Copies in a former folder or bucket stay, and so does every reference.
  * What does not match its own hash, or cannot be read back, stays and is
  * reported. Needs the migration role; the API's role may not change these rows.
  */
@@ -131,6 +143,8 @@ export async function moveFiles(
     dry_run: dryRun,
     moved: {},
     uploaded: { files: 0, bytes: 0 },
+    copied: { files: 0, bytes: 0 },
+    in_place: 0,
     problems: [],
     frozen_snapshots: { rows: 0, bytes: 0 },
   };
@@ -139,6 +153,9 @@ export async function moveFiles(
   const tenants = await db.execute(sql`select id from tenants order by id`);
   for (const { id } of tenants.rows as { id: string }[])
     await moveTenant(db, id, dryRun, report);
+  // Its own round, so that a storage that fails here leaves the first one done.
+  for (const { id } of tenants.rows as { id: string }[])
+    await copyFormerFiles(db, id, dryRun, report);
   // `length` counts characters; base64 needs four of them for three bytes.
   const frozen = await db.execute(sql`select count(*)::int as rows,
       coalesce(sum(size),0)::bigint as bytes from (
@@ -305,6 +322,89 @@ async function moveAuditCopies(
   }
 }
 
+interface KnownFile {
+  table: string;
+  id: string;
+  path: string;
+  hash: string | null;
+}
+
+/** Every file of a tenant that lies outside the database. */
+async function knownFiles(
+  db: Db,
+  tenant: string,
+  report: MoveReport,
+): Promise<KnownFile[]> {
+  const files = await db.execute(sql`
+    select 'documents' as table,id::text,path,content_sha256 as hash
+      from documents where tenant_id=${tenant} and path<>''
+    union all
+    select 'stored_files',sha256,path,sha256 from stored_files where tenant_id=${tenant}`);
+  // Issued invoices keep the logo they were written with.
+  const logos = await db.execute(sql`
+    select min(t) as table,min(id) as id,reference from (
+      select 'company_details' as t,contact_id::text as id,logo_path as reference
+        from company_details where tenant_id=${tenant}
+      union all
+      select 'invoices',id::text,seller_snapshot->>'logo_path'
+        from invoices where tenant_id=${tenant}
+    ) l where reference like 'invoice-logo:%' group by reference`);
+  const known = files.rows as unknown as KnownFile[];
+  for (const { table, id, reference } of logos.rows as {
+    table: string;
+    id: string;
+    reference: string;
+  }[])
+    try {
+      known.push({ table, id, ...invoiceLogoFile(reference, tenant) });
+    } catch {
+      report.problems.push({ table, id, reason: 'reference_invalid' });
+    }
+  // Each file once: two copies of the same one would get into each other's way.
+  return [...new Map(known.map((file) => [file.path, file])).values()];
+}
+
+/** Files on their way at the same time; most of the time goes into waiting. */
+const COPIES = 8;
+
+async function copyFormerFiles(
+  db: Db,
+  tenant: string,
+  dryRun: boolean,
+  report: MoveReport,
+): Promise<void> {
+  const copy = async ({ table, id, path, hash }: KnownFile) => {
+    const problem = (reason: MoveProblem['reason']) =>
+      void report.problems.push({ table, id, reason });
+    const place = currentPlace(path, tenant);
+    if (!place) return problem('name_not_movable');
+    if (await place.exists()) {
+      report.in_place += 1;
+      return;
+    }
+    const content = await readIfThere(path, tenant);
+    if (!content) return problem('file_missing');
+    const actual = sha256(content);
+    if (hash !== null && actual !== hash)
+      return problem('content_differs_from_hash');
+    if (!dryRun) {
+      await place.write(content);
+      if (sha256(await place.read()) !== actual)
+        return problem('file_not_confirmed_in_storage');
+    }
+    report.copied.files += 1;
+    report.copied.bytes += content.length;
+  };
+  const waiting = (await knownFiles(db, tenant, report)).values();
+  await Promise.all(
+    Array.from({ length: COPIES }, async () => {
+      for (const file of waiting) await copy(file);
+    }),
+  ).catch((error: unknown) => {
+    throw explainStorageError(error);
+  });
+}
+
 /** True once the storage has returned exactly this file. */
 async function confirmFile(
   db: Db,
@@ -342,15 +442,16 @@ async function confirmFile(
   return uploaded();
 }
 
+/** Only a file that is not there counts as absent. A storage that does not
+ * answer ends the run, which can be repeated. */
+const readIfThere = (path: string, tenant: string) =>
+  readDocumentOriginal(path, tenant).catch((error: unknown) => {
+    if (isMissingOriginal(error)) return null;
+    throw error;
+  });
+
 async function holds(path: string, tenant: string, hash: string) {
-  // Only a file that is not there counts as absent. A storage that does not
-  // answer ends the run, which can be repeated.
-  const content = await readDocumentOriginal(path, tenant).catch(
-    (error: unknown) => {
-      if (isMissingOriginal(error)) return null;
-      throw error;
-    },
-  );
+  const content = await readIfThere(path, tenant);
   return content !== null && sha256(content) === hash;
 }
 

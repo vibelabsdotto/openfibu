@@ -156,6 +156,10 @@ refused 'im Ordner für Belege nicht schreiben (EACCES)'
 docker run --rm -v "$WORK/documents:/documents" caddy:2-alpine chown 1000:1000 /documents
 docker compose up -d --wait
 expect 'own folder' "$(docker compose exec -T api ls /data)" uploads
+file=11111111-1111-4111-8111-111111111111
+docker compose exec -T api sh -c "printf receipt > /data/uploads/$file"
+sql "insert into documents (id, tenant_id, number, date, path, content_sha256, bytes)
+  select '$file', id, 'B1', '2026-01-15', '/data/uploads/$file', encode(sha256('receipt'), 'hex'), 7 from tenants limit 1"
 
 mkdir -p "$WORK/s3/belege"
 docker run -d --name openfibu-s3 --network ${COMPOSE_PROJECT_NAME}_default --network-alias s3 -v "$WORK/s3:/s3" \
@@ -172,6 +176,20 @@ refused 'keinen Bucket „falsch“'
 echo 'S3_BUCKET=belege' >> .env
 docker compose up -d --wait
 docker logs openfibu-s3 2>&1 | grep '| 200 |' | grep -q '| PUT | /belege/' || { echo 'bucket: nothing was written' >&2; exit 1; }
+healthy
+
+# The document of the folder follows into the bucket, and comes back.
+move() {
+  docker compose run --rm -T files-move > "$WORK/move.json"
+  expect "$1" "$(tr -d ' \n' < "$WORK/move.json" | grep -o '"copied":{[^}]*},"in_place":[0-9]*,"problems":[^,]*')" '"copied":{"files":1,"bytes":7},"in_place":0,"problems":[]'
+}
+move 'into the bucket'
+expect 'file in the bucket' "$(docker exec openfibu-s3 cat "/s3/belege/$(sql 'select tenant_id from documents')/$file")" receipt
+docker compose exec -T api rm "/data/uploads/$file"
+echo 'DOCUMENT_STORAGE=local' >> .env
+docker compose up -d --wait
+move 'back from the bucket'
+expect 'file in the folder' "$(docker compose exec -T api cat "/data/uploads/$file")" receipt
 healthy
 docker rm -f openfibu-s3 >/dev/null
 docker compose down -v
@@ -224,4 +242,8 @@ expect 'data after restoring in Coolify' "$(tenant)" saved
 expect 'documents after restoring in Coolify' "$(docker exec api-$ID sh -c 'cat /data/uploads/smoke.txt && echo more >> /data/uploads/smoke.txt')" saved
 docker exec web-$ID curl -fsS http://127.0.0.1:3000/v1/health
 echo
+# The command of docs/user/coolify.md; Coolify hands every container all values.
+docker exec -e SERVICE_HEX_64_OWNER="$(sed -n 's/^SERVICE_HEX_64_OWNER=//p' .env)" api-$ID sh -c \
+  'MIGRATION_DATABASE_URL="postgresql://openfibu_owner:$SERVICE_HEX_64_OWNER@postgres:5432/openfibu" node apps/api/dist/scripts/files-move.js --dry-run' |
+  grep -F '"problems": []'
 echo 'Installation, update, rollback, every place for documents and Coolify work.'
