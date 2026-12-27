@@ -28,7 +28,7 @@ Banken lassen nur Programme zu, die bei der FinTS-Leitstelle registriert sind. W
 3. Starte OpenFibu neu:
 
    ```sh
-   docker compose up -d --build --wait
+   docker compose up -d --wait
    ```
 
 In derselben Datei steht `FINTS_CREDENTIALS_KEY`. Damit verschlüsselt OpenFibu deine Bankzugänge. Die Einrichtung hat den Wert schon erzeugt. Ändere ihn nicht, sonst musst du alle Zugangsdaten neu eintragen.

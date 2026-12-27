@@ -29,6 +29,7 @@ Ob dein Agent nachfragt, stellst du bei ihm ein. OpenFibu kennzeichnet `commit` 
 - Banken mit PIN und TAN verbinden
 - Kontoauszüge und Bankabrufe zurücknehmen
 - Die E-Bilanz mit Zertifikat ans Finanzamt senden
+- [Updates](./aktualisieren.md) installieren
 
 ## Keine doppelten Buchungen
 

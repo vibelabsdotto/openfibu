@@ -7,7 +7,7 @@ Hier gibst du anderen Personen Zugang, entziehst ihn wieder und hilfst dir bei v
 | Rolle | Was sie darf |
 | --- | --- |
 | Mitglied | Mit Rechnungen, Belegen, Umsätzen und Buchungen arbeiten |
-| Inhaber | Dazu Benutzer verwalten, Banken verbinden und abrufen, Monate sperren, Jahresabschluss bearbeiten und exportieren |
+| Inhaber | Dazu Benutzer verwalten, Banken verbinden und abrufen, Monate sperren, Jahresabschluss bearbeiten, exportieren und [Updates](./aktualisieren.md) installieren |
 
 Das erste Konto ist immer Inhaber. Gib diese Rolle nur Personen, die auch endgültige Schritte machen sollen. Eine Rolle nur zum Lesen gibt es für Personen nicht.
 

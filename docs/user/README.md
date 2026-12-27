@@ -22,7 +22,7 @@ OpenFibu läuft auf deinem eigenen Rechner oder Server. Du öffnest es im Browse
 
 ## Schnellstart
 
-1. **OpenFibu [installieren](./installieren.md).** Du brauchst Docker und fünf Befehle.
+1. **OpenFibu [installieren](./installieren.md).** Du brauchst Docker und auf Linux und macOS nur einen Befehl.
 2. **Dein Unternehmen [einrichten](./einrichten.md).** Rechtsform, Umsatzsteuer, Firmendaten.
 3. **Umsätze holen.** Per [FinTS](./bankzugang-fints.md), aus [Vivid](./bankzugang-vivid.md) oder als [Kontoauszug](./kontoauszug.md).
 4. **Deinen [Agenten verbinden](./agent-verbinden.md)** und ihm den ersten [Auftrag](./auftraege.md) geben.
@@ -33,7 +33,7 @@ OpenFibu läuft auf deinem eigenen Rechner oder Server. Du öffnest es im Browse
 
 ### Erste Schritte
 
-- [Installieren](./installieren.md) — OpenFibu mit fünf Befehlen starten und das erste Mal anmelden.
+- [Installieren](./installieren.md) — OpenFibu mit einem Befehl starten und das erste Mal anmelden.
 - [Einrichten](./einrichten.md) — Rechtsform, Umsatzsteuer, Firmendaten, Bank und Rechnungsnummern festlegen.
 - [Agent verbinden](./agent-verbinden.md) — Claude Code, Codex, ChatGPT oder Claude anschließen und einweisen.
 - [Häufige Fragen](./faq.md) — Antworten zu Kosten, Daten, Agent, Steuerberatung und Umstieg.
@@ -84,7 +84,7 @@ OpenFibu läuft auf deinem eigenen Rechner oder Server. Du öffnest es im Browse
 
 - [Domain und HTTPS](./domain-und-https.md) — OpenFibu unter eigener Adresse verschlüsselt erreichbar machen.
 - [E-Mail](./e-mail.md) — Rechnungen und Mahnungen über Amazon SES direkt versenden.
-- [Aktualisieren](./aktualisieren.md) — Eine neue Version einspielen, ohne Daten zu verlieren.
+- [Aktualisieren](./aktualisieren.md) — Eine neue Version mit einem Klick installieren, ohne Daten zu verlieren.
 - [Sichern](./sichern.md) — Datenbank, Belege und Schlüssel sichern und wiederherstellen.
 - [Benutzer](./benutzer.md) — Personen einladen, Rollen vergeben und Passwörter zurücksetzen.
 

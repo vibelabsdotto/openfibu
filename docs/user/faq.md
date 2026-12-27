@@ -4,7 +4,7 @@ Kurze Antworten auf das, was vor dem Start und in den ersten Wochen oft gefragt 
 
 ## Wie bekomme ich OpenFibu?
 
-Du betreibst es selbst, auf deinem Rechner oder einem Server. Du brauchst Docker und kopierst fünf Befehle, siehe [Installieren](./installieren.md). Eine fertig gehostete Version gibt es nicht.
+Du betreibst es selbst, auf deinem Rechner oder einem Server. Du brauchst Docker und auf Linux und macOS einen Befehl, unter Windows fünf, siehe [Installieren](./installieren.md). Eine fertig gehostete Version gibt es nicht.
 
 ## Was kostet es?
 
@@ -12,7 +12,7 @@ OpenFibu kostet nichts. Der Quelltext steht unter der MIT-Lizenz, du darfst ihn 
 
 ## Wo liegen meine Daten?
 
-Datenbank und Belege liegen auf dem Rechner, auf dem OpenFibu läuft. Um [Sicherungen](./sichern.md) und [Updates](./aktualisieren.md) kümmerst du dich selbst. Was dein Agent liest, geht an den Anbieter deines Agenten. Willst du das nicht, arbeite ohne Agenten. Alles geht auch im Browser.
+Datenbank und Belege liegen auf dem Rechner, auf dem OpenFibu läuft. Um [Sicherungen](./sichern.md) kümmerst du dich selbst. [Updates](./aktualisieren.md) installierst du mit einem Klick. Was dein Agent liest, geht an den Anbieter deines Agenten. Willst du das nicht, arbeite ohne Agenten. Alles geht auch im Browser.
 
 ## Für wen ist OpenFibu gedacht?
 

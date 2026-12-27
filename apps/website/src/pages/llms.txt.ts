@@ -14,7 +14,7 @@ OpenFibu wird selbst gehostet, kostet nichts und steht unter der MIT-Lizenz. Age
 ## Einstieg
 
 - [Docs](${absoluteUrl("/docs")}): das Handbuch, mit eigenem Verzeichnis unter ${absoluteUrl("/docs/llms.txt")}
-- [Installieren](${absoluteUrl("/installieren")}): fünf Befehle mit Docker
+- [Installieren](${absoluteUrl("/installieren")}): ein Befehl auf Linux und macOS, dazu der Weg für Windows
 - [Agent verbinden](${absoluteUrl("/docs/agent-verbinden")}): Claude Code, Codex, ChatGPT und Claude anschließen
 - [Grenzen](${absoluteUrl("/docs/grenzen")}): was OpenFibu nicht macht
 - [Quelltext](${GITHUB_URL})
