@@ -2,7 +2,7 @@ import { onDemand, useQuietWork } from "@/lib/on-demand"
 import { useFilters } from "@/lib/navigation"
 
 import {useQueryClient} from "@tanstack/react-query"
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { useTable } from "@tanstack/react-table"
 import {
   ChevronLeftIcon,
@@ -103,8 +103,11 @@ export function DocumentsPage({ owner }: { owner: DocumentOwner }) {
   // A changed user, tenant or session drops the rows, the open receipt and running downloads.
   return <DocumentsWorkspace key={JSON.stringify([owner.userId, owner.tenantId, owner.sessionId])} owner={owner} />
 }
+type StoredDeletion = { deletion: DocumentDeletion | null; error: string | null }
+const noDeletion: StoredDeletion = { deletion: null, error: null }
+const noSubscription = () => () => {}
 /** An open delete of this sign-in; unreadable storage counts as an error of the list. */
-function readDeletion(owner: DocumentOwner): { deletion: DocumentDeletion | null; error: string | null } {
+function readDeletion(owner: DocumentOwner): StoredDeletion {
   try {
     return { deletion: pendingDocumentDelete(owner), error: null }
   } catch (cause) {
@@ -116,7 +119,10 @@ function DocumentsWorkspace({ owner }: { owner: DocumentOwner }) {
   const [revision, setRevision] = useState(0)
   const client = useQueryClient()
   const resource = useResourceQuery(documentsQuery(owner), documentError, { revision })
-  const [{ deletion, error: storageError }, setDeletion] = useState(() => readDeletion(owner))
+  const [stored, setDeletion] = useState(() => readDeletion(owner))
+  // The server has no session storage, so its page and the first one in the browser leave it out.
+  const inBrowser = useSyncExternalStore(noSubscription, () => true, () => false)
+  const { deletion, error: storageError } = inBrowser ? stored : noDeletion
   const userId = owner.userId
   const urlFilters = useFilters()
   const [selection, setSelection] = useState<DocumentSelection | null>(null)
@@ -137,7 +143,7 @@ function DocumentsWorkspace({ owner }: { owner: DocumentOwner }) {
   const forget = useCallback((id: string) => {
     client.setQueryData<{ owner: DocumentOwner; documents: DocumentRecord[] }>(documentsQuery(owner).queryKey, (current) =>
       current && { ...current, documents: current.documents.filter((document) => document.id !== id) })
-    setDeletion({ deletion: null, error: null })
+    setDeletion(noDeletion)
   }, [client, owner])
 
   useEffect(() => {
