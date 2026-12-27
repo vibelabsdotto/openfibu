@@ -1,0 +1,85 @@
+---
+import Paper from "./Paper.astro";
+import { PAPERS } from "./papers";
+---
+
+<div class="hero-float" aria-hidden="true">
+  {PAPERS.map((kind) => (
+    <span class="hero-float-mark" data-paper={kind}>
+      <span class="hero-float-card"><Paper kind={kind} /></span>
+    </span>
+  ))}
+</div>
+
+<style>
+  /* This is where the papers start. lib/paperPhysics.ts reads these spots and lets copies fall. */
+  .hero-float {
+    position: relative;
+    pointer-events: none;
+  }
+
+  .hero-float-mark {
+    position: absolute;
+    left: var(--x);
+    top: var(--y);
+    width: var(--s);
+  }
+
+  .hero-float-card { display: block; rotate: var(--rot); }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .hero-float-card { animation: paper-in 0.9s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+  }
+
+  @keyframes paper-in {
+    from { opacity: 0; transform: translateY(28px) rotate(14deg) scale(0.7); }
+  }
+
+  @media (max-width: 560px) {
+    .hero-float { container-type: inline-size; }
+    .hero-float::before { content: ""; display: block; height: 40cqw; }
+    [data-paper="beleg"]    { --x: 0cqw;  --y: 0cqw;  --s: 25cqw; --rot: -10deg; }
+    [data-paper="zettel"]   { --x: 24cqw; --y: 15cqw; --s: 19cqw; --rot: 7deg; }
+    [data-paper="umsatz"]   { --x: 33cqw; --y: 0cqw;  --s: 25cqw; --rot: 4deg; }
+    [data-paper="mahnung"]  { --x: 44cqw; --y: 17cqw; --s: 17cqw; --rot: -8deg; }
+    [data-paper="rechnung"] { --x: 61cqw; --y: 5cqw;  --s: 20cqw; --rot: 5deg; }
+    [data-paper="ustva"]    { --x: 81cqw; --y: 11cqw; --s: 18cqw; --rot: -5deg; }
+  }
+
+  /* Foldables and tablets: one row across the page, above the headline. */
+  @media (min-width: 561px) and (max-width: 900px) {
+    .hero-float { height: calc(var(--v) * 176); }
+
+    .hero-float-mark {
+      left: calc(var(--v) * var(--x));
+      top: calc(var(--v) * var(--y));
+      width: calc(var(--v) * var(--s));
+    }
+    [data-paper="beleg"]    { --x: 0;   --y: 0;  --s: 112; --rot: -9deg; }
+    [data-paper="zettel"]   { --x: 122; --y: 62; --s: 84;  --rot: 8deg; }
+    [data-paper="umsatz"]   { --x: 190; --y: 2;  --s: 112; --rot: 4deg; }
+    [data-paper="rechnung"] { --x: 312; --y: 22; --s: 100; --rot: -7deg; }
+    [data-paper="mahnung"]  { --x: 424; --y: 40; --s: 92;  --rot: 6deg; }
+    [data-paper="ustva"]    { --x: 524; --y: 6;  --s: 104; --rot: -5deg; }
+  }
+
+  @media (min-width: 901px) {
+    .hero-float {
+      position: absolute;
+      inset: 0;
+      z-index: 3;
+    }
+
+    .hero-float-mark {
+      left: calc(50% + var(--u) * var(--x));
+      top: calc(var(--u) * var(--y));
+      width: calc(var(--u) * var(--s));
+    }
+    [data-paper="beleg"]    { --x: 200;  --y: 26;  --s: 148; --rot: -9deg; }
+    [data-paper="zettel"]   { --x: 352;  --y: 154; --s: 104; --rot: 7deg; }
+    [data-paper="rechnung"] { --x: 476;  --y: 30;  --s: 140; --rot: 8deg; }
+    [data-paper="umsatz"]   { --x: -156; --y: 330; --s: 140; --rot: -7deg; }
+    [data-paper="ustva"]    { --x: 548;  --y: 520; --s: 132; --rot: -8deg; }
+    [data-paper="mahnung"]  { --x: -138; --y: 640; --s: 118; --rot: 9deg; }
+  }
+</style>

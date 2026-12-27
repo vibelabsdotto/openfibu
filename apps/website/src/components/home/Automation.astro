@@ -1,0 +1,118 @@
+---
+/** Max's own job, shortened. `run` is what happened on that day, taken from the log of the run. */
+const intro = "Mach meine Buchhaltung in OpenFibu.";
+const steps = [
+  "Hol neue Umsätze von der Bank.",
+  "Geh meine Mails der letzten 7 Tage durch und lade neue Rechnungen und Quittungen hoch. Prüf vorher, ob sie schon da sind.",
+  "Ordne jedem Umsatz seinen Beleg zu und lege die Buchung als Entwurf an.",
+  "Bist du unsicher, lass es offen und frag mich.",
+  "Beim ersten Lauf im Monat: Prüf den Vormonat und sag mir, was noch fehlt.",
+];
+const limits = "Sende nichts, bezahle nichts und sperre keinen Monat.";
+const prompt = [intro, "", ...steps.map((step, index) => `${index + 1}. ${step}`), "", limits].join("\n");
+
+const run = [
+  { at: "15:20", text: "Bank abgerufen, ein neuer Umsatz" },
+  { at: "15:21", text: "26 Mails gelesen, vier mit neuen Belegen" },
+  { at: "15:23", text: "Fünf Belege hochgeladen und geprüft" },
+  { at: "15:24", text: "Drei Buchungen als Entwurf angelegt" },
+  { at: "15:25", text: "Fertig. Offene Fragen liegen bei mir" },
+];
+---
+
+<section class="auto">
+  <h2><span>Montag, 15:20 Uhr.</span> <span>Ich war nicht dabei.</span></h2>
+  <div class="grid">
+    <div class="job">
+      <header>
+        <b>Buchhaltung VibeLabs UG</b>
+        <span class="when"><i>Mo</i><i>Do</i>15:20 Uhr</span>
+      </header>
+      <div class="prompt">
+        <p>{intro}</p>
+        <ol>{steps.map((step) => <li>{step}</li>)}</ol>
+        <p>{limits}</p>
+      </div>
+      <button type="button" data-prompt={prompt}>Auftrag kopieren</button>
+    </div>
+    <div class="run">
+      <h3>Fünf Minuten am 7. Dezember</h3>
+      <ol>
+        {run.map(({ at, text }) => <li><time>{at}</time><span>{text}</span></li>)}
+      </ol>
+      <p>
+        Den Zeitplan stellst du in deinem Agenten ein, zum Beispiel als geplante Aufgabe in Claude. Die läuft in der
+        Cloud und erreicht dein OpenFibu auch, wenn dein Laptop zu ist.
+      </p>
+      <a href="/docs/auftraege">Mehr fertige Aufträge</a>
+    </div>
+  </div>
+</section>
+
+<script>
+  const button = document.querySelector<HTMLButtonElement>(".auto [data-prompt]")!;
+  const label = button.textContent;
+  let timer = 0;
+  button.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(button.dataset.prompt!);
+    } catch {
+      getSelection()?.selectAllChildren(button.previousElementSibling!);
+      return;
+    }
+    button.textContent = "Kopiert";
+    clearTimeout(timer);
+    timer = window.setTimeout(() => (button.textContent = label), 2000);
+  });
+</script>
+
+<style>
+  .auto { padding-top: 170px; }
+
+  h2 { font-size: clamp(38px, 7.4vw, 108px); }
+  h2 span { display: block; width: max-content; }
+  h2 span + span { margin-left: 0.8em; }
+
+  .grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 72px; align-items: start; margin-top: 68px; }
+
+  .job { border: 1px solid var(--border-strong); border-radius: 24px; background: #0e0e0f; }
+
+  .job header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; padding: 18px 26px; border-bottom: 1px solid var(--border); font-size: 17px; }
+  .job header b { font-weight: 600; letter-spacing: -0.02em; }
+  .when { display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+  .when i { padding: 1px 9px; border-radius: 7px; background: oklch(0.571 0.21 264); font-size: 15px; font-style: normal; font-weight: 600; }
+  .when i + i { margin-right: 6px; }
+
+  .prompt { padding: 24px 26px 4px; font-size: 19px; letter-spacing: -0.015em; line-height: 1.42; }
+  .prompt ol { display: grid; gap: 10px; margin: 16px 0; padding-left: 1.4em; }
+  .prompt li::marker { color: var(--fg-dim); font-variant-numeric: tabular-nums; }
+
+  .job button { margin: 20px 26px 26px; padding: 11px 18px; border-radius: 10px; background: #f5f5f5; color: #0a0a0a; font-size: 15px; font-weight: 600; transition: background 0.16s ease; }
+  .job button:hover { background: #fff; }
+
+  .run { padding-top: 14px; }
+  .run h3 { font-size: 24px; font-weight: 600; letter-spacing: -0.03em; }
+  .run ol { margin-top: 22px; list-style: none; }
+  .run li { position: relative; display: grid; grid-template-columns: 62px 1fr; gap: 26px; padding-bottom: 22px; font-size: 18px; letter-spacing: -0.015em; line-height: 1.35; }
+  .run time { color: var(--fg-muted); font-variant-numeric: tabular-nums; }
+  .run li::before { content: ""; position: absolute; top: 7px; left: 70px; width: 10px; height: 10px; border-radius: 50%; background: #4ade80; }
+  .run li:not(:last-child)::after { content: ""; position: absolute; top: 21px; bottom: -3px; left: 74px; width: 2px; background: #2c6b43; }
+  .run li span { padding-left: 8px; }
+
+  .run > p { margin-top: 14px; color: var(--fg-muted); font-size: 17px; }
+  .run > a { display: inline-block; margin-top: 14px; font-size: 16px; text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 4px; }
+  .run > a:hover { text-decoration-color: currentColor; }
+
+  @media (max-width: 1080px) {
+    .auto { padding-top: 120px; }
+    .grid { grid-template-columns: minmax(0, 1fr); gap: 44px; margin-top: 44px; }
+  }
+
+  @media (max-width: 560px) {
+    h2 { font-size: 9.6vw; }
+    h2 span + span { margin-left: 0; }
+    .job header { padding: 16px 20px; }
+    .prompt { padding: 20px 20px 0; font-size: 17px; }
+    .job button { margin: 20px; }
+  }
+</style>

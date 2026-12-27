@@ -1,7 +1,6 @@
 ---
 import { GITHUB_URL } from "@/lib/site";
 import GithubMark from "./GithubMark.astro";
-import Note from "./Note.astro";
 ---
 <section class="fork">
   <h2>Wenn dir was nicht passt, fork es.</h2>
@@ -13,7 +12,6 @@ import Note from "./Note.astro";
       <strong>Betreib deine eigene Version.</strong> Auf deinem Server, unter deinem Namen.
     </p>
     <a class="source" href={GITHUB_URL} target="_blank" rel="noopener noreferrer" data-track="cta_click" data-placement="origin"><GithubMark />Klau unseren Code (ganz legal)</a>
-    <div class="aside"><Note text="Deine Daten liegen auf deinem Rechner oder Server. Wir sehen sie nicht." href="/docs/faq" label="Häufige Fragen" /></div>
   </div>
 </section>
 
@@ -24,6 +22,5 @@ import Note from "./Note.astro";
   .copy .lead { margin-top: 6px; color: var(--fg); font-size: 21px; font-weight: 600; letter-spacing: -0.02em; }
   .source { display: inline-flex; align-items: center; gap: 10px; margin-top: 26px; padding: 12px 18px; border: 1px solid var(--border-strong); border-radius: 10px; font-size: 15px; font-weight: 500; rotate: -1.5deg; }
   .source :global(svg) { width: 18px; height: 18px; }
-  .aside { margin-top: 36px; }
   @media (max-width: 900px) { .fork { display: block; padding-top: 120px; } .copy .lead { margin-top: 24px; } }
 </style>

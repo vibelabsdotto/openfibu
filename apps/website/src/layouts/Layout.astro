@@ -32,7 +32,7 @@ const {
 
 const url = pageUrl(Astro.url.pathname);
 // The query changes with the picture, because link previews keep it by address.
-const socialImage = image ? absoluteUrl(image) : absoluteUrl("/opengraph-image?v=3");
+const socialImage = image ? absoluteUrl(image) : absoluteUrl("/opengraph-image?v=4");
 const structuredData = jsonLdGraph([organizationJsonLd(), websiteJsonLd(), ...jsonLd]);
 // Without a published post, a link to the blog leads to an empty page.
 const hasPosts = (await getPosts()).length > 0;
@@ -63,7 +63,7 @@ const clientId = import.meta.env.OPENPANEL_CLIENT_ID;
         <meta property="og:image:type" content="image/png" />
         <meta property="og:image:width" content="1200" />
         <meta property="og:image:height" content="630" />
-        <meta property="og:image:alt" content="OpenFibu. Gib deine Buchhaltung deinem Agenten." />
+        <meta property="og:image:alt" content="OpenFibu. Gib deine Buchhaltung ab." />
       </>
     )}
     <meta name="twitter:card" content="summary_large_image" />

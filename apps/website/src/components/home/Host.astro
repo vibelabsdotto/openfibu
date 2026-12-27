@@ -1,0 +1,32 @@
+---
+import CopyLine from "@/components/CopyLine.astro";
+---
+
+<section class="host">
+  <h2><span>Steht bei dir.</span> <span>Rund um die Uhr.</span></h2>
+  <div class="copy">
+    <p class="lead">Ein Befehl auf deinem Linux-Server.</p>
+    <CopyLine command="curl -fsSL https://openfibu.io/install.sh | sh" />
+    <ul>
+      <li><a href="/docs/coolify"><b>Du nutzt Coolify?</b><span>Datei einfügen, Adresse eintragen, HTTPS ist dabei.</span></a></li>
+      <li><a href="/docs/aktualisieren"><b>Neue Version?</b><span>Ein Klick. Vorher legt OpenFibu eine Sicherung an.</span></a></li>
+      <li><a href="/docs/faq"><b>Wer sieht deine Daten?</b><span>Wir nicht. Sie liegen auf deinem Server.</span></a></li>
+      <li><a href="/installieren"><b>Erst mal ausprobieren?</b><span>Läuft mit Docker auch auf deinem Rechner.</span></a></li>
+    </ul>
+  </div>
+</section>
+
+<style>
+  .host { display: grid; grid-template-columns: 1.15fr 1fr; gap: 90px; align-items: start; padding-top: 190px; }
+  h2 { font-size: clamp(40px, 5.4vw, 76px); line-height: 0.98; }
+  h2 span { display: block; }
+  .copy { min-width: 0; }
+  .lead { margin: 6px 0 16px; font-size: 21px; font-weight: 600; letter-spacing: -0.02em; }
+  ul { margin-top: 26px; list-style: none; }
+  li a { display: grid; gap: 1px; padding-block: 13px; border-bottom: 1px solid var(--border); font-size: 17px; }
+  li:last-child a { border: 0; }
+  li b { font-weight: 600; letter-spacing: -0.015em; }
+  li span { color: var(--fg-muted); }
+  li a:hover span { color: var(--fg); }
+  @media (max-width: 900px) { .host { display: block; padding-top: 120px; } .lead { margin-top: 26px; } }
+</style>
