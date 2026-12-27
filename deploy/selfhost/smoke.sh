@@ -174,6 +174,7 @@ docker start api-$ID web-$ID
 
 rename lost
 docker exec api-$ID rm /data/uploads/smoke.txt
+# The API is still starting here and has to end all the same, see restart above.
 docker stop web-$ID api-$ID
 docker exec postgres-$ID dropdb -U postgres --if-exists openfibu
 docker exec postgres-$ID createdb -U postgres -O openfibu_owner openfibu

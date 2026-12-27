@@ -65,8 +65,7 @@ async function bootstrap(): Promise<void> {
   );
   app.useGlobalFilters(new FlatErrorFilter());
 
-  // As the first process of a container a signal to itself would do nothing.
-  app.enableShutdownHooks([], { useProcessExit: true });
+  app.enableShutdownHooks();
   await app.listen(
     config.get<number>('PORT') ?? 3120,
     config.get<string>('HOST') ?? '0.0.0.0',

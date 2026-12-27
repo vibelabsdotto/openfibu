@@ -51,7 +51,7 @@ RUN curl --fail --location --retry 3 https://github.com/itplr-kosit/validator-co
 FROM node:26-trixie-slim AS runtime
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-      ca-certificates tzdata openjdk-21-jre-headless poppler-utils libxml2-utils \
+      ca-certificates tini tzdata openjdk-21-jre-headless poppler-utils libxml2-utils \
     && rm -rf /var/lib/apt/lists/*
 ENV NODE_ENV=production \
     PORT=3100 \
@@ -87,4 +87,7 @@ ENV OPENFIBU_VERSION=$VERSION
 EXPOSE 3100
 HEALTHCHECK --interval=30s --timeout=3s --start-period=30s --retries=3 \
   CMD ["node", "-e", "fetch(`http://127.0.0.1:${process.env.PORT||3100}/health`).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+# The first process of a container ignores SIGTERM unless it handles it, and the
+# API cannot while it still starts. Docker would wait and then kill it.
+ENTRYPOINT ["tini", "--"]
 CMD ["node", "apps/api/dist/src/main.js"]
