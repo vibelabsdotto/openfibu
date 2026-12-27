@@ -75,12 +75,13 @@ Alles außer den Funktionen in dieser Tabelle. Trage die Werte in `.env` ein und
 | Umsätze von Banken mit FinTS abrufen, siehe [Bankabruf](BANKING-FINTS.md) | `FINTS_PRODUCT_ID`, kostenlos bei der [FinTS-Leitstelle](https://www.fints.org/de/hersteller/produktregistrierung) | Vivid geht auch so, für andere Banken Kontoauszug als Datei hochladen |
 | E-Bilanz prüfen und an ELSTER senden | `ERIC_DIR`, `ELSTER_MANUFACTURER_ID`, siehe unten | Datei der E-Bilanz herunterladen |
 | Mit Google anmelden | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Mit E-Mail und Passwort anmelden |
-| Belege bei Cloudflare R2 speichern | `DOCUMENT_STORAGE=r2` und die vier Werte `R2_…` | Belege liegen auf deinem Rechner im Docker-Volume `openfibu_documents` |
+| Belege in einem eigenen Ordner speichern, zum Beispiel auf einem NAS | `DOCUMENTS_DIR`, voller Pfad | Belege liegen auf deinem Rechner im Docker-Volume `openfibu_documents` |
+| Belege in einem S3-Bucket speichern, zum Beispiel bei Hetzner, AWS oder Cloudflare R2 | `DOCUMENT_STORAGE=s3`, `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, alle sechs | Wie oben |
 | Links auf Impressum und Datenschutz | `IMPRINT_URL`, `PRIVACY_URL` | Keine Links |
 
 **Banken verbinden:** Das geht in der App unter Einstellungen, Bankzugänge. Die Zugangsdaten liegen verschlüsselt mit `FINTS_CREDENTIALS_KEY`, den `setup` erzeugt. Für Vivid brauchst du dort einen API-Schlüssel. Beschränkst du ihn auf IP-Adressen, trage die öffentliche IP-Adresse deines Servers ein. Ältere Installationen riefen Vivid über `openfibu bank vivid` ab. Diesen Befehl gibt es nicht mehr: Trage den Schlüssel einmal am vorhandenen Bankzugang ein und ersetze geplante Aufrufe durch `openfibu bank sync`.
 
-Entscheide dich vor dem ersten Beleg für den Speicherort. Vorhandene Belege ziehen beim Umschalten nicht um.
+**Speicherort der Belege:** Entscheide dich am besten vor dem ersten Beleg. Ein eigener Ordner muss unter Linux dem Benutzer 1000 gehören. Beim Start schreibt, liest und löscht OpenFibu eine Testdatei. Stimmen die Werte nicht, startet es nicht, und `docker compose logs files-check` nennt den Grund. Wechselst du später zu S3, bleiben vorhandene Belege im Volume und lesbar. `DOCUMENT_STORAGE=r2` mit den Werten `R2_…` gilt weiter. Anleitung für Hetzner und R2: [Belegspeicher](user/belegspeicher.md).
 
 **E-Bilanz senden:** Registriere dich auf [elster.de/entwickler](https://www.elster.de/entwickler). Dort bekommst du die Hersteller-ID und die Bibliothek ERiC. Entpacke ERiC für Linux x86-64 ab Version 44 in einen Ordner, mache ihn lesbar (`chmod -R a+rX <ordner>`) und trage den vollen Pfad als `ERIC_DIR` ein. Auf ARM-Geräten läuft ERiC nicht. Mit dem echten ERiC ist das Senden noch nicht geprüft, wähle deshalb zuerst „Prüfen“.
 
@@ -145,7 +146,7 @@ cp .env ../sicherung/openfibu.env
 docker compose up -d --wait
 ```
 
-Bewahre die Sicherung geschützt und auf einem anderen Gerät auf. Sie enthält deine Buchhaltung und alle Geheimnisse. Liegen Belege bei R2, sichere den Bucket zusätzlich. Der Z3-Export in OpenFibu ist keine Sicherung.
+Bewahre die Sicherung geschützt und auf einem anderen Gerät auf. Sie enthält deine Buchhaltung und alle Geheimnisse. Liegen Belege in einem S3-Bucket, sichere ihn zusätzlich. Der Z3-Export in OpenFibu ist keine Sicherung.
 
 ## Wiederherstellen
 
@@ -174,7 +175,7 @@ Eine Sicherung aus `backups` spielst du genauso zurück, nur ohne die Zeile mit 
 | „Die Datei .env fehlt“ | Bist du im Ordner von OpenFibu? Sonst den Befehl mit `setup` von oben ausführen |
 | Nach einem abgebrochenen Update ist OpenFibu aus | `docker compose up -d --wait`. Was passiert ist, steht in `.update/update.log` |
 | Port 3080 ist belegt | In `.env` `OPENFIBU_PORT` und den Port in `OPENFIBU_URL` ändern, dann `docker compose up -d --wait` |
-| Etwas startet nicht | `docker compose ps -a` zeigt, was steht. `docker compose logs db-roles db-upgrade api` zeigt den Grund |
+| Etwas startet nicht | `docker compose ps -a` zeigt, was steht. `docker compose logs db-roles db-upgrade files-check api` zeigt den Grund |
 | „Das Passwort in .env passt nicht zur vorhandenen Datenbank“ | Du bist in einem zweiten Ordner. Führe `docker compose up -d --wait` in dem Ordner aus, in dem OpenFibu bisher lag, oder nimm die `.env` aus deiner Sicherung |
 | `invite` sagt, OpenFibu ist schon eingerichtet | Melde dich mit deinem Konto an. Es wurde nichts geändert |
 | Passwort vergessen, ohne E-Mail-Versand | Richte den E-Mail-Versand ein und nutze „Passwort vergessen“ |
@@ -189,9 +190,10 @@ Eine Sicherung aus `backups` spielst du genauso zurück, nur ohne die Zeile mit 
 1. `postgres`: PostgreSQL 16, nur im internen Docker-Netz erreichbar.
 2. `db-roles`: legt zwei Datenbankzugänge an, einen für Aktualisierungen und einen mit weniger Rechten für den Betrieb.
 3. `db-upgrade`: bringt die Datenbank auf den Stand des Programms und beendet sich.
-4. `api`: bekommt nur den Zugang mit weniger Rechten.
-5. `web`: der einzige Dienst mit einem Port auf deinem Rechner, gebunden an `127.0.0.1`.
-6. `updater`: installiert neue Versionen, siehe [Aktualisieren](#aktualisieren).
+4. `files-check`: prüft mit einer Testdatei, ob sich Belege speichern lassen, und beendet sich.
+5. `api`: bekommt nur den Zugang mit weniger Rechten.
+6. `web`: der einzige Dienst mit einem Port auf deinem Rechner, gebunden an `127.0.0.1`.
+7. `updater`: installiert neue Versionen, siehe [Aktualisieren](#aktualisieren).
 
 `https` läuft nur mit eigener Domain, `invite` und `files-move` nur auf deinen Befehl. Die Rechte der beiden Zugänge stehen im [Rollenvertrag](../apps/api/src/database/runtime-role-contract.md).
 

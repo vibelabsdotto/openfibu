@@ -2,6 +2,12 @@ import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
+import {
+  GetObjectCommand,
+  PutObjectCommand,
+  S3Client,
+} from '@aws-sdk/client-s3';
 import { PNG } from 'pngjs';
 import { runWithTenant } from '../common/tenant';
 import { loadInvoiceLogoOriginal, storeInvoiceLogo } from './invoice-logo';
@@ -66,5 +72,37 @@ describe('invoice logo references', () => {
     await expect(as(tenant, () => load(ref))).rejects.toMatchObject({
       response: { error: 'invoice_logo_unavailable' },
     });
+  });
+
+  it('keeps a logo in a bucket readable and refuses another bucket', async () => {
+    const files = new Map<string, Buffer>();
+    const send = jest.spyOn(S3Client.prototype, 'send').mockImplementation(((
+      command: PutObjectCommand | GetObjectCommand,
+    ) => {
+      const key = `${command.input.Bucket}/${command.input.Key}`;
+      if (command instanceof PutObjectCommand)
+        files.set(key, command.input.Body as Buffer);
+      return Promise.resolve({ Body: Readable.from([files.get(key)]) });
+    }) as never);
+    try {
+      Object.assign(process.env, {
+        DOCUMENT_STORAGE: 's3',
+        S3_ENDPOINT: 'https://fsn1.your-objectstorage.com',
+        S3_REGION: 'fsn1',
+        S3_BUCKET: 'my.documents',
+        S3_ACCESS_KEY_ID: 'key',
+        S3_SECRET_ACCESS_KEY: 'secret',
+      });
+      const bytes = png(40);
+      const ref = await as(tenant, () => storeInvoiceLogo(bytes, 'image/png'));
+      const logo = await as(tenant, () => load(ref));
+      expect(logo?.bytes.equals(bytes)).toBe(true);
+      process.env.S3_BUCKET = 'another';
+      await expect(as(tenant, () => load(ref))).rejects.toMatchObject({
+        response: { error: 'invoice_logo_unavailable' },
+      });
+    } finally {
+      send.mockRestore();
+    }
   });
 });

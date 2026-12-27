@@ -42,6 +42,27 @@ const config = (file, env, ...options) => JSON.parse(execFileSync('docker', [
   'compose', '--env-file', env, '-f', file, ...options, 'config', '--format', 'json',
 ], { cwd: repo, env: { PATH: process.env.PATH }, encoding: 'utf8' }));
 
+test('documents lie in the volume, a folder or a bucket, and every service agrees', (t) => {
+  const { root, env } = folder(t);
+  setup(root);
+  const template = readFileSync(env, 'utf8');
+  const users = ({ services }) => ['api', 'files-check', 'files-move'].map((name) => services[name]);
+  const mount = (service) => {
+    const { type, source } = service.volumes.find(({ target }) => target === '/data');
+    return `${type} ${source}`;
+  };
+  assert.deepEqual(users(config('compose.selfhost.yaml', env, '--profile', '*')).map(mount), Array(3).fill('volume documents'));
+
+  // Every setting the template offers has to arrive.
+  const names = [...template.matchAll(/^# (DOCUMENT_STORAGE|S3_\w+)=/gm)].map((m) => m[1]);
+  assert.equal(names.length, 6);
+  writeFileSync(env, `${template}\nDOCUMENTS_DIR=/mnt/nas\n${names.map((name) => `${name}=test-${name}`).join('\n')}\n`);
+  for (const service of users(config('compose.selfhost.yaml', env, '--profile', '*'))) {
+    assert.equal(mount(service), 'bind /mnt/nas');
+    for (const name of names) assert.equal(service.environment[name], `test-${name}`);
+  }
+});
+
 test('the administrator and owner logins never reach the API', (t) => {
   const { root, env } = folder(t);
   setup(root);
@@ -53,7 +74,8 @@ test('the administrator and owner logins never reach the API', (t) => {
   assert.deepEqual(holders('POSTGRES_PASSWORD'), ['db-roles', 'postgres']);
   assert.deepEqual(holders('DB_OWNER_PASSWORD'), ['db-roles', 'db-upgrade', 'files-move']);
   assert.deepEqual(holders('DB_RUNTIME_PASSWORD'), ['api', 'db-roles', 'invite']);
-  assert.equal(services.api.depends_on['db-upgrade'].condition, 'service_completed_successfully');
+  for (const job of ['db-upgrade', 'files-check'])
+    assert.equal(services.api.depends_on[job].condition, 'service_completed_successfully');
 
   // Docker equals administrator rights: one service has it, and only the API reaches that one.
   const users = (part) => Object.keys(services).filter((name) => JSON.stringify(services[name]).includes(part));

@@ -17,7 +17,7 @@ Hier bringst du OpenFibu auf einen Server, den du mit [Coolify](https://coolify.
 
 Warnt der Browser direkt danach vor dem Zertifikat, warte eine halbe Minute und lade neu. Coolify holt es erst beim Start.
 
-`db-roles` und `db-upgrade` beenden sich danach von selbst. Das ist richtig so. `postgres`, `api` und `web` laufen weiter.
+`db-roles`, `db-upgrade` und `files-check` beenden sich danach von selbst. Das ist richtig so. `postgres`, `api` und `web` laufen weiter.
 
 Nimm nicht die Datei `compose.selfhost.yaml`. Coolify würde dort Hinweistexte als Passwörter einsetzen.
 
@@ -42,6 +42,12 @@ Danach fragt OpenFibu nach deinem Unternehmen. Weiter geht es unter [Einrichten]
 Die Werte für [E-Mail](./e-mail.md), [FinTS](./bankzugang-fints.md) und andere Dienste trägst du nicht in eine Datei `.env` ein, sondern beim Dienst unter **Environment Variables**. Die Namen sind dieselben. Klicke danach auf **Restart**.
 
 Werte, die mit `SERVICE_` beginnen, hat Coolify erzeugt. Ändere sie nicht. Mit anderen Passwörtern kommt OpenFibu nicht mehr an deine Daten.
+
+## Wo deine Belege liegen
+
+Coolify legt beim ersten Deploy ein Volume mit dem Namen `documents` an. Darin speichert OpenFibu Belege, ausgestellte Rechnungen und dein Logo. Du musst dafür nichts einrichten, und das Volume bleibt bei jedem Update erhalten.
+
+Sollen die Belege stattdessen in einem S3-Bucket liegen, trage die sechs Werte aus [Belegspeicher](./belegspeicher.md#s3-bucket) unter **Environment Variables** ein und klicke auf **Restart**. Stimmt ein Wert nicht, startet `api` nicht. Den Grund liest du unter **Logs** bei `files-check`. Einen eigenen Ordner über `DOCUMENTS_DIR` gibt es in Coolify nicht.
 
 ## Aktualisieren
 
@@ -72,7 +78,7 @@ cp /data/coolify/services/$ID/.env "$ZIEL/openfibu.env"
 docker start api-$ID web-$ID
 ```
 
-Kontrolliere danach, ob in dem Ordner `openfibu.dump`, `belege` und `openfibu.env` liegen und nicht leer sind. Kopiere ihn dann auf ein anderes Gerät. Er enthält deine ganze Buchhaltung und alle Geheimnisse. Wie du ihn gut aufbewahrst, steht unter [Sichern](./sichern.md#gut-aufbewahren).
+Kontrolliere danach, ob in dem Ordner `openfibu.dump`, `belege` und `openfibu.env` liegen und nicht leer sind. Liegen deine Belege in einem S3-Bucket, sichere ihn zusätzlich beim Anbieter. `belege` darf dann leer sein. Kopiere ihn dann auf ein anderes Gerät. Er enthält deine ganze Buchhaltung und alle Geheimnisse. Wie du ihn gut aufbewahrst, steht unter [Sichern](./sichern.md#gut-aufbewahren).
 
 ## Wiederherstellen
 
@@ -104,7 +110,7 @@ Bricht ein Befehl mit einem Fehler ab, führe die folgenden nicht aus. Hat alles
 | Was du siehst | Was du tust |
 | --- | --- |
 | „In BETTER_AUTH_SECRET steht ein Hinweistext“ | Du hast `compose.selfhost.yaml` eingefügt. Lösche den Dienst und lege ihn mit `compose.coolify.yaml` neu an. |
-| `api` startet nicht | Öffne beim Dienst **Logs** und dort `db-upgrade`. Die letzte Zeile nennt den Grund. |
+| `api` startet nicht | Öffne beim Dienst **Logs** und dort `db-upgrade` und `files-check`. Die letzte Zeile nennt den Grund. |
 | „Das Passwort passt nicht zur vorhandenen Datenbank“ | Trage unter **Environment Variables** bei `SERVICE_HEX_64_POSTGRES` wieder den alten Wert ein. Er steht in deiner Sicherung in `openfibu.env`. |
 | Du kommst nach der Anmeldung nicht weiter | Die Adresse bei `web` muss genau die sein, die du im Browser benutzt, mit `https://`. Klicke nach einer Änderung auf **Restart**. |
 | Der Befehl für den Link meldet, OpenFibu sei schon eingerichtet | Es gibt bereits ein Konto. War das nicht deins, lösche den Dienst samt Daten und beginne neu. |

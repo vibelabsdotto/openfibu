@@ -1,5 +1,8 @@
 import { DatabaseService } from '../src/database/database.service';
-import { validateDocumentStorageConfig } from '../src/documents/document-storage';
+import {
+  DocumentStorageError,
+  validateDocumentStorageConfig,
+} from '../src/documents/document-storage';
 import { moveFiles } from '../src/documents/files-move';
 
 /** Moves files from the database into the document storage; `--dry-run` only
@@ -32,7 +35,7 @@ export async function runFilesMove(): Promise<void> {
     // Own codes only: driver errors may carry credentials or rows.
     const { message } = error as Error;
     process.stderr.write(
-      `${/^[a-z_]+$/.test(message) ? message : 'files_move_failed'}\n`,
+      `${error instanceof DocumentStorageError || /^[a-z_]+$/.test(message) ? message : 'files_move_failed'}\n`,
     );
     process.exitCode = 1;
   } finally {

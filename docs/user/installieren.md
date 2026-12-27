@@ -110,11 +110,11 @@ OpenFibu läuft ohne weitere Konten. Diese Dienste kannst du später ergänzen:
 | Rechnungen und Mahnungen per E-Mail senden | Amazon SES, siehe [E-Mail](./e-mail.md) | PDF herunterladen und selbst senden |
 | Umsätze per FinTS abrufen, der Schnittstelle vieler deutscher Banken | Eine kostenlose Produkt-ID, siehe [Bankzugang mit FinTS](./bankzugang-fints.md) | [Kontoauszug hochladen](./kontoauszug.md) |
 | E-Bilanz prüfen und senden | ERiC, die Software der Finanzverwaltung, siehe [E-Bilanz](./e-bilanz.md) | Datei herunterladen |
-| Belege bei Cloudflare R2 speichern | `DOCUMENT_STORAGE=r2` und vier Werte mit `R2_` | Belege liegen im Docker-Volume `openfibu_documents` |
+| Belege auf einem NAS oder bei Hetzner, AWS oder Cloudflare R2 speichern | Einen Ordner oder einen S3-Bucket, siehe [Belegspeicher](./belegspeicher.md) | Belege liegen im Docker-Volume `openfibu_documents` |
 
 Die Werte trägst du in `.env` ein. Danach startest du mit `docker compose up -d --wait` neu.
 
-Entscheide dich vor dem ersten Beleg, wo Belege liegen sollen. Schaltest du später um, ziehen vorhandene Belege nicht mit.
+Wo Belege liegen, entscheidest du am besten vor dem ersten Beleg.
 
 ## Wenn etwas nicht klappt
 
@@ -124,7 +124,7 @@ Entscheide dich vor dem ersten Beleg, wo Belege liegen sollen. Schaltest du spä
 | „Die Datei .env fehlt“ oder „no configuration file provided“ | Du bist nicht im Ordner `openfibu`. Wechsle mit `cd` hinein. |
 | `permission denied` bei Docker auf Linux | Dein Benutzer darf Docker nicht direkt benutzen. Setze `sudo` vor den Befehl, zum Beispiel `sudo docker compose ps`. |
 | Port 3080 ist belegt | Ändere in `.env` den Wert `OPENFIBU_PORT` und die Zahl in `OPENFIBU_URL`. Danach `docker compose up -d --wait`. |
-| Ein Dienst startet nicht | `docker compose ps -a` zeigt, welcher. Den Grund nennt `docker compose logs db-roles db-upgrade api`. |
+| Ein Dienst startet nicht | `docker compose ps -a` zeigt, welcher. Den Grund nennt `docker compose logs db-roles db-upgrade files-check api`. |
 | „OpenFibu ist auf diesem Rechner schon eingerichtet“ | Die Meldung nennt den Ordner. Wechsle dorthin, Updates machst du [in der App](./aktualisieren.md). |
 | „In … fehlt die Datei .env“ oder „Das Passwort in .env passt nicht zur vorhandenen Datenbank“ | Dieser Ordner gehört nicht zu deinen Daten. Wechsle in den Ordner, in dem OpenFibu bisher lag, und gib `docker compose up -d --wait` ein. Gibt es ihn nicht mehr, lege die `.env` aus deiner [Sicherung](./sichern.md) in diesen Ordner. |
 | `invite` meldet, OpenFibu sei schon eingerichtet | Es gibt bereits ein Konto. Melde dich damit an. Weitere Personen [lädst du in der App ein](./benutzer.md). |

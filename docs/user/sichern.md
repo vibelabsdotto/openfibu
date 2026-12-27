@@ -36,7 +36,9 @@ OpenFibu ist währenddessen kurz nicht erreichbar. So passen Datenbank und Beleg
 
 Kontrolliere danach, ob im Ordner `sicherung` die Datei `openfibu.dump`, der Ordner `belege` und die Datei `openfibu.env` liegen und nicht leer sind.
 
-**Liegen deine Belege bei Cloudflare R2,** sichere zusätzlich den Speicherbereich dort. Der Ordner `belege` enthält sie dann nicht.
+Das gilt auch, wenn du einen [eigenen Ordner](./belegspeicher.md#eigener-ordner) für Belege eingetragen hast.
+
+**Liegen deine Belege in einem [S3-Bucket](./belegspeicher.md#s3-bucket),** sichere zusätzlich den Bucket beim Anbieter. Der Ordner `belege` enthält nur, was vor dem Wechsel gespeichert wurde, und darf leer sein.
 
 ## Gut aufbewahren
 
@@ -110,5 +112,6 @@ Ein Umzug ist eine Sicherung auf dem alten und eine Wiederherstellung auf dem ne
 
 ## Siehe auch
 
+- [Belegspeicher](./belegspeicher.md)
 - [Aktualisieren](./aktualisieren.md)
 - [Export für Prüfungen](./export.md)
