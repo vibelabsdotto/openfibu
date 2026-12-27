@@ -4,8 +4,8 @@
 # The same installation as compose.selfhost.yaml. Coolify creates the SERVICE_
 # values, serves HTTPS and pulls new images, so the https service and the tools
 # are missing here, the updater asks Coolify, and db-backup saves the database.
-# deploy/selfhost/selfhost.test.mjs compares both files. No variable may carry an error text for a missing value: Coolify
-# would take that text for the value.
+# deploy/selfhost/selfhost.test.mjs compares both files. No variable may carry
+# an error text for a missing value: Coolify would take that text for the value.
 x-api-image: &api-image
   image: ghcr.io/vibelabsdotto/openfibu-api:latest
 

@@ -220,11 +220,11 @@ const refused = (code) => Object.assign(new Error(code), { code });
  * `webhook` is the address Coolify shows as "Deploy webhook URL", `token` may
  * read and deploy there. Docker stays out of reach. */
 export function coolify({ webhook, token }) {
-  const ask = async (method, url) => {
+  const ask = async (method, url, seconds) => {
     const response = await fetch(url, {
       method,
       headers: { accept: 'application/json', authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(seconds * 1000),
     });
     if (!response.ok) throw new Error(`Coolify: ${response.status}`);
     return response.json();
@@ -232,11 +232,12 @@ export function coolify({ webhook, token }) {
   return {
     /** Returns the deployments to wait for. A service in Coolify has none. */
     async deploy() {
-      const { deployments = [] } = await ask('POST', webhook);
+      // For a service Coolify answers only after it has written all its files.
+      const { deployments = [] } = await ask('POST', webhook, 60);
       return deployments.map(({ deployment_uuid }) => deployment_uuid).filter(Boolean);
     },
     async states(deployments) {
-      return Promise.all(deployments.map(async (id) => (await ask('GET', new URL(`deployments/${id}`, webhook))).status));
+      return Promise.all(deployments.map(async (id) => (await ask('GET', new URL(`deployments/${id}`, webhook), 10)).status));
     },
   };
 }
