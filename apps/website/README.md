@@ -28,7 +28,7 @@ Entwicklung und fertiger Build laufen abwechselnd auf `http://127.0.0.1:3030`. D
 | `src/layouts/Layout.astro` | Kopf, Fuß, Farben und Metadaten |
 | `content/blog` | Beiträge, Regeln in `content/blog/AGENTS.md` |
 
-Die Zitate auf der Startseite stammen von Max. Gibt es Stimmen von anderen, ersetzen sie die Einträge in `src/components/home/Wall.astro`.
+Die Karte in `src/components/home/Founder.astro` ist von Max selbst. Zitate und Bewertungen kommen nur auf die Seite, wenn sie echt sind.
 
 ## Auslieferung
 

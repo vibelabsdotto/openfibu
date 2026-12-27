@@ -33,7 +33,7 @@ const screens = [
       />
     </div>
   </div>
-  <div class="phones-quotes">
+  <div class="phones-notes">
     <div class="tilt"><Note text="Läuft im Browser. Kein App Store, kein Download aufs Handy, kein Konto bei uns." href="/installieren" label="So kommt es auf deinen Rechner" /></div>
     <div class="tilt"><Note text="Rechnungen als PDF, ZUGFeRD oder XRechnung." href="/docs/rechnungen" label="Rechnungen schreiben" /></div>
     <div class="tilt"><Note text="Ein Abruf holt die Umsätze aller Konten, per FinTS oder Vivid." href="/docs/bankzugang-fints" label="Bankzugang einrichten" /></div>
@@ -102,20 +102,20 @@ const screens = [
     box-shadow: 0 20px 50px -10px #000;
   }
 
-  .phones-quotes {
+  .phones-notes {
     display: flex;
     gap: 56px;
     margin-top: 64px;
   }
 
-  .phones-quotes > :nth-child(1) { --r: -1.5deg; --quote-size: 27px; --quote-leading: 1.2; width: 430px; }
-  .phones-quotes > :nth-child(2) { --r: 2deg; width: 260px; margin-top: 72px; }
-  .phones-quotes > :nth-child(3) { --r: -2.5deg; --quote-size: 19px; --quote-leading: 1.3; width: 320px; margin-top: 18px; }
+  .phones-notes > :nth-child(1) { --r: -1.5deg; --note-size: 27px; --note-leading: 1.2; width: 430px; }
+  .phones-notes > :nth-child(2) { --r: 2deg; width: 260px; margin-top: 72px; }
+  .phones-notes > :nth-child(3) { --r: -2.5deg; --note-size: 19px; --note-leading: 1.3; width: 320px; margin-top: 18px; }
 
   @media (max-width: 1080px) {
     .phones { padding-top: 96px; }
     .phones-head { margin-left: 0; }
-    .phones-quotes { gap: 36px; }
+    .phones-notes { gap: 36px; }
   }
 
   @media (max-width: 1000px) {
@@ -126,10 +126,10 @@ const screens = [
     figure:nth-child(3) { margin-top: 84px; }
     figure:nth-child(4) { margin-top: 44px; }
     .live { bottom: 20px; left: 190px; width: min(66vw, 260px); }
-    .phones-quotes { flex-direction: column; margin-top: 28px; }
-    .phones-quotes > :nth-child(n) { width: auto; margin-top: 0; }
-    .phones-quotes > :nth-child(2) { margin-left: 26%; }
-    .phones-quotes > :nth-child(3) { margin-right: 14%; }
+    .phones-notes { flex-direction: column; margin-top: 28px; }
+    .phones-notes > :nth-child(n) { width: auto; margin-top: 0; }
+    .phones-notes > :nth-child(2) { margin-left: 26%; }
+    .phones-notes > :nth-child(3) { margin-right: 14%; }
     .phones-row {
       justify-content: start;
       gap: 16px;
