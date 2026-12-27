@@ -38,7 +38,7 @@ function sidebarFromReadme() {
 export default defineConfig({
   title: "OpenFibu-Docs",
   description: "OpenFibu installieren, benutzen und deinen Agenten damit arbeiten lassen.",
-  logo: { image: "/logo.svg", text: "OpenFibu", href: SITE },
+  logo: { image: "/icon.svg", text: "OpenFibu", href: SITE },
   github: { owner: "vibelabsdotto", repo: "openfibu", dir: "apps/docs" },
   theme: { mode: "dark", toggle: false },
   content: { root: DOCS_ROOT },
