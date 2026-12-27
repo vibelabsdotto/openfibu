@@ -19,7 +19,6 @@ const server = createServer((req, res) => middleware(req, res, () => assets(req,
   Number(process.env.PORT || 3020),
   process.env.HOST || (process.env.HOSTNAME === "0.0.0.0" ? "0.0.0.0" : "localhost"),
 )
-// The first process of a container ignores SIGTERM unless it handles it.
 // Running requests get five seconds, idle connections close at once.
 process.once("SIGTERM", () => {
   server.close(() => process.exit(0))
