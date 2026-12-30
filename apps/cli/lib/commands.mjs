@@ -1416,6 +1416,7 @@ Usage:
 
 Positionstitel und Positionsrabatt über --items JSON (items[].name, items[].discount).
 document_settings nimmt bei Angeboten nur subject, header_text, footer_text und discount an.
+**Text** in header_text, footer_text und --notes steht im PDF fett und rot.
 quote add sendet immer einen Wiederholungsschlüssel (--idempotency-key, sonst zufällig). Bei unklarem Ausgang denselben Befehl mit demselben Schlüssel wiederholen: derselbe Entwurf kommt zurück; anderer Inhalt → 409 idempotency_conflict.
 quote update mit Inhalt braucht --expected-version (draft_version aus invoice show --id <id>). Abweichung → 409 draft_version_conflict. Statuswechsel (--status) ohne Version.`;
 

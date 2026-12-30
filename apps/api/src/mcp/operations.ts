@@ -157,13 +157,16 @@ const terms: JsonSchema = {
     text: { type: 'string', maxLength: 2000 },
   },
 };
+/** Works in every free text of an invoice or quote (invoices/highlight.ts). */
+const HIGHLIGHT = '**Text** steht im PDF fett und rot.';
+const extraText = text(`Zusatztext unter den Positionen. ${HIGHLIGHT}`);
 const settings: JsonSchema = {
   type: 'object',
   description: 'Texte und Regeln des Dokuments. Alles freiwillig.',
   properties: {
     subject: text('Betreff'),
-    header_text: text('Text vor den Positionen'),
-    footer_text: text('Text nach den Positionen'),
+    header_text: text(`Text vor den Positionen. ${HIGHLIGHT}`),
+    footer_text: text(`Text nach den Positionen. ${HIGHLIGHT}`),
     contact_person: { type: 'string' },
     cost_center: { type: 'string' },
     currency: choice(['EUR', 'USD', 'GBP', 'CHF']),
@@ -212,7 +215,7 @@ const saleFields: Record<string, JsonSchema> = {
   document_settings: settings,
   items: { type: 'array', minItems: 1, maxItems: 200, items: item },
   buyer_reference: text('Referenz oder Leitweg-ID des Kunden'),
-  notes: { type: 'string' },
+  notes: extraText,
   document_ids: ids('Anhänge aus invoices.upload_attachment'),
   recipient: {
     type: 'object',
@@ -1254,7 +1257,7 @@ export const OPERATIONS: readonly Operation[] = [
         contact_id: saleFields.contact_id,
         payment_terms: terms,
         items: saleFields.items,
-        notes: { type: 'string' },
+        notes: extraText,
         buyer_snapshot: party,
       },
       required: ['name', 'contact_id', 'payment_terms', 'items'],
@@ -1271,7 +1274,7 @@ export const OPERATIONS: readonly Operation[] = [
         contact_id: saleFields.contact_id,
         payment_terms: terms,
         items: saleFields.items,
-        notes: { type: 'string' },
+        notes: extraText,
         buyer_snapshot: party,
       },
       required: ['expected_version'],

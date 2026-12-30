@@ -22,6 +22,8 @@ export const INVOICE_REQUIRED_FIELDS_HELP = `Vollständige Rechnungsentwürfe un
   Weitere document_settings: subject, header_text, footer_text (Betreff, Einleitung,
   Schlusstext), cash_discount (Skonto {"days":7,"percent":"2"}), contact_person,
   cost_center, payment_method (bank_transfer, cash, direct_debit nur ZUGFeRD).
+  Hervorheben: '**Neue IBAN**' in header_text, footer_text oder --notes steht im PDF
+  fett und rot, in ZUGFeRD und XRechnung ohne Sternchen. Gilt auch für Angebote.
   Referenz oder Leitweg-ID ist --buyer-reference. Unbekannte Schlüssel lehnt die API ab.
   invoice preview erzeugt das Entwurfs-PDF, ohne zu speichern.
   invoice pdf <uuid> --out ./rechnung.pdf lädt das PDF. PDF ist keine XRechnung;

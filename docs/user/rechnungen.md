@@ -25,6 +25,7 @@ Das geht außerdem:
 | Nachlass geben | **Rabatt** je Position oder **Gesamtrabatt** |
 | Gespeicherte Leistungen einfügen | **Aus Produkten** |
 | Text vor oder nach den Positionen | **Betreff und Einleitung**, **Schlusstext** |
+| Einen Hinweis hervorheben | Wörter in Einleitung oder Schlusstext markieren und auf **Hervorheben** klicken. Im PDF stehen sie fett und rot. Ein zweiter Klick nimmt es zurück. |
 | Englische Rechnung, Skonto, Ansprechperson, Leitweg-ID | **Weitere Optionen** |
 
 Ein Entwurf hat noch keine Nummer. Du kannst ihn beliebig ändern oder löschen.
@@ -43,6 +44,12 @@ openfibu invoice preview --draft-id <rechnungs-id> --out ./vorschau.pdf
 ```
 
 Eine Position besteht aus Text, Menge, Nettopreis, Steuersatz, Einheit, Beginn und Ende der Leistung.
+
+Zum Hervorheben setzt dein Agent zwei Sternchen um die Wörter, zum Beispiel im Schlusstext:
+
+```sh
+openfibu invoice add … --document-settings '{"footer_text":"**Neue Bankverbindung:** Bitte nur noch auf die IBAN unten überweisen."}'
+```
 
 ## Format wählen
 

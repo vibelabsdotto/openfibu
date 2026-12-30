@@ -1,8 +1,8 @@
 "use client";
 
 import { formatDate, formatMinor, EMPTY } from "@/lib/format";
-import { useState, type ComponentProps, type ReactNode } from "react";
-import { PackageIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import { useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { HighlighterIcon, PackageIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -39,6 +39,7 @@ import {
   ComboboxTrigger,
 } from "@/components/ui/combobox";
 import { invoiceError } from "@/lib/invoice-api";
+import { toggleHighlight, withoutHighlight } from "@/lib/highlight";
 import { articlesQuery, type Article } from "@/lib/invoice-queries";
 import { useResourceQuery } from "@/lib/resources";
 import { useSignedIn } from "@/lib/use-session";
@@ -113,6 +114,7 @@ export function InvoiceTextarea({
   issues,
   value,
   onValue,
+  highlight = false,
   ...props
 }: {
   path: string;
@@ -120,16 +122,47 @@ export function InvoiceTextarea({
   issues: FieldIssue[];
   value: string;
   onValue: (value: string) => void;
+  /** Offers bold red text for the PDF. */
+  highlight?: boolean;
 } & Omit<ComponentProps<typeof Textarea>, "value" | "onChange">) {
   const errors = fieldErrors(issues, path);
+  const field = useRef<HTMLTextAreaElement>(null);
+  function toggle() {
+    const element = field.current;
+    if (!element) return;
+    const next = toggleHighlight(value, element.selectionStart, element.selectionEnd);
+    onValue(next.value);
+    requestAnimationFrame(() => {
+      element.focus();
+      element.setSelectionRange(next.start, next.end);
+    });
+  }
   return (
     <Field
       data-invalid={!!errors.length}
       data-disabled={props.disabled}
       className="min-w-0"
     >
-      <FieldLabel htmlFor={`invoice-${path}`}>{label}</FieldLabel>
+      {highlight ? (
+        <div className="flex items-center justify-between gap-2">
+          <FieldLabel htmlFor={`invoice-${path}`}>{label}</FieldLabel>
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            disabled={props.disabled || !value.trim()}
+            aria-label={`Auswahl in ${label} hervorheben`}
+            onClick={toggle}
+          >
+            <HighlighterIcon data-icon="inline-start" />
+            Hervorheben
+          </Button>
+        </div>
+      ) : (
+        <FieldLabel htmlFor={`invoice-${path}`}>{label}</FieldLabel>
+      )}
       <Textarea
+        ref={field}
         id={`invoice-${path}`}
         value={value}
         aria-invalid={!!errors.length}
@@ -137,6 +170,9 @@ export function InvoiceTextarea({
         onChange={(event) => onValue(event.target.value)}
         {...props}
       />
+      {highlight && withoutHighlight(value) !== value && (
+        <FieldDescription>Text zwischen ** steht im PDF fett und rot.</FieldDescription>
+      )}
       {errors.length > 0 && <FieldError id={`error-${path}`} errors={errors} />}
     </Field>
   );

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { highlightedPieces } from '../invoices/pdf.testing';
 import { startApi } from './app.testing';
 import { connect } from './client.testing';
 
@@ -172,6 +173,8 @@ describe('MCP on PostgreSQL', () => {
           tax_rate: 19,
         },
       ],
+      notes: 'Bitte **neue IBAN** beachten',
+      document_settings: { footer_text: '**Danke** für den Auftrag' },
     });
     expect(draft).toMatchObject({
       gross_total_eur: '238.00',
@@ -193,6 +196,7 @@ describe('MCP on PostgreSQL', () => {
     const bytes = Buffer.from(await file.arrayBuffer());
     expect(bytes.subarray(0, 5).toString()).toBe('%PDF-');
     expect(bytes.length).toBe(pdf.json.bytes);
+    expect(highlightedPieces(bytes)).toBe(2);
 
     const inline = await mcp.download('invoices.pdf', { id: draft.id }, true);
     expect(inline.content[1]).toMatchObject({

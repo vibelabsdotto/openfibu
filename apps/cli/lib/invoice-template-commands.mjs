@@ -12,6 +12,7 @@ export const INVOICE_TEMPLATE_HELP = `Rechnungsvorlagen ohne automatische Serie:
   invoice-template rm <uuid>
   invoice-template add --name <name> --idempotency-key <uuid> --contact-id <uuid>
       --payment-terms '<JSON-Objekt>' --items '<JSON-Array>' [--notes <text>]
+      **Text** in --notes steht im PDF fett und rot.
   invoice-template add --name <name> --idempotency-key <uuid>
       --from-invoice-json '<Ausgabe von invoice show --json>'
       --template-periods '[{"kind":"month","offset":-1},{"kind":"month","offset":0}]'

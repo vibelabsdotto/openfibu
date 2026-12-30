@@ -6,7 +6,7 @@ Hier schreibst du ein Angebot, machst daraus eine Rechnung und erinnerst Kunden,
 
 1. Öffne **Rechnungen** und den Reiter **Angebote**. Klicke auf **Angebot erstellen**.
 2. Wähle den Kunden und trage Angebotsdatum und „Gültig bis“ ein.
-3. Füge die Positionen hinzu. Das geht wie bei [Rechnungen](./rechnungen.md), auch mit Rabatten.
+3. Füge die Positionen hinzu. Das geht wie bei [Rechnungen](./rechnungen.md), auch mit Rabatten und hervorgehobenem Text.
 4. Klicke auf **Angebot speichern**.
 
 Das Angebot ist jetzt ein Entwurf. Mit **Bearbeiten** änderst du es, solange es niemand bekommen hat. Zahlungsart, Skonto und Anhänge gibt es bei Angeboten nicht. Sie kommen erst in die Rechnung.

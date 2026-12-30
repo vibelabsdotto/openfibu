@@ -1,4 +1,5 @@
 import { type Invoice } from "@/lib/invoices"
+import { HighlightedText } from "./highlighted-text"
 import { EMPTY, formatDate, formatMonth } from "@/lib/format"
 
 const regionNames = new Intl.DisplayNames(["de"], { type: "region" })
@@ -32,12 +33,12 @@ const detailLabels: Record<string, string> = {
 function text(value: unknown) {
   return typeof value === "string" && value.trim() ? value : null
 }
-function TextValue({ label, value }: { label: string; value: unknown }) {
+function TextValue({ label, value, highlight = false }: { label: string; value: unknown; highlight?: boolean }) {
   const shown = text(value)
   if (!shown) return null
   return <div className="flex min-w-0 flex-col gap-0.5">
     <dt className="text-muted-foreground">{label}</dt>
-    <dd className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{shown}</dd>
+    <dd className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{highlight ? <HighlightedText text={shown} /> : shown}</dd>
   </div>
 }
 function Snapshot({ title, value }: { title: string; value: Record<string, unknown> }) {
@@ -79,8 +80,8 @@ export function InvoiceRetainedDetails({ invoice }: { invoice: Invoice }) {
       <TextValue label="Ansprechperson" value={settings?.contact_person} />
       <TextValue label="Kostenstelle des Kunden" value={settings?.cost_center} />
       <TextValue label="Betreff" value={settings?.subject} />
-      <TextValue label="Einleitung" value={settings?.header_text} />
-      <TextValue label="Schlusstext" value={settings?.footer_text} />
+      <TextValue label="Einleitung" value={settings?.header_text} highlight />
+      <TextValue label="Schlusstext" value={settings?.footer_text} highlight />
       <TextValue label="Steuerhinweis" value={settings?.tax_exemption_reason} />
     </dl>
   </div>

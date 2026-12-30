@@ -361,6 +361,7 @@ function QuoteFields({
         <InvoiceTextarea
           path="notes"
           label="Zusatztext, optional"
+          highlight
           rows={3}
           maxLength={4000}
           value={form.notes}
