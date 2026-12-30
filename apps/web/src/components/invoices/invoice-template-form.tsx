@@ -602,6 +602,7 @@ function TemplateForm({
               <InvoiceTextarea
                 path="notes"
                 label="Zusatztext"
+                highlight
                 value={notes}
                 maxLength={10000}
                 disabled={locked}

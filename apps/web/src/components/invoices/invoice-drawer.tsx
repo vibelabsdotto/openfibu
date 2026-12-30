@@ -37,6 +37,7 @@ import {
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { HighlightedText } from "./highlighted-text";
 import { InvoiceSelect } from "./invoice-fields";
 import { invoiceStatusLabel, notSent } from "./invoice-table-columns";
 import { formatDate } from "@/lib/format";
@@ -748,7 +749,7 @@ export function InvoiceDrawer({
                   <section className="flex flex-col gap-2 text-sm">
                     <h3 className="font-medium">Zusatztext</h3>
                     <p className="whitespace-pre-wrap break-words text-muted-foreground">
-                      {invoice.notes}
+                      <HighlightedText text={invoice.notes} />
                     </p>
                   </section>
                 )}

@@ -148,7 +148,7 @@ const CONDITIONAL = {
   'booking evidence add': [{ when: { kind: 'internal_exception' }, required: ['reason', 'no-input-vat'], values: { 'no-input-vat': 'true' } }, { when: { kind: 'capture_review' }, required: ['reason'] }],
   'report account-statement': [{ when: { format: 'csv' }, required: ['out'] }],
 };
-const QUOTE_NOTE = 'Angebotsentwurf. Positionen per --item oder --items JSON (items[].name als Positionstitel, items[].discount {"kind":"percent"|"amount","value":"10"}). --document-settings nimmt bei Angeboten nur subject, header_text, footer_text und discount an, andere Schlüssel lehnt die API mit 422 invoice_required_fields (code unsupported) ab. Summen rechnen mit Rabatten wie Rechnungen. quote preview zeigt das PDF, quote convert erzeugt einen Rechnungsentwurf im Format ZUGFeRD.';
+const QUOTE_NOTE = 'Angebotsentwurf. Positionen per --item oder --items JSON (items[].name als Positionstitel, items[].discount {"kind":"percent"|"amount","value":"10"}). --document-settings nimmt bei Angeboten nur subject, header_text, footer_text und discount an, andere Schlüssel lehnt die API mit 422 invoice_required_fields (code unsupported) ab. Summen rechnen mit Rabatten wie Rechnungen. **Text** in header_text, footer_text und --notes steht im PDF fett und rot. quote preview zeigt das PDF, quote convert erzeugt einen Rechnungsentwurf im Format ZUGFeRD.';
 const NOTES = {
   'period preview': PERIOD_HELP,
   'period lock': PERIOD_HELP,

@@ -5,6 +5,7 @@ import type { InvoiceShape } from './invoices.service';
 import { formatPlain, toEur } from '../money';
 import { hasAmounts } from './required-fields/validation';
 import { REVERSE_CHARGE_STATEMENT } from './eu-reverse-charge';
+import { highlightGlyphs, type Glyph } from './highlight';
 import {
   computeInvoiceAmounts,
   type InvoiceDiscount,
@@ -57,6 +58,7 @@ const RIGHT = LEFT + WIDTH;
 const INK = '#16232e';
 const MUTED = '#4a5a66';
 const RULE = '#dfe4e7';
+const HIGHLIGHT = '#b42318';
 
 export const FONT_REGULAR = 'InvoiceSans';
 export const FONT_BOLD = 'InvoiceSans-Bold';
@@ -126,36 +128,55 @@ function title(invoice: PdfInvoiceShape): string {
         : `${kind}sentwurf`
     : `${kind} ${invoice.number}`;
 }
+const joined = (glyphs: Glyph[]) => glyphs.map((glyph) => glyph.ch).join('');
+/** Break at spaces; a word wider than the line breaks inside. */
+function wrap(glyphs: Glyph[], fits: (line: Glyph[]) => boolean): Glyph[][] {
+  const result: Glyph[][] = [];
+  let line: Glyph[] = [];
+  let word: Glyph[] = [];
+  const endWord = () => {
+    if (!word.length) return;
+    const highlighted = !!line.at(-1)?.highlighted && word[0].highlighted;
+    const next = line.length
+      ? [...line, { ch: ' ', highlighted }, ...word]
+      : word;
+    if (fits(next)) line = next;
+    else {
+      if (line.length) result.push(line);
+      line = [];
+      for (const glyph of word) {
+        if (line.length && !fits([...line, glyph])) {
+          result.push(line);
+          line = [];
+        }
+        line.push(glyph);
+      }
+    }
+    word = [];
+  };
+  const endLine = () => {
+    endWord();
+    result.push(line);
+    line = [];
+  };
+  for (const glyph of glyphs) {
+    if (glyph.ch === '\n') endLine();
+    else if (/\s/.test(glyph.ch)) endWord();
+    else word.push(glyph);
+  }
+  endLine();
+  return result;
+}
 /** Pre-wrap all cells so PDFKit cannot advance only one column to another page. */
 export function lines(
   doc: PDFKit.PDFDocument,
   text: string,
   width: number,
 ): string[] {
-  return text.split(/\r?\n/).flatMap((paragraph) => {
-    const result: string[] = [];
-    let line = '';
-    for (const word of paragraph.trim().split(/\s+/).filter(Boolean)) {
-      const next = line ? `${line} ${word}` : word;
-      if (doc.widthOfString(next) <= width) {
-        line = next;
-        continue;
-      }
-      if (line) {
-        result.push(line);
-        line = '';
-      }
-      for (const ch of word) {
-        if (line && doc.widthOfString(line + ch) > width) {
-          result.push(line);
-          line = '';
-        }
-        line += ch;
-      }
-    }
-    result.push(line);
-    return result;
-  });
+  const plain = [...text].map((ch) => ({ ch, highlighted: false }));
+  return wrap(plain, (line) => doc.widthOfString(joined(line)) <= width).map(
+    joined,
+  );
 }
 
 /** Room for the seller logo in points. */
@@ -343,6 +364,42 @@ export function renderInvoicePdf(
       const space = (amount: number) => {
         doc.y += amount;
       };
+      /** Free text of the user; highlighted parts are bold and red. */
+      const flowText = (text: string, gap: number, color: string) => {
+        const parts = (line: Glyph[]) => {
+          const result: Glyph[][] = [];
+          for (const glyph of line) {
+            const last = result.at(-1);
+            if (last?.[0].highlighted === glyph.highlighted) last.push(glyph);
+            else result.push([glyph]);
+          }
+          return result;
+        };
+        const width = (part: Glyph[]) =>
+          doc
+            .font(part[0].highlighted ? FONT_BOLD : FONT_REGULAR)
+            .widthOfString(joined(part));
+        doc.fontSize(9);
+        const wrapped = wrap(
+          highlightGlyphs(text),
+          (line) =>
+            parts(line).reduce((sum, part) => sum + width(part), 0) <= WIDTH,
+        );
+        for (const line of wrapped) {
+          if (doc.y + gap > bodyBottom) newPage();
+          const y = doc.y;
+          let x = LEFT;
+          for (const part of parts(line)) {
+            const partWidth = width(part);
+            doc.fillColor(part[0].highlighted ? HIGHLIGHT : color);
+            textLine(joined(part), x, y, WIDTH);
+            x += partWidth;
+          }
+          doc.y = y + gap;
+        }
+        doc.font(FONT_REGULAR).fillColor(color);
+        doc.x = LEFT;
+      };
 
       // Small seller logo above the right-hand company address.
       if (logo)
@@ -517,7 +574,7 @@ export function renderInvoicePdf(
         space(10);
       }
       if (settings.header_text) {
-        flow(settings.header_text, 9, WIDTH, LEFT, 13);
+        flowText(settings.header_text, 13, INK);
         space(16);
       }
 
@@ -900,12 +957,11 @@ export function renderInvoicePdf(
         space(8);
       }
       if (invoice.notes) {
-        doc.fillColor(MUTED);
-        flow(invoice.notes, 9, WIDTH, LEFT, 12.5);
+        flowText(invoice.notes, 12.5, MUTED);
       }
       if (settings.footer_text) {
         space(12);
-        flow(settings.footer_text, 9, WIDTH, LEFT, 12.5);
+        flowText(settings.footer_text, 12.5, MUTED);
       }
 
       // Pathological legal fields remain complete in an appendix, never clipped.

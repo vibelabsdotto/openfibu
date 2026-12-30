@@ -3,6 +3,7 @@
 import { formatDate } from "@/lib/format";
 import { useState, type ReactNode } from "react";
 import { ChevronDownIcon } from "lucide-react";
+import { withoutHighlight } from "@/lib/highlight";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -178,6 +179,7 @@ export function InvoiceHeaderFields({
         <InvoiceTextarea
           path="document_settings.header_text"
           label="Einleitung"
+          highlight
           value={settings.header_text ?? ""}
           onValue={(header_text) =>
             onChange({ ...form, document_settings: { ...settings, header_text } })
@@ -202,7 +204,7 @@ export function InvoiceFooterFields({
   return (
     <InvoiceOptionalSection
       title="Schlusstext"
-      summary={settings.footer_text ? settings.footer_text.split("\n")[0] : "Optional, erscheint unter den Positionen"}
+      summary={settings.footer_text ? withoutHighlight(settings.footer_text).split("\n")[0] : "Optional, erscheint unter den Positionen"}
       defaultOpen={!!settings.footer_text}
       forceOpen={hasIssue(issues, ["document_settings.footer_text"])}
     >
@@ -211,6 +213,7 @@ export function InvoiceFooterFields({
         <InvoiceTextarea
           path="document_settings.footer_text"
           label="Schlusstext"
+          highlight
           value={settings.footer_text ?? ""}
           onValue={(footer_text) =>
             onChange({ ...form, document_settings: { ...settings, footer_text } })
@@ -555,6 +558,7 @@ export function InvoiceDocumentOptions({
           <InvoiceTextarea
             path="notes"
             label="Zusatztext"
+            highlight
             rows={3}
             value={form.notes}
             maxLength={10000}

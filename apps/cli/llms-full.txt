@@ -131,6 +131,8 @@ Vollständige Rechnungsentwürfe und Vorlagen:
   Weitere document_settings: subject, header_text, footer_text (Betreff, Einleitung,
   Schlusstext), cash_discount (Skonto {"days":7,"percent":"2"}), contact_person,
   cost_center, payment_method (bank_transfer, cash, direct_debit nur ZUGFeRD).
+  Hervorheben: '**Neue IBAN**' in header_text, footer_text oder --notes steht im PDF
+  fett und rot, in ZUGFeRD und XRechnung ohne Sternchen. Gilt auch für Angebote.
   Referenz oder Leitweg-ID ist --buyer-reference. Unbekannte Schlüssel lehnt die API ab.
   invoice preview erzeugt das Entwurfs-PDF, ohne zu speichern.
   invoice pdf <uuid> --out ./rechnung.pdf lädt das PDF. PDF ist keine XRechnung;
@@ -197,6 +199,7 @@ Rechnungsvorlagen ohne automatische Serie:
   invoice-template rm <uuid>
   invoice-template add --name <name> --idempotency-key <uuid> --contact-id <uuid>
       --payment-terms '<JSON-Objekt>' --items '<JSON-Array>' [--notes <text>]
+      **Text** in --notes steht im PDF fett und rot.
   invoice-template add --name <name> --idempotency-key <uuid>
       --from-invoice-json '<Ausgabe von invoice show --json>'
       --template-periods '[{"kind":"month","offset":-1},{"kind":"month","offset":0}]'
@@ -6644,6 +6647,8 @@ Vollständige Rechnungsentwürfe und Vorlagen:
   Weitere document_settings: subject, header_text, footer_text (Betreff, Einleitung,
   Schlusstext), cash_discount (Skonto {"days":7,"percent":"2"}), contact_person,
   cost_center, payment_method (bank_transfer, cash, direct_debit nur ZUGFeRD).
+  Hervorheben: '**Neue IBAN**' in header_text, footer_text oder --notes steht im PDF
+  fett und rot, in ZUGFeRD und XRechnung ohne Sternchen. Gilt auch für Angebote.
   Referenz oder Leitweg-ID ist --buyer-reference. Unbekannte Schlüssel lehnt die API ab.
   invoice preview erzeugt das Entwurfs-PDF, ohne zu speichern.
   invoice pdf <uuid> --out ./rechnung.pdf lädt das PDF. PDF ist keine XRechnung;
@@ -7318,6 +7323,8 @@ Vollständige Rechnungsentwürfe und Vorlagen:
   Weitere document_settings: subject, header_text, footer_text (Betreff, Einleitung,
   Schlusstext), cash_discount (Skonto {"days":7,"percent":"2"}), contact_person,
   cost_center, payment_method (bank_transfer, cash, direct_debit nur ZUGFeRD).
+  Hervorheben: '**Neue IBAN**' in header_text, footer_text oder --notes steht im PDF
+  fett und rot, in ZUGFeRD und XRechnung ohne Sternchen. Gilt auch für Angebote.
   Referenz oder Leitweg-ID ist --buyer-reference. Unbekannte Schlüssel lehnt die API ab.
   invoice preview erzeugt das Entwurfs-PDF, ohne zu speichern.
   invoice pdf <uuid> --out ./rechnung.pdf lädt das PDF. PDF ist keine XRechnung;
@@ -8261,6 +8268,8 @@ Vollständige Rechnungsentwürfe und Vorlagen:
   Weitere document_settings: subject, header_text, footer_text (Betreff, Einleitung,
   Schlusstext), cash_discount (Skonto {"days":7,"percent":"2"}), contact_person,
   cost_center, payment_method (bank_transfer, cash, direct_debit nur ZUGFeRD).
+  Hervorheben: '**Neue IBAN**' in header_text, footer_text oder --notes steht im PDF
+  fett und rot, in ZUGFeRD und XRechnung ohne Sternchen. Gilt auch für Angebote.
   Referenz oder Leitweg-ID ist --buyer-reference. Unbekannte Schlüssel lehnt die API ab.
   invoice preview erzeugt das Entwurfs-PDF, ohne zu speichern.
   invoice pdf <uuid> --out ./rechnung.pdf lädt das PDF. PDF ist keine XRechnung;
@@ -9541,6 +9550,8 @@ Vollständige Rechnungsentwürfe und Vorlagen:
   Weitere document_settings: subject, header_text, footer_text (Betreff, Einleitung,
   Schlusstext), cash_discount (Skonto {"days":7,"percent":"2"}), contact_person,
   cost_center, payment_method (bank_transfer, cash, direct_debit nur ZUGFeRD).
+  Hervorheben: '**Neue IBAN**' in header_text, footer_text oder --notes steht im PDF
+  fett und rot, in ZUGFeRD und XRechnung ohne Sternchen. Gilt auch für Angebote.
   Referenz oder Leitweg-ID ist --buyer-reference. Unbekannte Schlüssel lehnt die API ab.
   invoice preview erzeugt das Entwurfs-PDF, ohne zu speichern.
   invoice pdf <uuid> --out ./rechnung.pdf lädt das PDF. PDF ist keine XRechnung;
@@ -9665,6 +9676,7 @@ Rechnungsvorlagen ohne automatische Serie:
   invoice-template rm <uuid>
   invoice-template add --name <name> --idempotency-key <uuid> --contact-id <uuid>
       --payment-terms '<JSON-Objekt>' --items '<JSON-Array>' [--notes <text>]
+      **Text** in --notes steht im PDF fett und rot.
   invoice-template add --name <name> --idempotency-key <uuid>
       --from-invoice-json '<Ausgabe von invoice show --json>'
       --template-periods '[{"kind":"month","offset":-1},{"kind":"month","offset":0}]'
@@ -9753,6 +9765,7 @@ Rechnungsvorlagen ohne automatische Serie:
   invoice-template rm <uuid>
   invoice-template add --name <name> --idempotency-key <uuid> --contact-id <uuid>
       --payment-terms '<JSON-Objekt>' --items '<JSON-Array>' [--notes <text>]
+      **Text** in --notes steht im PDF fett und rot.
   invoice-template add --name <name> --idempotency-key <uuid>
       --from-invoice-json '<Ausgabe von invoice show --json>'
       --template-periods '[{"kind":"month","offset":-1},{"kind":"month","offset":0}]'
@@ -9995,6 +10008,7 @@ Rechnungsvorlagen ohne automatische Serie:
   invoice-template rm <uuid>
   invoice-template add --name <name> --idempotency-key <uuid> --contact-id <uuid>
       --payment-terms '<JSON-Objekt>' --items '<JSON-Array>' [--notes <text>]
+      **Text** in --notes steht im PDF fett und rot.
   invoice-template add --name <name> --idempotency-key <uuid>
       --from-invoice-json '<Ausgabe von invoice show --json>'
       --template-periods '[{"kind":"month","offset":-1},{"kind":"month","offset":0}]'
@@ -10949,7 +10963,7 @@ Beispiel:
 ### quote add
 
 openfibu quote add
-Angebotsentwurf. Positionen per --item oder --items JSON (items[].name als Positionstitel, items[].discount {"kind":"percent"|"amount","value":"10"}). --document-settings nimmt bei Angeboten nur subject, header_text, footer_text und discount an, andere Schlüssel lehnt die API mit 422 invoice_required_fields (code unsupported) ab. Summen rechnen mit Rabatten wie Rechnungen. quote preview zeigt das PDF, quote convert erzeugt einen Rechnungsentwurf im Format ZUGFeRD.
+Angebotsentwurf. Positionen per --item oder --items JSON (items[].name als Positionstitel, items[].discount {"kind":"percent"|"amount","value":"10"}). --document-settings nimmt bei Angeboten nur subject, header_text, footer_text und discount an, andere Schlüssel lehnt die API mit 422 invoice_required_fields (code unsupported) ab. Summen rechnen mit Rabatten wie Rechnungen. **Text** in header_text, footer_text und --notes steht im PDF fett und rot. quote preview zeigt das PDF, quote convert erzeugt einen Rechnungsentwurf im Format ZUGFeRD.
 Wirkung: write
 Optionen:
   --instance <url>
@@ -11149,7 +11163,7 @@ Beispiel:
 ### quote update
 
 openfibu quote update
-Angebotsentwurf. Positionen per --item oder --items JSON (items[].name als Positionstitel, items[].discount {"kind":"percent"|"amount","value":"10"}). --document-settings nimmt bei Angeboten nur subject, header_text, footer_text und discount an, andere Schlüssel lehnt die API mit 422 invoice_required_fields (code unsupported) ab. Summen rechnen mit Rabatten wie Rechnungen. quote preview zeigt das PDF, quote convert erzeugt einen Rechnungsentwurf im Format ZUGFeRD.
+Angebotsentwurf. Positionen per --item oder --items JSON (items[].name als Positionstitel, items[].discount {"kind":"percent"|"amount","value":"10"}). --document-settings nimmt bei Angeboten nur subject, header_text, footer_text und discount an, andere Schlüssel lehnt die API mit 422 invoice_required_fields (code unsupported) ab. Summen rechnen mit Rabatten wie Rechnungen. **Text** in header_text, footer_text und --notes steht im PDF fett und rot. quote preview zeigt das PDF, quote convert erzeugt einen Rechnungsentwurf im Format ZUGFeRD.
 Wirkung: write
 Argumente: id (optional)
 Optionen:

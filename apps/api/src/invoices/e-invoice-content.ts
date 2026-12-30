@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { formatPlain } from '../money';
+import { withoutHighlight } from './highlight';
 import { computeInvoiceAmounts, type InvoiceDiscount } from './invoice-math';
 import type { InvoiceShape } from './invoices.service';
 
@@ -196,7 +197,7 @@ export function xmlInvoiceContent(
     settings?.footer_text,
   ]) {
     const note = text(value);
-    if (note) notes.push(note);
+    if (note) notes.push(withoutHighlight(note));
   }
 
   // A cancellation/correction (TypeCode 381) never announces a debit or a
